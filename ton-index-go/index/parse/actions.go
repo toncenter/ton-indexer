@@ -1147,7 +1147,7 @@ func ParseRawAction(raw *models.RawAction) (*models.Action, error) {
 		act.Details = models.ActionDetailsChangeWalletKey{
 			Source:                 raw.Source,
 			Destination:            raw.Destination,
-			NewPublicKey:           extraString(raw.Extra, "new_public_key"),
+			NewPublicKey:           extraString(raw.Extra, "pubkey"),
 			RotationSignature:      extraString(raw.Extra, "rotation_signature"),
 			EncryptedOldPrivateKey: extraString(raw.Extra, "encrypted_old_private_key"),
 		}
