@@ -12,17 +12,17 @@ matcher nft_transfer {
 
     op NftTransfer @transfer as NftTransfer {
         -> {
-            maybe op NftOwnershipAssigned @assigned as NftOwnershipAssignedPrevOwner
+            maybe op NftOwnershipAssigned
             ; maybe op Excess
         }
         <- maybe peek any @funding_parent
     }
 
     reject when transfer.body == null
-    reject when assigned != null and assigned.body == null
     require nft = nft_transfer_data(account(transfer.msg.transaction.account))
     let new_owner = account(transfer.body.new_owner)
-    let prev_owner = (account(assigned.body.prev_owner) ?? addr_none()) if assigned != null else (account(transfer.msg.source) ?? addr_none())
+    # prev_owner is the transfer sender: the ownership_assigned body is sender-controlled
+    let prev_owner = account(transfer.msg.source) ?? addr_none()
     let rd = account(transfer.body.response_destination)
     let parent_acct = funding_parent.msg.transaction.account
     let owner_match = funding_parent.btype == "ton_transfer" and account(funding_parent.msg.source) == new_owner
