@@ -1591,6 +1591,11 @@
    "name": "Change wallet key rejected without a log",
    "slug": "change-wallet-key-rejected-without-log",
    "note": "A relayed request the wallet rejects without the rotation log is no key change"
+  },
+  "oMwLC31zjT834v5yz5Yb8lhqq7kwUi7AgooJw_CSuio=": {
+   "group": "nft",
+   "name": "Forged ownership_assigned from a non-telemint NFT",
+   "slug": "forged-ownership-assigned"
   }
  }
 }
