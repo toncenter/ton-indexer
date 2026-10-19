@@ -168,8 +168,7 @@ std::shared_ptr<const mch::TieredLookupSource::InterfaceMap> make_interfaces(
 
 ActorFixture load_fixture() {
   // Refresh with: indexer/venv/bin/python devtools/bk-tools/update_emu_actor_fixture.py
-  const auto path = std::filesystem::path(__FILE__).parent_path() / "data" / "emu_actor.msgpack";
-  const auto bytes = read_file(path);
+  const auto bytes = read_file(EMU_ACTOR_FIXTURE);
   check(!bytes.empty(), "actor fixture loads");
   ActorFixture fixture;
   if (!bytes.empty()) msgpack::unpack(bytes.data(), bytes.size()).get().convert(fixture);

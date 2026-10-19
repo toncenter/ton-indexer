@@ -27,7 +27,8 @@ target_include_directories(task-emulator-with-actions-test PRIVATE src)
 target_compile_features(task-emulator-with-actions-test PRIVATE cxx_std_20)
 target_link_libraries(task-emulator-with-actions-test ton-trace-emulator-core msgpack-cxx
     mch-classification-runtime mch-emu-bridge)
-target_compile_definitions(task-emulator-with-actions-test PRIVATE -DMSGPACK_USE_DEFINE_MAP)
+target_compile_definitions(task-emulator-with-actions-test PRIVATE -DMSGPACK_USE_DEFINE_MAP
+    EMU_ACTOR_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/test/data/emu_actor.msgpack")
 
 enable_testing()
 add_test(NAME task_emulator_with_actions COMMAND task-emulator-with-actions-test)
