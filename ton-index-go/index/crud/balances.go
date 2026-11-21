@@ -171,6 +171,9 @@ func CalculateBalanceChanges(traceId models.HashType, conn *pgxpool.Conn, store 
 	actions, err := queryRawActionsImpl(actionsQuery, conn, models.RequestSettings{
 		Timeout: time.Second,
 	}, actionsArgs...)
+	if err != nil {
+		return nil, nil, err
+	}
 	for _, tx := range txs {
 		if _, ok := nodes[tx.Hash]; !ok {
 			nodes[tx.Hash] = &Node{
@@ -320,13 +323,23 @@ func CalculateBalanceChanges(traceId models.HashType, conn *pgxpool.Conn, store 
 		if action.Type == "contract_deploy" {
 			continue
 		}
-		transactions := make([]*ShortTransaction, 0)
+		// A capped trace is stored as one unknown action without transactions; it covers the whole trace.
+		if len(action.TxHashes) == 0 {
+			action_balance_changes[action.ActionId] = trace_balance_changes
+			continue
+		}
+		transactions := make([]*ShortTransaction, 0, len(action.TxHashes))
 		for _, tx := range action.TxHashes {
-			transactions = append(transactions, tx_map[tx])
+			if t := tx_map[tx]; t != nil {
+				transactions = append(transactions, t)
+			}
+		}
+		if len(transactions) == 0 {
+			continue
 		}
 		slices.SortFunc(transactions, compare)
 		earliest_tx := transactions[len(transactions)-1]
-		if earliest_tx.InMsg.Source != nil {
+		if earliest_tx.InMsg != nil && earliest_tx.InMsg.Source != nil {
 			transactions = transactions[0 : len(transactions)-1]
 		}
 		balance_changes := &BalanceChanges{
@@ -336,7 +349,7 @@ func CalculateBalanceChanges(traceId models.HashType, conn *pgxpool.Conn, store 
 		}
 		for _, node := range nodes {
 			for _, tx := range transactions {
-				if node.TxHash == tx.Hash {
+				if node.TxHash == tx.Hash && node.BalanceChanges != nil {
 					balance_changes.merge(node.BalanceChanges)
 				}
 			}

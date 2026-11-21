@@ -38,7 +38,8 @@ void ensure_latest_version(const std::string& connection_string, bool dry_run) {
     LOG(INFO) << "Set latest version to " << version.major << "." << version.minor << "." << version.patch;
     txn.commit();
   } catch (const std::exception &e) {
-    LOG(WARNING) << "Failed to ensure version: " << e.what();
+    LOG(ERROR) << "Failed to ensure version: " << e.what();
+    std::exit(1);
   }
 }
 
@@ -1245,7 +1246,12 @@ void run_1_3_1_migrations(const std::string& connection_string, bool dry_run) {
 }
 
 void run_1_3_2_migrations(const std::string& connection_string, bool dry_run) {
-  const auto query = "ALTER TABLE blocks DISABLE TRIGGER on_new_mc_block;\n" + set_version_query({1, 3, 2});
+  const auto query =
+      "SET LOCAL lock_timeout = '10s';\n"
+      "DELETE FROM _classifier_progress;\n"
+      "ALTER TABLE blocks DISABLE TRIGGER on_new_mc_block;\n"
+      "ALTER TABLE actions ADD COLUMN IF NOT EXISTS payload bytea;\n" +
+      set_version_query({1, 3, 2});
   if (dry_run) {
     std::cout << query << std::endl;
     return;
@@ -1259,7 +1265,7 @@ void run_1_3_2_migrations(const std::string& connection_string, bool dry_run) {
     LOG(ERROR) << "Error while migrating database: " << e.what();
     std::exit(1);
   }
-  LOG(INFO) << "Migration to version 1.3.2 completed; classifier task trigger disabled.";
+  LOG(INFO) << "Migration to version 1.3.2 completed.";
 }
 
 void run_1_3_3_migrations(const std::string& connection_string, bool dry_run) {
@@ -1496,14 +1502,17 @@ int main(int argc, char *argv[]) {
   }
 
   if (current_version.has_value() && *current_version != latest_version) {
-    if (*current_version < latest_version) {
+    if (*current_version < Version{1, 3, 0} ||
+        (Version{1, 3, 3} < *current_version && *current_version < latest_version)) {
       LOG(ERROR) << "Database version " << current_version->str() << " cannot be migrated to "
                  << latest_version.str() << "; a fresh database is required.";
-    } else {
+      std::exit(1);
+    }
+    if (latest_version < *current_version) {
       LOG(ERROR) << "Database version " << current_version->str() << " is newer than supported version "
                  << latest_version.str() << ".";
+      std::exit(1);
     }
-    std::exit(1);
   }
 
   if (current_version.has_value() && *current_version == latest_version && !rerun_last_migration) {

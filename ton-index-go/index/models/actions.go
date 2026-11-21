@@ -1,6 +1,7 @@
 package models
 
 import (
+	"fmt"
 	"math/big"
 )
 
@@ -241,6 +242,12 @@ type RawAction struct {
 
 	AncestorType []string
 	Accounts     []AccountAddress
+
+	// Set on a row read from the per-type columns instead of the payload.
+	Legacy bool `json:"-"`
+	// JvaultClaimUnpairedJettons keeps the claimed jetton addresses of a claim whose
+	// amounts could not be paired with them.
+	JvaultClaimUnpairedJettons []AccountAddress `json:"-"`
 } // @name RawAction
 
 type RawActionJettonSwapPeerSwap struct {
@@ -250,9 +257,43 @@ type RawActionJettonSwapPeerSwap struct {
 	AmountOut *string
 }
 
+func (p *RawActionJettonSwapPeerSwap) ScanNull() error {
+	return fmt.Errorf("cannot scan NULL into RawActionJettonSwapPeerSwap")
+}
+
+func (p *RawActionJettonSwapPeerSwap) ScanIndex(i int) any {
+	switch i {
+	case 0:
+		return &p.AssetIn
+	case 1:
+		return &p.AmountIn
+	case 2:
+		return &p.AssetOut
+	case 3:
+		return &p.AmountOut
+	default:
+		panic("invalid index")
+	}
+}
+
 type RawActionVaultExcessEntry struct {
 	Asset  *AccountAddress
 	Amount *string
+}
+
+func (p *RawActionVaultExcessEntry) ScanNull() error {
+	return fmt.Errorf("cannot scan NULL into RawActionVaultExcessEntry")
+}
+
+func (p *RawActionVaultExcessEntry) ScanIndex(i int) any {
+	switch i {
+	case 0:
+		return &p.Asset
+	case 1:
+		return &p.Amount
+	default:
+		panic("invalid index")
+	}
 }
 
 // RawActionAssetAmount is an asset and its amount.

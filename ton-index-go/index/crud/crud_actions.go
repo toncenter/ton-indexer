@@ -232,24 +232,30 @@ func queryActionsAccountsImpl(actions []models.Action, idxs []int, conn *pgxpool
 
 // scanRawActions reads every row, dropping and logging one whose payload cannot be
 // decoded: one undecodable action must not fail the whole request. Any other scan error
-// fails it.
-func scanRawActions(rows pgx.Rows) ([]models.RawAction, error) {
-	res := []models.RawAction{}
+// fails it. A row with a NULL payload stays in place as a key-only placeholder and its
+// index is returned in pending.
+func scanRawActions(rows pgx.Rows) (res []models.RawAction, pending []int, err error) {
+	res = []models.RawAction{}
 	for rows.Next() {
 		loc, err := parse.ScanRawAction(rows)
 		if err == nil {
 			res = append(res, *loc)
 			continue
 		}
+		if errors.Is(err, parse.ErrNullPayload) {
+			pending = append(pending, len(res))
+			res = append(res, *loc)
+			continue
+		}
 		if !errors.Is(err, parse.ErrPayloadDecode) {
-			return nil, err
+			return nil, nil, err
 		}
 		log.Printf("failed to scan raw action: %v", err)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return res, nil
+	return res, pending, nil
 }
 
 func queryRawActionsImpl(query string, conn *pgxpool.Conn, settings models.RequestSettings, args ...any) ([]models.RawAction, error) {
@@ -266,8 +272,12 @@ func queryRawActionsImpl(query string, conn *pgxpool.Conn, settings models.Reque
 	// }
 	defer rows.Close()
 
-	res, err := scanRawActions(rows)
+	res, pending, err := scanRawActions(rows)
 	if err != nil {
+		return nil, models.IndexError{Code: 500, Message: err.Error()}
+	}
+	rows.Close()
+	if res, err = resolveLegacyActions(ctx, conn, res, pending); err != nil {
 		return nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
 	return res, nil

@@ -529,8 +529,12 @@ func queryRawActionsImplV2(query string, args []any, conn *pgxpool.Conn, setting
 	// default:
 	// }
 	defer rows.Close()
-	res, err := scanRawActions(rows)
+	res, pending, err := scanRawActions(rows)
 	if err != nil {
+		return nil, models.IndexError{Code: 500, Message: err.Error()}
+	}
+	rows.Close()
+	if res, err = resolveLegacyActions(ctx, conn, res, pending); err != nil {
 		return nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
 	return res, nil

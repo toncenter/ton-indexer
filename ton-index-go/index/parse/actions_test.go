@@ -196,6 +196,154 @@ func TestNftAuctionMarketplaceNameFromPayloadAddress(t *testing.T) {
 	}
 }
 
+func strPtr(s string) *string { return &s }
+
+func strString(s *string) string {
+	if s == nil {
+		return "null"
+	}
+	return *s
+}
+
+// TestLegacyRowSelectors pins the nine details fields whose source column depends on the
+// Legacy flag. Each case fills every candidate column with a distinct value.
+func TestLegacyRowSelectors(t *testing.T) {
+	saved := parse.MarketplaceCache
+	parse.MarketplaceCache = map[string]string{string(rowDestSecondary): "legacy-mp", string(payloadMarketplace): "payload-mp"}
+	t.Cleanup(func() { parse.MarketplaceCache = saved })
+
+	for _, tc := range []struct {
+		name        string
+		raw         models.RawAction
+		pick        func(details any) string
+		wantLegacy  string
+		wantPayload string
+	}{
+		{
+			name: "nft_put_on_sale.marketplace_address",
+			raw: models.RawAction{Type: "nft_put_on_sale", DestinationSecondary: addrPtr(rowDestSecondary),
+				NFTTransferMarketplaceAddress: addrPtr(payloadMarketplace)},
+			pick: func(d any) string {
+				details := d.(*models.ActionDetailsNftPutOnSale)
+				return addrString(details.MarketplaceAddress) + " " + strString(details.Marketplace)
+			},
+			wantLegacy:  string(rowDestSecondary) + " payload-mp",
+			wantPayload: string(payloadMarketplace) + " payload-mp",
+		},
+		{
+			name: "nft_put_on_auction.marketplace_address and name",
+			raw: models.RawAction{Type: "nft_put_on_auction", DestinationSecondary: addrPtr(rowDestSecondary),
+				NFTTransferMarketplaceAddress: addrPtr(payloadMarketplace)},
+			pick: func(d any) string {
+				details := d.(*models.ActionDetailsNftPutOnAuction)
+				return addrString(details.MarketplaceAddress) + " " + strString(details.Marketplace)
+			},
+			wantLegacy:  string(rowDestSecondary) + " legacy-mp",
+			wantPayload: string(payloadMarketplace) + " payload-mp",
+		},
+		{
+			name: "evaa_supply.sender_jetton_wallet",
+			raw: models.RawAction{Type: "evaa_supply", SourceSecondary: addrPtr(rowSourceSecondary),
+				EvaaSupplySenderJettonWallet: addrPtr(rowAsset)},
+			pick: func(d any) string {
+				return addrString(d.(models.ActionDetailsEvaaSupply).SenderJettonWallet)
+			},
+			wantLegacy:  string(rowAsset),
+			wantPayload: string(rowSourceSecondary),
+		},
+		{
+			name: "coffee_create_pool.pool_creator_contract",
+			raw: models.RawAction{Type: "coffee_create_pool", DestinationSecondary: addrPtr(rowDestSecondary),
+				CoffeeCreatePoolPoolCreatorContract: addrPtr(rowAsset)},
+			pick: func(d any) string {
+				return addrString(d.(models.ActionDetailsCoffeeCreatePool).PoolCreatorContract)
+			},
+			wantLegacy:  string(rowAsset),
+			wantPayload: string(rowDestSecondary),
+		},
+		{
+			name: "coffee_create_pool_creator.provided_asset",
+			raw: models.RawAction{Type: "coffee_create_pool_creator", Asset: addrPtr(rowDestSecondary),
+				CoffeeCreatePoolProvidedAsset: addrPtr(rowAsset)},
+			pick: func(d any) string {
+				return addrString(d.(models.ActionDetailsCoffeeCreatePoolCreator).ProvidedAsset)
+			},
+			wantLegacy:  string(rowAsset),
+			wantPayload: string(rowDestSecondary),
+		},
+		{
+			name: "cocoon_client_increase_stake.new_stake",
+			raw: models.RawAction{Type: "cocoon_client_increase_stake", Amount: strPtr("10"),
+				CocoonClientIncreaseStakeNewStake: strPtr("20")},
+			pick: func(d any) string {
+				return strString(d.(models.ActionDetailsCocoonClientIncreaseStake).NewStake)
+			},
+			wantLegacy:  "20",
+			wantPayload: "10",
+		},
+		{
+			name: "cocoon_client_withdraw.withdraw_amount",
+			raw: models.RawAction{Type: "cocoon_client_withdraw", Amount: strPtr("10"),
+				CocoonClientWithdrawWithdrawAmount: strPtr("20")},
+			pick: func(d any) string {
+				return strString(d.(models.ActionDetailsCocoonClientWithdraw).WithdrawAmount)
+			},
+			wantLegacy:  "20",
+			wantPayload: "10",
+		},
+		{
+			name: "tgbtc_dkg_log_fallback.timestamp",
+			raw: models.RawAction{Type: "tgbtc_dkg_log_fallback", Value: strPtr("111"),
+				Extra: map[string]interface{}{"timestamp": "222"}},
+			pick: func(d any) string {
+				return strString(d.(*models.ActionDetailsDkgLogFallback).Timestamp)
+			},
+			wantLegacy:  "111",
+			wantPayload: "222",
+		},
+		{
+			name: "change_wallet_key.new_public_key",
+			raw: models.RawAction{Type: "change_wallet_key",
+				Extra: map[string]interface{}{"new_public_key": "old-key", "pubkey": "new-key"}},
+			pick: func(d any) string {
+				return strString(d.(models.ActionDetailsChangeWalletKey).NewPublicKey)
+			},
+			wantLegacy:  "old-key",
+			wantPayload: "new-key",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, legacy := range []bool{true, false} {
+				raw := tc.raw
+				raw.Legacy = legacy
+				action, err := parse.ParseRawAction(&raw)
+				if err != nil {
+					t.Fatalf("ParseRawAction: %v", err)
+				}
+				want := tc.wantPayload
+				if legacy {
+					want = tc.wantLegacy
+				}
+				if got := tc.pick(action.Details); got != want {
+					t.Errorf("Legacy=%v: got %q, want %q", legacy, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestLegacyEvaaSupplySenderCollected(t *testing.T) {
+	raw := &models.RawAction{EvaaSupplySenderJettonWallet: addrPtr(rowAsset)}
+	for _, legacy := range []bool{true, false} {
+		raw.Legacy = legacy
+		collected := map[models.AccountAddress]bool{}
+		parse.CollectAddressesFromAction(&collected, raw)
+		if got := collected[rowAsset]; got != legacy {
+			t.Errorf("Legacy=%v: sender collected = %v", legacy, got)
+		}
+	}
+}
+
 func addrEqual(got, want *models.AccountAddress) bool {
 	if got == nil || want == nil {
 		return got == want

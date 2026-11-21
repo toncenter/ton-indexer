@@ -159,6 +159,9 @@ func CollectAddressesFromAction(addr_list *map[models.AccountAddress]bool, raw_a
 	}
 
 	// EVAA fields
+	if v := raw_action.EvaaSupplySenderJettonWallet; raw_action.Legacy && v != nil {
+		(*addr_list)[*v] = true
+	}
 	if v := raw_action.EvaaSupplyRecipientJettonWallet; v != nil {
 		(*addr_list)[*v] = true
 	}
@@ -183,9 +186,12 @@ func CollectAddressesFromAction(addr_list *map[models.AccountAddress]bool, raw_a
 		(*addr_list)[*v] = true
 	}
 	for _, reward := range raw_action.JvaultClaimClaimedJettons {
-		if reward.Asset != "" {
+		if raw_action.Legacy || reward.Asset != "" {
 			(*addr_list)[reward.Asset] = true
 		}
+	}
+	for _, v := range raw_action.JvaultClaimUnpairedJettons {
+		(*addr_list)[v] = true
 	}
 
 	if v := raw_action.EvaaLiquidateAssetId; v != nil {
@@ -539,6 +545,9 @@ func ParseRawAction(raw *models.RawAction) (*models.Action, error) {
 		details.ListingAddress = raw.SourceSecondary
 		details.SaleAddress = raw.Destination
 		details.MarketplaceAddress = raw.NFTTransferMarketplaceAddress
+		if raw.Legacy {
+			details.MarketplaceAddress = raw.DestinationSecondary
+		}
 		if found, marketplaceName := GetMarketplaceName(raw.NFTTransferMarketplaceAddress, raw.Asset); found {
 			details.Marketplace = &marketplaceName
 		}
@@ -556,8 +565,12 @@ func ParseRawAction(raw *models.RawAction) (*models.Action, error) {
 		details.Owner = raw.Source
 		details.ListingAddress = raw.SourceSecondary
 		details.AuctionAddress = raw.Destination
-		details.MarketplaceAddress = raw.NFTTransferMarketplaceAddress
-		if found, marketplaceName := GetMarketplaceName(raw.NFTTransferMarketplaceAddress, raw.Asset); found {
+		marketplace := raw.NFTTransferMarketplaceAddress
+		if raw.Legacy {
+			marketplace = raw.DestinationSecondary
+		}
+		details.MarketplaceAddress = marketplace
+		if found, marketplaceName := GetMarketplaceName(marketplace, raw.Asset); found {
 			details.Marketplace = &marketplaceName
 		}
 		details.MarketplaceFeeFactor = raw.NFTListingMarketplaceFeeFactor
@@ -668,8 +681,12 @@ func ParseRawAction(raw *models.RawAction) (*models.Action, error) {
 			Vesting:       raw.Destination,
 		}
 	case "evaa_supply":
+		senderJettonWallet := raw.SourceSecondary
+		if raw.Legacy {
+			senderJettonWallet = raw.EvaaSupplySenderJettonWallet
+		}
 		act.Details = models.ActionDetailsEvaaSupply{
-			SenderJettonWallet:    raw.SourceSecondary,
+			SenderJettonWallet:    senderJettonWallet,
 			RecipientJettonWallet: raw.EvaaSupplyRecipientJettonWallet,
 			MasterJettonWallet:    raw.EvaaSupplyMasterJettonWallet,
 			Master:                raw.EvaaSupplyMaster,
@@ -799,6 +816,9 @@ func ParseRawAction(raw *models.RawAction) (*models.Action, error) {
 		details.Coordinator = raw.Source
 		details.Pubkey = extraString(raw.Extra, "pubkey")
 		details.Timestamp = extraString(raw.Extra, "timestamp")
+		if raw.Legacy {
+			details.Timestamp = raw.Value
+		}
 		act.Details = &details
 	case "tonco_deploy_pool":
 		act.Details = models.ActionDetailsToncoDeployPool{
@@ -817,6 +837,10 @@ func ParseRawAction(raw *models.RawAction) (*models.Action, error) {
 			PoolActive:          raw.ToncoDeployPoolPoolActive,
 		}
 	case "coffee_create_pool":
+		poolCreatorContract := raw.DestinationSecondary
+		if raw.Legacy {
+			poolCreatorContract = raw.CoffeeCreatePoolPoolCreatorContract
+		}
 		act.Details = models.ActionDetailsCoffeeCreatePool{
 			Source:              raw.Source,
 			SourceJettonWallet:  raw.SourceSecondary,
@@ -830,15 +854,19 @@ func ParseRawAction(raw *models.RawAction) (*models.Action, error) {
 			Amount1:             raw.CoffeeCreatePoolAmount1,
 			Amount2:             raw.CoffeeCreatePoolAmount2,
 			LpTokensMinted:      raw.CoffeeCreatePoolLpTokensMinted,
-			PoolCreatorContract: raw.DestinationSecondary,
+			PoolCreatorContract: poolCreatorContract,
 		}
 	case "coffee_create_pool_creator":
+		providedAsset := raw.Asset
+		if raw.Legacy {
+			providedAsset = raw.CoffeeCreatePoolProvidedAsset
+		}
 		act.Details = models.ActionDetailsCoffeeCreatePoolCreator{
 			Source:              raw.Source,
 			SourceJettonWallet:  raw.SourceSecondary,
 			DepositRecipient:    raw.Destination,
 			PoolCreatorContract: raw.DestinationSecondary,
-			ProvidedAsset:       raw.Asset,
+			ProvidedAsset:       providedAsset,
 			Asset1:              raw.Asset,
 			Asset2:              raw.Asset2,
 			Amount:              raw.Amount,
@@ -1219,26 +1247,38 @@ func ParseRawAction(raw *models.RawAction) (*models.Action, error) {
 			Amount:          raw.Amount,
 		}
 	case "cocoon_client_increase_stake":
+		newStake := raw.Amount
+		if raw.Legacy {
+			newStake = raw.CocoonClientIncreaseStakeNewStake
+		}
 		act.Details = models.ActionDetailsCocoonClientIncreaseStake{
 			QueryId:     raw.CocoonClientIncreaseStakeQueryId,
-			NewStake:    raw.Amount,
+			NewStake:    newStake,
 			Source:      raw.Source,
 			Destination: raw.Destination,
 			Amount:      raw.Amount,
 		}
 	case "cocoon_client_withdraw":
+		withdrawAmount := raw.Amount
+		if raw.Legacy {
+			withdrawAmount = raw.CocoonClientWithdrawWithdrawAmount
+		}
 		act.Details = models.ActionDetailsCocoonClientWithdraw{
 			QueryId:        raw.CocoonClientWithdrawQueryId,
-			WithdrawAmount: raw.Amount,
+			WithdrawAmount: withdrawAmount,
 			Source:         raw.Source,
 			Destination:    raw.Destination,
 			Amount:         raw.Amount,
 		}
 	case "change_wallet_key":
+		newPublicKey := extraString(raw.Extra, "pubkey")
+		if raw.Legacy {
+			newPublicKey = extraString(raw.Extra, "new_public_key")
+		}
 		act.Details = models.ActionDetailsChangeWalletKey{
 			Source:                 raw.Source,
 			Destination:            raw.Destination,
-			NewPublicKey:           extraString(raw.Extra, "pubkey"),
+			NewPublicKey:           newPublicKey,
 			RotationSignature:      extraString(raw.Extra, "rotation_signature"),
 			EncryptedOldPrivateKey: extraString(raw.Extra, "encrypted_old_private_key"),
 		}
@@ -1280,6 +1320,9 @@ func ScanRawAction(row pgx.Row) (*models.RawAction, error) {
 	)
 	if err != nil {
 		return nil, err
+	}
+	if payload == nil {
+		return &act, ErrNullPayload
 	}
 	if err := DecodeActionPayload(payload, &act); err != nil {
 		return nil, fmt.Errorf("trace_id=%v action_id=%v: %w", act.TraceId, act.ActionId, err)
