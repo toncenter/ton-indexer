@@ -1,7 +1,10 @@
 #include "FixtureLookupSource.h"
 
+#include "host/HostNftFixedSale.h"
+#include "host/HostNftOffer.h"
 #include "parse/PSlice.h"  // load_address_value
 
+#include "block/block.h"
 #include "td/utils/base64.h"
 #include "vm/boc.h"
 #include "vm/cellslice.h"
@@ -32,6 +35,22 @@ Value iface_obj(const Value &fields_dict, std::initializer_list<const char *> na
   return Value::make_obj(std::move(fs));
 }
 
+td::Ref<vm::Cell> decode_data_boc_cell(const std::map<std::string, Value> &interfaces,
+                                       const std::string &addr) {
+  auto it = interfaces.find(upper_ascii(addr));
+  const Value *extra = it == interfaces.end() ? nullptr : it->second.field("data_boc");
+  const Value *boc_str = extra == nullptr ? nullptr : extra->field("data_boc");
+  if (boc_str == nullptr || boc_str->t != VType::Str) {
+    return {};
+  }
+  auto r_raw = td::base64_decode(td::Slice(boc_str->str));
+  if (r_raw.is_error()) {
+    return {};
+  }
+  auto r_cell = vm::std_boc_deserialize(r_raw.move_as_ok());
+  return r_cell.is_error() ? td::Ref<vm::Cell>{} : r_cell.move_as_ok();
+}
+
 }  // namespace
 
 Value FixtureLookupSource::fetch(const std::string &kind, const std::vector<Value> &args) const {
@@ -59,6 +78,8 @@ Value FixtureLookupSource::fetch(const std::string &kind, const std::vector<Valu
     DedustPool,
     JvaultAssets,
     TelemintItem,
+    NftOffer,
+    NftFixedSale,
   };
   static const std::map<std::string, Handler> handlers = {
       {"jetton_wallet", Handler::JettonWallet},
@@ -70,6 +91,8 @@ Value FixtureLookupSource::fetch(const std::string &kind, const std::vector<Valu
       {"dedust_pool", Handler::DedustPool},
       {"jvault_assets", Handler::JvaultAssets},
       {"telemint_item", Handler::TelemintItem},
+      {"nft_offer", Handler::NftOffer},
+      {"nft_fixed_sale", Handler::NftFixedSale},
   };
   auto handler = handlers.find(kind);
   if (handler == handlers.end()) {
@@ -161,30 +184,14 @@ Value FixtureLookupSource::fetch(const std::string &kind, const std::vector<Valu
     // jvault_assets: parse stake extra-data (pool + minter), then pool extra-data
     // (lock wallet) then that wallet's jetton. Any failure is null; a missing
     // pool extra-data with a resolved staking_pool is the partial record.
-    auto it = interfaces_->find(upper_ascii(addr));
-    if (it == interfaces_->end()) {
-      return Value::null();
-    }
-    const Value *extra = it->second.field("data_boc");
-    if (extra == nullptr) {
-      return Value::null();  // missing stake extra-data
-    }
-    const Value *boc_str = extra->field("data_boc");
-    if (boc_str == nullptr || boc_str->t != VType::Str) {
-      return Value::null();
-    }
-    auto r_raw = td::base64_decode(td::Slice(boc_str->str));
-    if (r_raw.is_error()) {
-      return Value::null();
-    }
-    auto r_cell = vm::std_boc_deserialize(r_raw.move_as_ok());
-    if (r_cell.is_error() || r_cell.ok().is_null()) {
+    td::Ref<vm::Cell> cell = decode_data_boc_cell(*interfaces_, addr);
+    if (cell.is_null()) {
       return Value::null();
     }
     vm::CellSlice cs;
     bool special = false;
     try {
-      cs = vm::load_cell_slice_special(r_cell.move_as_ok(), special);
+      cs = vm::load_cell_slice_special(std::move(cell), special);
     } catch (...) {
       return Value::null();
     }
@@ -241,6 +248,18 @@ Value FixtureLookupSource::fetch(const std::string &kind, const std::vector<Valu
         return Value::null();
       }
       return it->second;
+    }
+    case Handler::NftOffer:
+    case Handler::NftFixedSale: {
+      td::Ref<vm::Cell> cell = decode_data_boc_cell(*interfaces_, addr);
+      auto r_addr = block::StdAddress::parse(td::Slice(addr));
+      if (cell.is_null() || r_addr.is_error()) {
+        return Value::null();
+      }
+      auto r = handler->second == Handler::NftOffer
+                   ? parse_nft_offer(r_addr.ok().addr, std::move(cell))
+                   : parse_nft_fixed_sale(r_addr.ok().addr, std::move(cell));
+      return r.is_ok() ? r.move_as_ok() : Value::null();
     }
   }
   return Value::null();

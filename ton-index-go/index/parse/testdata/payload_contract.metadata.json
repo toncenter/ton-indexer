@@ -1,9 +1,9 @@
 {
-  "main_sha": "85cd0c78e19e50a9ce9e9778cd0a8db73f4e7d17",
+  "main_sha": "c5dda5a4e995d1e86017ec2ae42bac53e617d701",
   "rows_by_type": {
     "auction_bid": 3,
     "auction_outbid": 2,
-    "call_contract": 847,
+    "call_contract": 853,
     "change_dns": 5,
     "change_wallet_key": 3,
     "cocoon_client_change_secret_hash": 1,
@@ -25,7 +25,7 @@
     "coffee_staking_claim_rewards": 2,
     "coffee_staking_deposit": 2,
     "coffee_staking_withdraw": 1,
-    "contract_deploy": 115,
+    "contract_deploy": 117,
     "dedust_v2_claim_fees": 5,
     "dedust_v2_claim_reward": 3,
     "delete_dns": 1,
@@ -38,7 +38,7 @@
     "evaa_liquidate": 11,
     "evaa_supply": 4,
     "evaa_withdraw": 7,
-    "gasless_request": 7,
+    "gasless_request": 8,
     "jetton_burn": 4,
     "jetton_mint": 10,
     "jetton_swap": 55,
@@ -57,11 +57,20 @@
     "multisig_execute": 5,
     "nft_cancel_auction": 1,
     "nft_cancel_sale": 1,
+    "nft_fixed_sale_cancel": 1,
+    "nft_fixed_sale_create": 2,
+    "nft_fixed_sale_purchase": 1,
+    "nft_fixed_sale_update": 1,
     "nft_mint": 5,
+    "nft_offer_accept": 1,
+    "nft_offer_cancel": 1,
+    "nft_offer_create": 1,
+    "nft_offer_expire": 1,
+    "nft_offer_signed_cancel": 1,
     "nft_purchase": 7,
     "nft_put_on_auction": 1,
     "nft_put_on_sale": 1,
-    "nft_transfer": 28,
+    "nft_transfer": 37,
     "nft_update_sale": 1,
     "renew_dns": 1,
     "stake_deposit": 10,
@@ -77,7 +86,7 @@
     "tgbtc_mint_fallback": 1,
     "tgbtc_new_key": 2,
     "tgbtc_new_key_fallback": 1,
-    "ton_transfer": 81,
+    "ton_transfer": 92,
     "tonco_deploy_pool": 5,
     "unknown": 3,
     "unsubscribe": 2,
@@ -96,9 +105,9 @@
       "wire_bytes": 1829
     },
     "call_contract": {
-      "rows": 847,
-      "payload_bytes": 1729,
-      "wire_bytes": 585651
+      "rows": 853,
+      "payload_bytes": 1741,
+      "wire_bytes": 589862
     },
     "change_dns": {
       "rows": 5,
@@ -206,9 +215,9 @@
       "wire_bytes": 1482
     },
     "contract_deploy": {
-      "rows": 115,
-      "payload_bytes": 335,
-      "wire_bytes": 77756
+      "rows": 117,
+      "payload_bytes": 374,
+      "wire_bytes": 79124
     },
     "dedust_v2_claim_fees": {
       "rows": 5,
@@ -271,9 +280,9 @@
       "wire_bytes": 7949
     },
     "gasless_request": {
-      "rows": 7,
-      "payload_bytes": 49,
-      "wire_bytes": 4697
+      "rows": 8,
+      "payload_bytes": 51,
+      "wire_bytes": 5362
     },
     "jetton_burn": {
       "rows": 4,
@@ -365,10 +374,55 @@
       "payload_bytes": 38,
       "wire_bytes": 915
     },
+    "nft_fixed_sale_cancel": {
+      "rows": 1,
+      "payload_bytes": 5,
+      "wire_bytes": 1048
+    },
+    "nft_fixed_sale_create": {
+      "rows": 2,
+      "payload_bytes": 237,
+      "wire_bytes": 2435
+    },
+    "nft_fixed_sale_purchase": {
+      "rows": 1,
+      "payload_bytes": 63,
+      "wire_bytes": 1345
+    },
+    "nft_fixed_sale_update": {
+      "rows": 1,
+      "payload_bytes": 61,
+      "wire_bytes": 944
+    },
     "nft_mint": {
       "rows": 5,
       "payload_bytes": 112,
       "wire_bytes": 4258
+    },
+    "nft_offer_accept": {
+      "rows": 1,
+      "payload_bytes": 150,
+      "wire_bytes": 1587
+    },
+    "nft_offer_cancel": {
+      "rows": 1,
+      "payload_bytes": 129,
+      "wire_bytes": 1002
+    },
+    "nft_offer_create": {
+      "rows": 1,
+      "payload_bytes": 140,
+      "wire_bytes": 968
+    },
+    "nft_offer_expire": {
+      "rows": 1,
+      "payload_bytes": 82,
+      "wire_bytes": 910
+    },
+    "nft_offer_signed_cancel": {
+      "rows": 1,
+      "payload_bytes": 82,
+      "wire_bytes": 917
     },
     "nft_purchase": {
       "rows": 7,
@@ -386,9 +440,9 @@
       "wire_bytes": 1464
     },
     "nft_transfer": {
-      "rows": 28,
-      "payload_bytes": 8868,
-      "wire_bytes": 36374
+      "rows": 37,
+      "payload_bytes": 9876,
+      "wire_bytes": 46310
     },
     "nft_update_sale": {
       "rows": 1,
@@ -466,9 +520,9 @@
       "wire_bytes": 732
     },
     "ton_transfer": {
-      "rows": 81,
-      "payload_bytes": 820,
-      "wire_bytes": 55683
+      "rows": 92,
+      "payload_bytes": 899,
+      "wire_bytes": 63260
     },
     "tonco_deploy_pool": {
       "rows": 5,
@@ -496,13 +550,13 @@
       "wire_bytes": 2810
     }
   },
-  "golden_files": 303,
-  "golden_set_sha256": "3403865c72226384fb6c1985d21c9b31f187a02432867ba7eea3a2e0c6429570",
-  "payload_sha256": "8aad7b17dd8f6d5e6323e97ca77f16bdb40bd9450aa1f0692fe65f59c34ee6bd",
-  "payload_bytes": 3278435,
-  "api_sha256": "9299d087df2ab3afc25aaef0c0e4ed1a9b278dfb3fc897f31c81490ba6070d57",
-  "api_bytes": 5005863,
-  "gzip_sha256": "ff5f43c8a3caaf5c0d1a1fb8f9b8c785754c226beedb13aa638d767c59628472",
-  "gzip_bytes": 871705,
-  "engine_binary_sha256": "b74bff289e8b0a7bc7122c70238cdc05a7a678ee20ee8e4d285da99aca1b1480"
+  "golden_files": 315,
+  "golden_set_sha256": "22b089609a3753bacfcfff5df1d999ce91b447c1d2fea0c1b72516424e8892df",
+  "payload_sha256": "24e98088c664c6404f5a3b0361c8681f690f84122680062b75501576578c7e08",
+  "payload_bytes": 3364207,
+  "api_sha256": "b7590b8ea54a88da04d9c95afd8fd4a88aec6c2a0efb62492ae43c608250fbb8",
+  "api_bytes": 5139511,
+  "gzip_sha256": "892956c47a4671814e3a75c189d01f0acee59c291ed61ed7bcfec1e9701f0ff2",
+  "gzip_bytes": 894791,
+  "engine_binary_sha256": "93efa4eedeadd05bf7007f9307296bc45b0dab632939516c48b4e7f971402694"
 }

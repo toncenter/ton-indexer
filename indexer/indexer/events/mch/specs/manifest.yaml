@@ -163,5 +163,16 @@ order:
   - cocoon_client_increase_stake
   - cocoon_client_withdraw
 
+  # Run after nft_transfer producers and before change_wallet_key.
+  - nft_offer_create
+  - nft_offer_cancel
+  - nft_offer_cancel_without_fee
+  - nft_offer_external_cancel
+  - nft_offer_accept
+  - nft_fixed_sale_create
+  - nft_fixed_sale_update
+  - nft_fixed_sale_purchase
+  - nft_fixed_sale_cancel
+
   # Claim only change-key calls left by every other matcher.
   - change_wallet_key

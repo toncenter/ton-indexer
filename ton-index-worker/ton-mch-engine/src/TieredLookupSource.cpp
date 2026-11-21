@@ -179,6 +179,8 @@ Value TieredLookupSource::iface_value(const std::string &kind,
       break;
     case LookupHandler::JvaultAssets:
     case LookupHandler::CodeHash:
+    case LookupHandler::NftOffer:
+    case LookupHandler::NftFixedSale:
       break;
   }
   return Value::null();  // no matching variant for this kind

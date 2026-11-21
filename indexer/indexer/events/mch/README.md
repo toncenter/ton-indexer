@@ -472,6 +472,8 @@ A miss in both tiers is `null`; a tier-2 read that fails logs one WARNING and re
 | `telemint_item` | yes | yes | `address` |
 | `jvault_assets` | no | yes | the chained stake wallet, pool and lock wallet record |
 | `code_hash` | no | yes | the account's code hash as a padded base64 string |
+| `nft_offer` | no | yes | `nft`, `price`, `expires_at`, `buyer`, `recipient`, `seller`, `fee_address`, `fee_amount` |
+| `nft_fixed_sale` | no | yes | `seller`, `nft`, `initial_price`, `fee_address`, `fee_bps` |
 
 `code_hash` is tier-2 only because tier 1 holds detected interfaces, not account code.
 It returns `null` for an account with no state or no code, a destroyed account included, and the fixture path serves it from the fixture's `code_hashes` map.

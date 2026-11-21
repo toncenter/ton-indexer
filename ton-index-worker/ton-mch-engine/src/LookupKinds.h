@@ -16,6 +16,8 @@ enum class LookupHandler {
   TelemintItem,
   JvaultAssets,
   CodeHash,
+  NftOffer,
+  NftFixedSale,
 };
 
 struct LookupKind {
@@ -35,6 +37,8 @@ inline constexpr std::array kLookupKindTable{
     LookupKind{"telemint_item", LookupHandler::TelemintItem, true},
     LookupKind{"jvault_assets", LookupHandler::JvaultAssets, false},
     LookupKind{"code_hash", LookupHandler::CodeHash, false},
+    LookupKind{"nft_offer", LookupHandler::NftOffer, false},
+    LookupKind{"nft_fixed_sale", LookupHandler::NftFixedSale, false},
 };
 
 constexpr const LookupKind *lookup_kind(std::string_view name) {

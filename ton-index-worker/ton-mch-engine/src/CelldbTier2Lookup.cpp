@@ -4,6 +4,8 @@
 #include "DetectorInterfaceAdapter.h"
 #include "JvaultLookup.h"
 #include "LookupKinds.h"
+#include "host/HostNftFixedSale.h"
+#include "host/HostNftOffer.h"
 
 #include "smc-interfaces/Multisig.h"
 #include "smc-interfaces/NominatorPool.h"
@@ -153,6 +155,14 @@ Value CelldbTier2Lookup::resolve(const std::string &kind, const block::StdAddres
     case LookupHandler::CodeHash:
       return st->code.is_null() ? Value::null()
                                 : Value::make_str(td::base64_encode(st->code->get_hash().as_slice()));
+    case LookupHandler::NftOffer: {
+      auto r = parse_nft_offer(addr.addr, st->data);
+      return r.is_ok() ? r.move_as_ok() : Value::null();
+    }
+    case LookupHandler::NftFixedSale: {
+      auto r = parse_nft_fixed_sale(addr.addr, st->data);
+      return r.is_ok() ? r.move_as_ok() : Value::null();
+    }
     case LookupHandler::NftSale: {
       if (config_ == nullptr && !nft_sale_v4_detector_) {
         return Value::null();

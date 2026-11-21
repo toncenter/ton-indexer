@@ -21,6 +21,11 @@ const std::map<std::string, HostFnEntry> &host_fns() {
       {"tonstakers_pool_addr", {tonstakers_pool_addr, 1}},
       {"nft_transfer_data", {nft_transfer_data, 1}},
       {"telegram_nft_purchase_data", {telegram_nft_purchase_data, 1}},
+      {"nft_offer_init", {nft_offer_init, 1}},
+      {"nft_fixed_sale_init", {nft_fixed_sale_init, 1}},
+      {"nft_fixed_sale_fee", {nft_fixed_sale_fee, 2}},
+      {"nft_fixed_sale_new_price", {nft_fixed_sale_new_price, 1}},
+      {"nft_ownership_accepted", {nft_ownership_accepted, 1}},
       {"tgbtc_mint_data", {tgbtc_mint_data, 3}},
       {"stonfi_v1_swap_data", {stonfi_v1_swap_data, 2}},
       {"dedust_deposit_final_data", {dedust_deposit_final_data, 1}},
@@ -82,6 +87,7 @@ const std::map<std::string, HostPredFn> &host_predicates() {
       // Predicate anchor has no opcode or btype prefilter.
       {"single_contract_deploy", single_contract_deploy},
       {"sale_contract_deploy", sale_contract_deploy},
+      {"state_init_deploy", state_init_deploy},
   };
   return preds;
 }

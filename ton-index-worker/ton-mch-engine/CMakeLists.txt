@@ -199,6 +199,8 @@ add_library(mch-classify STATIC
     src/host/HostTonstakers.cpp
     src/host/HostNft.cpp
     src/host/HostNftSale.cpp
+    src/host/HostNftOffer.cpp
+    src/host/HostNftFixedSale.cpp
     src/host/HostTgbtc.cpp
     src/host/HostStonfi.cpp
     src/host/HostDedustDeposit.cpp

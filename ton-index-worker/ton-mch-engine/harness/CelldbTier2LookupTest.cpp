@@ -12,6 +12,9 @@
 #include "fixtures/Render.h"
 
 #include "common/refint.h"
+#include "block/block-parse.h"
+#include "td/utils/base64.h"
+#include "td/utils/crypto.h"
 #include "vm/cells/CellBuilder.h"
 #include "td/utils/logging.h"
 
@@ -524,6 +527,99 @@ void test_lookup_kind_registry() {
   auto t = f.make();
   check("registry/telemint_item_absent_state_miss",
         t.fetch("telemint_item", {Value::make_str(raw_of('A'))}).is_null() && f.reads == 1);
+  for (const char *kind : {"nft_offer", "nft_fixed_sale"}) {
+    const auto *row = lookup_kind(kind);
+    check(std::string("registry/") + kind + "_tier2_only", row != nullptr && !row->tier1);
+    Fixture ef;
+    auto et = ef.make();
+    check(std::string("registry/") + kind + "_absent_state_miss",
+          et.fetch(kind, {Value::make_str(raw_of('A'))}).is_null() && ef.reads == 1);
+    vm::CellBuilder junk;
+    junk.store_long(0, 8);
+    ef.put('B', junk.finalize());
+    check(std::string("registry/") + kind + "_malformed_data_miss",
+          et.fetch(kind, {Value::make_str(raw_of('B'))}).is_null() && ef.reads == 2);
+  }
+  auto state_init_addr = [](td::Slice code_hash_b64, int code_depth, const td::Ref<vm::Cell> &initial) {
+    int data_depth = initial->get_depth();
+    std::string repr = {2, 1, 0b00110100, static_cast<char>(code_depth >> 8), static_cast<char>(code_depth & 0xff),
+                        static_cast<char>(data_depth >> 8), static_cast<char>(data_depth & 0xff)};
+    repr += td::base64_decode(code_hash_b64).move_as_ok();
+    repr += initial->get_hash().as_slice().str();
+    block::StdAddress addr{0, td::Bits256::zero()};
+    td::sha256(repr, addr.addr.as_slice());
+    return addr;
+  };
+  {
+    vm::CellBuilder parties;
+    store_addr(parties, addr_of('1'));
+    store_addr(parties, addr_of('2'));
+    store_addr(parties, addr_of('3'));
+    vm::CellBuilder fee;
+    store_addr(fee, addr_of('4'));
+    fee.store_long(250, 16);
+    vm::CellBuilder config;
+    store_addr(config, addr_of('5'));
+    block::tlb::t_Grams.store_integer_ref(config, td::make_refint(1000000000));
+    config.store_long(0, 64);
+    config.store_long(1800000000, 32);
+    config.store_ref(parties.finalize());
+    config.store_ref(fee.finalize());
+    auto config_cell = config.finalize();
+    td::Bits256 pubkey = td::Bits256::zero();
+    vm::CellBuilder init_cb, active_cb;
+    init_cb.store_ref(config_cell);
+    init_cb.store_bits(pubkey.cbits(), 256);
+    init_cb.store_long(0, 8);
+    active_cb.store_ref(config_cell);
+    active_cb.store_bits(pubkey.cbits(), 256);
+    active_cb.store_long(1, 8);
+    auto offer_addr = state_init_addr("jUjSF20IDx2xXmHCFnnQ9wEHUgOA1TMa55WqvIm7ztw=", 5, init_cb.finalize());
+    std::string offer_raw = "0:" + offer_addr.addr.to_hex();
+    Fixture of;
+    of.accounts[offer_raw] = account_with_data(offer_addr, active_cb.finalize());
+    auto ot = of.make();
+    Value res = ot.fetch("nft_offer", {Value::make_str(offer_raw)});
+    const Value *buyer = res.field("buyer");
+    const Value *fee_amt = res.field("fee_amount");
+    const Value *exp = res.field("expires_at");
+    check("registry/nft_offer_valid_data_hit",
+          of.reads == 1 && !res.is_null() && buyer != nullptr && buyer->str == raw_of('1') &&
+              fee_amt != nullptr && fee_amt->num->to_dec_string() == "25000000" &&
+              exp != nullptr && exp->num->to_dec_string() == "1800000000");
+  }
+  {
+    vm::CellBuilder fee;
+    store_addr(fee, addr_of('4'));
+    fee.store_long(200, 16);
+    vm::CellBuilder config;
+    store_addr(config, addr_of('3'));
+    store_addr(config, addr_of('5'));
+    block::tlb::t_Grams.store_integer_ref(config, td::make_refint(500000000));
+    config.store_long(0, 64);
+    config.store_ref(fee.finalize());
+    auto config_cell = config.finalize();
+    vm::CellBuilder init_cb, active_cb;
+    init_cb.store_ref(config_cell);
+    block::tlb::t_Grams.store_integer_ref(init_cb, td::make_refint(500000000));
+    init_cb.store_long(0, 8);
+    active_cb.store_ref(config_cell);
+    block::tlb::t_Grams.store_integer_ref(active_cb, td::make_refint(750000000));
+    active_cb.store_long(1, 8);
+    auto sale_addr = state_init_addr("8k0Y8Bj2bsonmo84WeXCgQ2xUkCsKnQpJf/2jWVCtJA=", 4, init_cb.finalize());
+    std::string sale_raw = "0:" + sale_addr.addr.to_hex();
+    Fixture sf;
+    sf.accounts[sale_raw] = account_with_data(sale_addr, active_cb.finalize());
+    auto st = sf.make();
+    Value res = st.fetch("nft_fixed_sale", {Value::make_str(sale_raw)});
+    const Value *seller = res.field("seller");
+    const Value *init_price = res.field("initial_price");
+    const Value *fee_bps = res.field("fee_bps");
+    check("registry/nft_fixed_sale_valid_data_hit",
+          sf.reads == 1 && !res.is_null() && seller != nullptr && seller->str == raw_of('3') &&
+              init_price != nullptr && init_price->num->to_dec_string() == "500000000" &&
+              fee_bps != nullptr && fee_bps->num->to_dec_string() == "200");
+  }
 }
 
 void test_telemint_detector() {

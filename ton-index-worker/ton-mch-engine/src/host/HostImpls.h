@@ -28,6 +28,14 @@ bool single_contract_deploy(const Block *block);
 // GetGems sale/auction family (HostNftSale.cpp).
 bool sale_contract_deploy(const Block *block);
 
+// NFT offer and fixed-sale escrow (HostNftOffer.cpp, HostNftFixedSale.cpp, HostNft.cpp).
+EvalResult nft_offer_init(BuildEnv &env, const std::vector<Value> &args);
+EvalResult nft_fixed_sale_init(BuildEnv &env, const std::vector<Value> &args);
+EvalResult nft_fixed_sale_fee(BuildEnv &env, const std::vector<Value> &args);
+EvalResult nft_fixed_sale_new_price(BuildEnv &env, const std::vector<Value> &args);
+EvalResult nft_ownership_accepted(BuildEnv &env, const std::vector<Value> &args);
+bool state_init_deploy(const Block *block);
+
 // tgBTC (HostTgbtc.cpp): mint host fn and deploy-absorb shaper.
 EvalResult tgbtc_mint_data(BuildEnv &env, const std::vector<Value> &args);
 void tgbtc_deploy_absorb(Block *produced, const ShaperMatch &m);

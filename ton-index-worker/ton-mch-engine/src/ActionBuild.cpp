@@ -1144,6 +1144,33 @@ void fill_sale_update(const Value &d, Action &a) {
   push_account(a, a.asset_secondary);
 }
 
+void fill_nft_escrow(const Value &d, Action &a) {
+  a.source = av_addr(dg(d, "source"));
+  a.destination = av_addr(dg(d, "destination"));
+  a.amount = av_amount(dg(d, "amount"));
+  a.asset = av_addr(dg(d, "nft_collection"));
+  a.asset_secondary = av_addr(dg(d, "nft_address"));
+  a.data = mkdict({{"nft_index", dg(d, "nft_index")},
+                   {"full_price", av_amount(dg(d, "full_price"))},
+                   {"marketplace_fee", av_amount(dg(d, "fee_amount"))},
+                   {"marketplace_fee_address", av_addr(dg(d, "fee_address"))}});
+}
+
+void fill_nft_escrow_purchase(const Value &d, Action &a) {
+  a.source = av_addr(dg(d, "source"));
+  a.destination = av_addr(dg(d, "destination"));
+  a.source_secondary = av_addr(dg(d, "escrow"));
+  a.destination_secondary = av_addr(dg(d, "buyer"));
+  a.amount = av_amount(dg(d, "amount"));
+  a.asset = av_addr(dg(d, "nft_collection"));
+  a.asset_secondary = av_addr(dg(d, "nft_address"));
+  a.data = mkdict({{"query_id", dg(d, "query_id")},
+                   {"nft_index", dg(d, "nft_index")},
+                   {"price", av_amount(dg(d, "price"))},
+                   {"marketplace_fee", av_amount(dg(d, "fee_amount"))},
+                   {"marketplace_fee_address", av_addr(dg(d, "fee_address"))}});
+}
+
 void fill_auction_bid(const Value &d, Action &a) {
   a.source = av_addr(dg(d, "bidder"));
   a.destination = av_addr(dg(d, "auction"));
@@ -1309,6 +1336,18 @@ bool fill_action(Block *b, Action &a) {
   else if (t == "auction_outbid") fill_auction_outbid(d, a);
   else if (t == "nft_discovery") fill_nft_discovery(d, a);
   else if (t == "nft_mint") fill_nft_mint(d, a);
+  else if (t == "nft_offer_create" || t == "nft_offer_cancel" || t == "nft_offer_expire" ||
+           t == "nft_offer_signed_cancel")
+    fill_nft_escrow(d, a);
+  else if (t == "nft_offer_accept") fill_nft_escrow_purchase(d, a);
+  // The NFT's history lists every sale action, also a price change that has no NFT transaction.
+  else if (t == "nft_fixed_sale_create" || t == "nft_fixed_sale_update" || t == "nft_fixed_sale_cancel") {
+    fill_nft_escrow(d, a);
+    push_account(a, a.asset_secondary);
+  } else if (t == "nft_fixed_sale_purchase") {
+    fill_nft_escrow_purchase(d, a);
+    push_account(a, a.asset_secondary);
+  }
   else return false;
   return true;
 }
@@ -1426,6 +1465,8 @@ static bool build_action_with_id(Block *b, const std::string &action_id, Action 
       b->initiating_event_node->tx != nullptr) {
     accts.push_back(b->initiating_event_node->tx->account);
   }
+  // Anyone can list an NFT for any seller, so the seller is in accounts only through a transaction of their own.
+  if (a.type == "nft_fixed_sale_create") a.destination_secondary = av_addr(dg(b->data, "seller"));
   std::sort(accts.begin(), accts.end());
   accts.erase(std::unique(accts.begin(), accts.end()), accts.end());
   a.accounts = std::move(accts);
