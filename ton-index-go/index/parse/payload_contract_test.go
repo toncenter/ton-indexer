@@ -15,7 +15,7 @@ import (
 
 const (
 	contractPath = "testdata/payload_contract.jsonl.gz"
-	contractRows = 1232
+	contractRows = 1483
 )
 
 type payloadContractRow struct {

@@ -1,18 +1,9 @@
 {
-  "api_bytes": 4376091,
-  "api_sha256": "3c2004ade666995d2e9a720e8cecb9bc3c989a0749b27f3fba1367b8f97d6a0a",
-  "engine_binary_sha256": "517a5e84f1378226200f6262849b8a28fd8f1d5838a4fb9a94118be925300781",
-  "golden_files": 299,
-  "golden_set_sha256": "1615c2d174ec4739a0e6a05b00e42f7bdf3b4067436eaeb0058a079e5259c093",
-  "gzip_bytes": 808948,
-  "gzip_sha256": "a7fd4699dfa0f28bc151862eafe30c40fcb6058343d0e1ebaabf0f6166d2a94f",
-  "main_sha": "695d1810",
-  "payload_bytes": 2880606,
-  "payload_sha256": "7214ed523dff209db20ec03ee6b255ff5371108b12fe75de30996f9539e30102",
+  "main_sha": "bbde8a4b3c0e1b4b10c055cf278e4a9f139039ce",
   "rows_by_type": {
     "auction_bid": 3,
     "auction_outbid": 2,
-    "call_contract": 596,
+    "call_contract": 847,
     "change_dns": 5,
     "change_wallet_key": 3,
     "cocoon_client_change_secret_hash": 1,
@@ -95,414 +86,423 @@
   },
   "type_breakdown": {
     "auction_bid": {
-      "bytes": 9902,
-      "gzip_bytes": 3002,
-      "rows": 3
+      "rows": 3,
+      "payload_bytes": 248,
+      "wire_bytes": 2649
     },
     "auction_outbid": {
-      "bytes": 6279,
-      "gzip_bytes": 2026,
-      "rows": 2
+      "rows": 2,
+      "payload_bytes": 4,
+      "wire_bytes": 1829
     },
     "call_contract": {
-      "bytes": 1485221,
-      "gzip_bytes": 249181,
-      "rows": 596
+      "rows": 847,
+      "payload_bytes": 1729,
+      "wire_bytes": 585651
     },
     "change_dns": {
-      "bytes": 17737,
-      "gzip_bytes": 3036,
-      "rows": 5
+      "rows": 5,
+      "payload_bytes": 615,
+      "wire_bytes": 4245
     },
     "change_wallet_key": {
-      "bytes": 10602,
-      "gzip_bytes": 2846,
-      "rows": 3
+      "rows": 3,
+      "payload_bytes": 644,
+      "wire_bytes": 2234
     },
     "cocoon_client_change_secret_hash": {
-      "bytes": 3305,
-      "gzip_bytes": 1405,
-      "rows": 1
+      "rows": 1,
+      "payload_bytes": 47,
+      "wire_bytes": 874
     },
     "cocoon_client_increase_stake": {
-      "bytes": 2996,
-      "gzip_bytes": 1371,
-      "rows": 1
+      "rows": 1,
+      "payload_bytes": 4,
+      "wire_bytes": 845
     },
     "cocoon_client_register": {
-      "bytes": 3055,
-      "gzip_bytes": 1367,
-      "rows": 1
+      "rows": 1,
+      "payload_bytes": 22,
+      "wire_bytes": 838
     },
     "cocoon_client_request_refund": {
-      "bytes": 6322,
-      "gzip_bytes": 2488,
-      "rows": 2
+      "rows": 2,
+      "payload_bytes": 20,
+      "wire_bytes": 1778
     },
     "cocoon_client_top_up": {
-      "bytes": 3189,
-      "gzip_bytes": 1400,
-      "rows": 1
+      "rows": 1,
+      "payload_bytes": 12,
+      "wire_bytes": 936
     },
     "cocoon_client_withdraw": {
-      "bytes": 3175,
-      "gzip_bytes": 1493,
-      "rows": 1
+      "rows": 1,
+      "payload_bytes": 12,
+      "wire_bytes": 891
     },
     "cocoon_grant_refund": {
-      "bytes": 4110,
-      "gzip_bytes": 1759,
-      "rows": 1
+      "rows": 1,
+      "payload_bytes": 94,
+      "wire_bytes": 1127
     },
     "cocoon_proxy_charge": {
-      "bytes": 3549,
-      "gzip_bytes": 1521,
-      "rows": 1
+      "rows": 1,
+      "payload_bytes": 94,
+      "wire_bytes": 916
     },
     "cocoon_proxy_payout": {
-      "bytes": 3123,
-      "gzip_bytes": 1366,
-      "rows": 1
+      "rows": 1,
+      "payload_bytes": 12,
+      "wire_bytes": 915
     },
     "cocoon_register_proxy": {
-      "bytes": 2309,
-      "gzip_bytes": 1098,
-      "rows": 1
+      "rows": 1,
+      "payload_bytes": 4,
+      "wire_bytes": 630
     },
     "cocoon_unregister_proxy": {
-      "bytes": 2347,
-      "gzip_bytes": 1114,
-      "rows": 1
+      "rows": 1,
+      "payload_bytes": 6,
+      "wire_bytes": 634
     },
     "cocoon_worker_payout": {
-      "bytes": 7690,
-      "gzip_bytes": 2787,
-      "rows": 2
+      "rows": 2,
+      "payload_bytes": 81,
+      "wire_bytes": 2147
     },
     "coffee_create_pool": {
-      "bytes": 14382,
-      "gzip_bytes": 5541,
-      "rows": 2
+      "rows": 2,
+      "payload_bytes": 284,
+      "wire_bytes": 3961
     },
     "coffee_create_pool_creator": {
-      "bytes": 23454,
-      "gzip_bytes": 6875,
-      "rows": 5
+      "rows": 5,
+      "payload_bytes": 226,
+      "wire_bytes": 6728
     },
     "coffee_create_vault": {
-      "bytes": 3452,
-      "gzip_bytes": 1555,
-      "rows": 1
+      "rows": 1,
+      "payload_bytes": 2,
+      "wire_bytes": 1020
     },
     "coffee_mev_protect_hold_funds": {
-      "bytes": 2874,
-      "gzip_bytes": 1305,
-      "rows": 1
+      "rows": 1,
+      "payload_bytes": 2,
+      "wire_bytes": 798
     },
     "coffee_staking_claim_rewards": {
-      "bytes": 8481,
-      "gzip_bytes": 3188,
-      "rows": 2
+      "rows": 2,
+      "payload_bytes": 4,
+      "wire_bytes": 2551
     },
     "coffee_staking_deposit": {
-      "bytes": 10176,
-      "gzip_bytes": 3857,
-      "rows": 2
+      "rows": 2,
+      "payload_bytes": 88,
+      "wire_bytes": 2948
     },
     "coffee_staking_withdraw": {
-      "bytes": 5154,
-      "gzip_bytes": 2183,
-      "rows": 1
+      "rows": 1,
+      "payload_bytes": 53,
+      "wire_bytes": 1482
     },
     "contract_deploy": {
-      "bytes": 276913,
-      "gzip_bytes": 68412,
-      "rows": 114
+      "rows": 114,
+      "payload_bytes": 333,
+      "wire_bytes": 77075
     },
     "dedust_v2_claim_fees": {
-      "bytes": 27084,
-      "gzip_bytes": 8854,
-      "rows": 5
+      "rows": 5,
+      "payload_bytes": 847,
+      "wire_bytes": 6832
     },
     "dedust_v2_claim_reward": {
-      "bytes": 14782,
-      "gzip_bytes": 4785,
-      "rows": 3
+      "rows": 3,
+      "payload_bytes": 404,
+      "wire_bytes": 3854
     },
     "delete_dns": {
-      "bytes": 2761,
-      "gzip_bytes": 957,
-      "rows": 1
+      "rows": 1,
+      "payload_bytes": 37,
+      "wire_bytes": 737
     },
     "dex_deposit_liquidity": {
-      "bytes": 262800,
-      "gzip_bytes": 79665,
-      "rows": 40
+      "rows": 40,
+      "payload_bytes": 6600,
+      "wire_bytes": 66578
     },
     "dex_withdraw_liquidity": {
-      "bytes": 106532,
-      "gzip_bytes": 26769,
-      "rows": 17
+      "rows": 17,
+      "payload_bytes": 3703,
+      "wire_bytes": 25585
     },
     "dns_purchase": {
-      "bytes": 30006,
-      "gzip_bytes": 6621,
-      "rows": 9
+      "rows": 9,
+      "payload_bytes": 698,
+      "wire_bytes": 7823
     },
     "dns_release": {
-      "bytes": 14483,
-      "gzip_bytes": 3413,
-      "rows": 5
+      "rows": 5,
+      "payload_bytes": 276,
+      "wire_bytes": 3828
     },
     "election_deposit": {
-      "bytes": 4657,
-      "gzip_bytes": 1818,
-      "rows": 2
+      "rows": 2,
+      "payload_bytes": 4,
+      "wire_bytes": 1289
     },
     "election_recover": {
-      "bytes": 2325,
-      "gzip_bytes": 1118,
-      "rows": 1
+      "rows": 1,
+      "payload_bytes": 2,
+      "wire_bytes": 644
     },
     "evaa_liquidate": {
-      "bytes": 58117,
-      "gzip_bytes": 18195,
-      "rows": 11
+      "rows": 11,
+      "payload_bytes": 631,
+      "wire_bytes": 16411
     },
     "evaa_supply": {
-      "bytes": 19725,
-      "gzip_bytes": 5782,
-      "rows": 4
+      "rows": 4,
+      "payload_bytes": 444,
+      "wire_bytes": 5062
     },
     "evaa_withdraw": {
-      "bytes": 30763,
-      "gzip_bytes": 8603,
-      "rows": 7
+      "rows": 7,
+      "payload_bytes": 716,
+      "wire_bytes": 7949
     },
     "gasless_request": {
-      "bytes": 16985,
-      "gzip_bytes": 4031,
-      "rows": 7
+      "rows": 7,
+      "payload_bytes": 49,
+      "wire_bytes": 4697
     },
     "jetton_burn": {
-      "bytes": 12024,
-      "gzip_bytes": 3656,
-      "rows": 4
+      "rows": 4,
+      "payload_bytes": 8,
+      "wire_bytes": 3524
     },
     "jetton_mint": {
-      "bytes": 33408,
-      "gzip_bytes": 10829,
-      "rows": 10
+      "rows": 10,
+      "payload_bytes": 20,
+      "wire_bytes": 9848
     },
     "jetton_swap": {
-      "bytes": 434203,
-      "gzip_bytes": 109247,
-      "rows": 53
+      "rows": 53,
+      "payload_bytes": 20838,
+      "wire_bytes": 99997
     },
     "jetton_transfer": {
-      "bytes": 500946,
-      "gzip_bytes": 119023,
-      "rows": 68
+      "rows": 68,
+      "payload_bytes": 32740,
+      "wire_bytes": 112144
     },
     "jvault_claim": {
-      "bytes": 4576,
-      "gzip_bytes": 2113,
-      "rows": 1
+      "rows": 1,
+      "payload_bytes": 47,
+      "wire_bytes": 1304
     },
     "jvault_stake": {
-      "bytes": 26930,
-      "gzip_bytes": 10533,
-      "rows": 5
+      "rows": 5,
+      "payload_bytes": 220,
+      "wire_bytes": 7857
     },
     "jvault_unstake": {
-      "bytes": 9661,
-      "gzip_bytes": 4209,
-      "rows": 2
+      "rows": 2,
+      "payload_bytes": 8,
+      "wire_bytes": 2936
     },
     "jvault_unstake_request": {
-      "bytes": 16680,
-      "gzip_bytes": 5979,
-      "rows": 4
+      "rows": 4,
+      "payload_bytes": 12,
+      "wire_bytes": 4992
     },
     "layerzero_commit_packet": {
-      "bytes": 13780,
-      "gzip_bytes": 4542,
-      "rows": 2
+      "rows": 2,
+      "payload_bytes": 666,
+      "wire_bytes": 3432
     },
     "layerzero_dvn_verify": {
-      "bytes": 5092,
-      "gzip_bytes": 2177,
-      "rows": 1
+      "rows": 1,
+      "payload_bytes": 159,
+      "wire_bytes": 1281
     },
     "layerzero_receive": {
-      "bytes": 11980,
-      "gzip_bytes": 3771,
-      "rows": 2
+      "rows": 2,
+      "payload_bytes": 569,
+      "wire_bytes": 3061
     },
     "layerzero_send": {
-      "bytes": 27670,
-      "gzip_bytes": 9162,
-      "rows": 3
+      "rows": 3,
+      "payload_bytes": 1583,
+      "wire_bytes": 6659
     },
     "layerzero_send_tokens": {
-      "bytes": 11611,
-      "gzip_bytes": 4725,
-      "rows": 1
+      "rows": 1,
+      "payload_bytes": 543,
+      "wire_bytes": 2995
     },
     "multisig_approve": {
-      "bytes": 6579,
-      "gzip_bytes": 2577,
-      "rows": 2
+      "rows": 2,
+      "payload_bytes": 17,
+      "wire_bytes": 1885
     },
     "multisig_create_order": {
-      "bytes": 22940,
-      "gzip_bytes": 6171,
-      "rows": 5
+      "rows": 5,
+      "payload_bytes": 776,
+      "wire_bytes": 5615
     },
     "multisig_execute": {
-      "bytes": 28148,
-      "gzip_bytes": 8343,
-      "rows": 5
+      "rows": 5,
+      "payload_bytes": 1858,
+      "wire_bytes": 6178
     },
     "nft_cancel_auction": {
-      "bytes": 3387,
-      "gzip_bytes": 1360,
-      "rows": 1
+      "rows": 1,
+      "payload_bytes": 38,
+      "wire_bytes": 918
     },
     "nft_cancel_sale": {
-      "bytes": 3372,
-      "gzip_bytes": 1371,
-      "rows": 1
+      "rows": 1,
+      "payload_bytes": 38,
+      "wire_bytes": 915
     },
     "nft_mint": {
-      "bytes": 14587,
-      "gzip_bytes": 4292,
-      "rows": 5
+      "rows": 5,
+      "payload_bytes": 112,
+      "wire_bytes": 4258
     },
     "nft_purchase": {
-      "bytes": 40685,
-      "gzip_bytes": 9414,
-      "rows": 7
+      "rows": 7,
+      "payload_bytes": 1351,
+      "wire_bytes": 9142
     },
     "nft_put_on_auction": {
-      "bytes": 6039,
-      "gzip_bytes": 2345,
-      "rows": 1
+      "rows": 1,
+      "payload_bytes": 218,
+      "wire_bytes": 1481
     },
     "nft_put_on_sale": {
-      "bytes": 5847,
-      "gzip_bytes": 2230,
-      "rows": 1
+      "rows": 1,
+      "payload_bytes": 204,
+      "wire_bytes": 1464
     },
     "nft_transfer": {
-      "bytes": 171029,
-      "gzip_bytes": 39245,
-      "rows": 29
+      "rows": 29,
+      "payload_bytes": 8906,
+      "wire_bytes": 37141
     },
     "nft_update_sale": {
-      "bytes": 3565,
-      "gzip_bytes": 1332,
-      "rows": 1
+      "rows": 1,
+      "payload_bytes": 92,
+      "wire_bytes": 893
     },
     "renew_dns": {
-      "bytes": 2471,
-      "gzip_bytes": 893,
-      "rows": 1
+      "rows": 1,
+      "payload_bytes": 2,
+      "wire_bytes": 701
     },
     "stake_deposit": {
-      "bytes": 32529,
-      "gzip_bytes": 9751,
-      "rows": 10
+      "rows": 10,
+      "payload_bytes": 193,
+      "wire_bytes": 9203
     },
     "stake_withdrawal": {
-      "bytes": 46343,
-      "gzip_bytes": 9928,
-      "rows": 16
+      "rows": 16,
+      "payload_bytes": 364,
+      "wire_bytes": 12576
     },
     "stake_withdrawal_request": {
-      "bytes": 28906,
-      "gzip_bytes": 7451,
-      "rows": 10
+      "rows": 10,
+      "payload_bytes": 174,
+      "wire_bytes": 7971
     },
     "subscribe": {
-      "bytes": 9378,
-      "gzip_bytes": 2893,
-      "rows": 3
+      "rows": 3,
+      "payload_bytes": 6,
+      "wire_bytes": 2745
     },
     "teleitem_cancel_auction": {
-      "bytes": 12042,
-      "gzip_bytes": 3655,
-      "rows": 4
+      "rows": 4,
+      "payload_bytes": 8,
+      "wire_bytes": 3414
     },
     "teleitem_start_auction": {
-      "bytes": 8495,
-      "gzip_bytes": 2529,
-      "rows": 2
+      "rows": 2,
+      "payload_bytes": 310,
+      "wire_bytes": 1988
     },
     "tgbtc_burn": {
-      "bytes": 17145,
-      "gzip_bytes": 6118,
-      "rows": 4
+      "rows": 4,
+      "payload_bytes": 8,
+      "wire_bytes": 5186
     },
     "tgbtc_burn_fallback": {
-      "bytes": 1708,
-      "gzip_bytes": 935,
-      "rows": 1
+      "rows": 1,
+      "payload_bytes": 2,
+      "wire_bytes": 419
     },
     "tgbtc_dkg_log_fallback": {
-      "bytes": 2172,
-      "gzip_bytes": 884,
-      "rows": 1
+      "rows": 1,
+      "payload_bytes": 49,
+      "wire_bytes": 511
     },
     "tgbtc_mint": {
-      "bytes": 22981,
-      "gzip_bytes": 8927,
-      "rows": 4
+      "rows": 4,
+      "payload_bytes": 148,
+      "wire_bytes": 6983
     },
     "tgbtc_mint_fallback": {
-      "bytes": 2902,
-      "gzip_bytes": 925,
-      "rows": 1
+      "rows": 1,
+      "payload_bytes": 37,
+      "wire_bytes": 793
     },
     "tgbtc_new_key": {
-      "bytes": 7162,
-      "gzip_bytes": 2407,
-      "rows": 2
+      "rows": 2,
+      "payload_bytes": 74,
+      "wire_bytes": 2004
     },
     "tgbtc_new_key_fallback": {
-      "bytes": 2773,
-      "gzip_bytes": 929,
-      "rows": 1
+      "rows": 1,
+      "payload_bytes": 37,
+      "wire_bytes": 732
     },
     "ton_transfer": {
-      "bytes": 205601,
-      "gzip_bytes": 43979,
-      "rows": 81
+      "rows": 81,
+      "payload_bytes": 820,
+      "wire_bytes": 55683
     },
     "tonco_deploy_pool": {
-      "bytes": 24015,
-      "gzip_bytes": 5112,
-      "rows": 5
+      "rows": 5,
+      "payload_bytes": 896,
+      "wire_bytes": 5401
     },
     "unknown": {
-      "bytes": 4473,
-      "gzip_bytes": 1006,
-      "rows": 3
+      "rows": 3,
+      "payload_bytes": 6,
+      "wire_bytes": 1122
     },
     "unsubscribe": {
-      "bytes": 5866,
-      "gzip_bytes": 2061,
-      "rows": 2
+      "rows": 2,
+      "payload_bytes": 4,
+      "wire_bytes": 1702
     },
     "vesting_add_whitelist": {
-      "bytes": 2995,
-      "gzip_bytes": 1237,
-      "rows": 1
+      "rows": 1,
+      "payload_bytes": 75,
+      "wire_bytes": 776
     },
     "vesting_send_message": {
-      "bytes": 10578,
-      "gzip_bytes": 3301,
-      "rows": 3
+      "rows": 3,
+      "payload_bytes": 235,
+      "wire_bytes": 2810
     }
-  }
+  },
+  "golden_files": 300,
+  "golden_set_sha256": "707cbd302b10caecdd4a07dd9fd434d15a7f0c6e2e8ba4a0e0bacb1d043ef8e5",
+  "payload_sha256": "6bd61dce54856d5e10ea3218004da42ef49dd2305776a625e2ea98bf9b965bea",
+  "payload_bytes": 3264895,
+  "api_sha256": "86abb7a59c02028fba540c5ebbdeb1c79e0e904d907920b39f953d2366d08c0b",
+  "api_bytes": 4986538,
+  "gzip_sha256": "b9228534b594915770b725da2b2504e023086587940893e8fc0468862f2cdeb3",
+  "gzip_bytes": 865629,
+  "engine_binary_sha256": "80ee011045e1c1a41d7af1dcf5ad27a1bcfa1a7c38d7da3583616248d38143a9"
 }
