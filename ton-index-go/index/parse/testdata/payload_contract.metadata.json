@@ -1,5 +1,5 @@
 {
-  "main_sha": "bbde8a4b3c0e1b4b10c055cf278e4a9f139039ce",
+  "main_sha": "66b3a0c4e978317749e44e6375268c10acfe6aaf",
   "rows_by_type": {
     "auction_bid": 3,
     "auction_outbid": 2,
@@ -41,7 +41,7 @@
     "gasless_request": 7,
     "jetton_burn": 4,
     "jetton_mint": 10,
-    "jetton_swap": 53,
+    "jetton_swap": 55,
     "jetton_transfer": 68,
     "jvault_claim": 1,
     "jvault_stake": 5,
@@ -286,9 +286,9 @@
       "wire_bytes": 9848
     },
     "jetton_swap": {
-      "rows": 53,
-      "payload_bytes": 20838,
-      "wire_bytes": 99997
+      "rows": 55,
+      "payload_bytes": 21524,
+      "wire_bytes": 103445
     },
     "jetton_transfer": {
       "rows": 68,
@@ -496,13 +496,13 @@
       "wire_bytes": 2810
     }
   },
-  "golden_files": 300,
-  "golden_set_sha256": "707cbd302b10caecdd4a07dd9fd434d15a7f0c6e2e8ba4a0e0bacb1d043ef8e5",
-  "payload_sha256": "6bd61dce54856d5e10ea3218004da42ef49dd2305776a625e2ea98bf9b965bea",
-  "payload_bytes": 3264895,
-  "api_sha256": "86abb7a59c02028fba540c5ebbdeb1c79e0e904d907920b39f953d2366d08c0b",
-  "api_bytes": 4986538,
-  "gzip_sha256": "b9228534b594915770b725da2b2504e023086587940893e8fc0468862f2cdeb3",
-  "gzip_bytes": 865629,
+  "golden_files": 302,
+  "golden_set_sha256": "0240e05fa606136c00d8a37a92b58255cacb4d0dbeef03abe2791464d7a211bd",
+  "payload_sha256": "af88f37708e4a84fe4a20130d25daffe6caf676f029b730606bbbf1a7ede84cd",
+  "payload_bytes": 3275272,
+  "api_sha256": "b9b81078e3999a7b4b0afea8ce0b63a4d4d298e83b4081ccb90eae6611dac723",
+  "api_bytes": 5001484,
+  "gzip_sha256": "616b3a20d5bd1ed67b2551fc90275b69247e636a4e7cabfe47486625579c3395",
+  "gzip_bytes": 870098,
   "engine_binary_sha256": "80ee011045e1c1a41d7af1dcf5ad27a1bcfa1a7c38d7da3583616248d38143a9"
 }
