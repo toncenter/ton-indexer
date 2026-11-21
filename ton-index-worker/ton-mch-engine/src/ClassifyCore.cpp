@@ -205,12 +205,24 @@ void unwind_markers(std::vector<Block *> &blocks, const char *btype) {
   }
 }
 
+// Promote nft_mint children of tonstakers_withdraw_request to the spine so the mint row stays.
+void unwind_nft_mints(std::vector<Block *> &spine) {
+  const std::size_t n = spine.size();
+  for (std::size_t i = 0; i < n; i++) {
+    if (spine[i]->btype != mch::btype::kTonstakersWithdrawRequest) continue;
+    for (Block *c : spine[i]->children_blocks) {
+      if (c->btype == mch::btype::kNftMint) spine.push_back(c);
+    }
+  }
+}
+
 // Order is load-bearing: V1 merge before V2 pairing, markers unwound last.
 void run_post_processors(std::vector<Block *> &spine, BlockArena &arena,
                          std::set<Block *> &removed) {
   post_process_dedust_liquidity(spine, removed);
   post_process_dedust_v2_liquidity(spine, removed);
   post_process_stonfi_v2_liquidity(spine, arena, removed);
+  unwind_nft_mints(spine);
   unwind_markers(spine, mch::btype::kContractDeploy);
   unwind_markers(spine, mch::btype::kGaslessRequest);
 }

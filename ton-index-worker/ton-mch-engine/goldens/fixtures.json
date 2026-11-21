@@ -1606,6 +1606,12 @@
    "group": "tonco",
    "name": "Tonco v2 swap USDT -> TON via wGRAM",
    "slug": "tonco-v2-swap-usdt-to-ton-via-wgram"
+  },
+  "AW6qvdOLx4SsHA3KvruPHzeLufrX7Em0ToWUbGyD-IY=": {
+   "group": "tonstakers",
+   "name": "TS Withdrawal request (raw NFT init)",
+   "slug": "ts-withdrawal-request-raw-init",
+   "note": "payout NFT item not in interfaces, so no nft_mint block forms"
   }
  }
 }

@@ -1,5 +1,5 @@
 {
-  "main_sha": "66b3a0c4e978317749e44e6375268c10acfe6aaf",
+  "main_sha": "85cd0c78e19e50a9ce9e9778cd0a8db73f4e7d17",
   "rows_by_type": {
     "auction_bid": 3,
     "auction_outbid": 2,
@@ -25,7 +25,7 @@
     "coffee_staking_claim_rewards": 2,
     "coffee_staking_deposit": 2,
     "coffee_staking_withdraw": 1,
-    "contract_deploy": 114,
+    "contract_deploy": 115,
     "dedust_v2_claim_fees": 5,
     "dedust_v2_claim_reward": 3,
     "delete_dns": 1,
@@ -61,12 +61,12 @@
     "nft_purchase": 7,
     "nft_put_on_auction": 1,
     "nft_put_on_sale": 1,
-    "nft_transfer": 29,
+    "nft_transfer": 28,
     "nft_update_sale": 1,
     "renew_dns": 1,
     "stake_deposit": 10,
     "stake_withdrawal": 16,
-    "stake_withdrawal_request": 10,
+    "stake_withdrawal_request": 11,
     "subscribe": 3,
     "teleitem_cancel_auction": 4,
     "teleitem_start_auction": 2,
@@ -206,9 +206,9 @@
       "wire_bytes": 1482
     },
     "contract_deploy": {
-      "rows": 114,
-      "payload_bytes": 333,
-      "wire_bytes": 77075
+      "rows": 115,
+      "payload_bytes": 335,
+      "wire_bytes": 77756
     },
     "dedust_v2_claim_fees": {
       "rows": 5,
@@ -386,9 +386,9 @@
       "wire_bytes": 1464
     },
     "nft_transfer": {
-      "rows": 29,
-      "payload_bytes": 8906,
-      "wire_bytes": 37141
+      "rows": 28,
+      "payload_bytes": 8868,
+      "wire_bytes": 36374
     },
     "nft_update_sale": {
       "rows": 1,
@@ -411,9 +411,9 @@
       "wire_bytes": 12576
     },
     "stake_withdrawal_request": {
-      "rows": 10,
-      "payload_bytes": 174,
-      "wire_bytes": 7971
+      "rows": 11,
+      "payload_bytes": 228,
+      "wire_bytes": 9523
     },
     "subscribe": {
       "rows": 3,
@@ -496,13 +496,13 @@
       "wire_bytes": 2810
     }
   },
-  "golden_files": 302,
-  "golden_set_sha256": "0240e05fa606136c00d8a37a92b58255cacb4d0dbeef03abe2791464d7a211bd",
-  "payload_sha256": "af88f37708e4a84fe4a20130d25daffe6caf676f029b730606bbbf1a7ede84cd",
-  "payload_bytes": 3275272,
-  "api_sha256": "b9b81078e3999a7b4b0afea8ce0b63a4d4d298e83b4081ccb90eae6611dac723",
-  "api_bytes": 5001484,
-  "gzip_sha256": "616b3a20d5bd1ed67b2551fc90275b69247e636a4e7cabfe47486625579c3395",
-  "gzip_bytes": 870098,
-  "engine_binary_sha256": "80ee011045e1c1a41d7af1dcf5ad27a1bcfa1a7c38d7da3583616248d38143a9"
+  "golden_files": 303,
+  "golden_set_sha256": "3403865c72226384fb6c1985d21c9b31f187a02432867ba7eea3a2e0c6429570",
+  "payload_sha256": "8aad7b17dd8f6d5e6323e97ca77f16bdb40bd9450aa1f0692fe65f59c34ee6bd",
+  "payload_bytes": 3278435,
+  "api_sha256": "9299d087df2ab3afc25aaef0c0e4ed1a9b278dfb3fc897f31c81490ba6070d57",
+  "api_bytes": 5005863,
+  "gzip_sha256": "ff5f43c8a3caaf5c0d1a1fb8f9b8c785754c226beedb13aa638d767c59628472",
+  "gzip_bytes": 871705,
+  "engine_binary_sha256": "b74bff289e8b0a7bc7122c70238cdc05a7a678ee20ee8e4d285da99aca1b1480"
 }

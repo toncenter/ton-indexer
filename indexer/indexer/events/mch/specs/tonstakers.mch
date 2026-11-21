@@ -57,14 +57,17 @@ matcher tonstakers_withdraw {
         -> op TONStakersWithdrawRequest @request
           -> xor {
                  op TONStakersPoolWithdrawal @immediate_withdrawal
+                 # On init the payout item sends ownership_assigned to the user (liquid-staking-contract@1f4e9bad contracts/payout_nft/nft-item.func:193).
                  op TONStakersMintNFT
-                   -> { maybe peek btype nft_mint @minted_block
-                      ; maybe peek op TONStakersInitNFT @minted_call }
+                   -> maybe xor {
+                          btype nft_mint @minted -> maybe op NftOwnershipAssigned
+                          op TONStakersInitNFT @minted -> maybe op NftOwnershipAssigned
+                      }
              }
 
-    let minted = (minted_block.msg.destination ?? addr_none()) if minted_block != null else ((minted_call.msg.destination ?? addr_none()) if minted_call != null else null)
+    let minted_nft = (minted.msg.destination ?? addr_none()) if minted != null else null
     failed when burn.failed
-    failed when immediate_withdrawal == null and minted == null
+    failed when immediate_withdrawal == null and minted_nft == null
     produces switch {
         when immediate_withdrawal != null => tonstakers_withdraw out {
             stake_holder: burn.msg.source
@@ -79,7 +82,7 @@ matcher tonstakers_withdraw {
             tsTON_wallet: burn.msg.destination
             pool:         request.msg.destination
             tokens_burnt: amount(burn.body.amount)
-            minted_nft:   minted
+            minted_nft:   minted_nft
             asset:        asset(request.msg.source)
         }
     }
