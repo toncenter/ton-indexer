@@ -651,6 +651,7 @@ const std::vector<std::pair<std::string, MsgParserFn>> &abi_message_parsers() {
       {"NftTransfer", &abi_parse_nft_transfer},
       {"SaleUpdateMessage", &abi_parse_body<nft_sale::SaleUpdateMessage>},
       {"NftReportStaticData", &abi_parse_body<nft_sale::NftReportStaticData>},
+      {"FixedSaleChangePrice", &abi_parse_body<nft_sale::FixedSaleChangePrice>},
       {"TONStakersNftBurnNotification",
        &abi_parse_body<tonstakers::TONStakersNftBurnNotification>},
       {"VestingAddWhiteList", &abi_parse_vesting_add_whitelist},

@@ -3,9 +3,6 @@
 #include "host/HostCommon.h"
 #include "host/HostImpls.h"
 
-#include "BlockTree.h"
-#include "TraceModel.h"
-#include "btypes_gen.h"
 #include "parse/PSlice.h"
 
 #include "block/block-parse.h"
@@ -83,43 +80,6 @@ EvalResult nft_fixed_sale_init(BuildEnv &env, const std::vector<Value> &args) {
   }
   auto r = parse_nft_fixed_sale(address, r_data.move_as_ok());
   return rt_ok(r.is_ok() ? r.move_as_ok() : Value::null());
-}
-
-EvalResult nft_fixed_sale_fee(BuildEnv &env, const std::vector<Value> &args) {
-  (void)env;
-  const Value *bps = args[0].field("fee_bps");
-  const Value &price = args[1];
-  if (bps == nullptr || bps->t != VType::Int || (price.t != VType::Int && price.t != VType::Amount) ||
-      price.num.is_null()) {
-    return rt_ok(Value::null());
-  }
-  return rt_ok(Value::make_int(td::muldiv(price.num, bps->num, td::make_refint(10000))));
-}
-
-// ChangePrice#474d0002 price:Coins
-EvalResult nft_fixed_sale_new_price(BuildEnv &env, const std::vector<Value> &args) {
-  (void)env;
-  const Block *b = as_block(args[0]);
-  if (b == nullptr) {
-    return rt_ok(Value::null());
-  }
-  auto r_body = block_body(b);
-  if (r_body.is_error()) {
-    return rt_ok(Value::null());
-  }
-  auto r_cs = ordinary_cell_slice(r_body.move_as_ok());
-  if (r_cs.is_error() || !r_cs.ok_ref().advance(32)) {
-    return rt_ok(Value::null());
-  }
-  auto r_price = load_var_uint16(r_cs.ok_ref());
-  return rt_ok(r_price.is_ok() ? Value::make_int(r_price.move_as_ok()) : Value::null());
-}
-
-// A top-up carrying the same StateInit can reach a sale deployed earlier.
-bool state_init_deploy(const Block *b) {
-  const Message *m = b != nullptr && b->btype == mch::btype::kTonTransfer ? block_msg(b) : nullptr;
-  return m != nullptr && m->init_state && m->tx != nullptr &&
-         (m->tx->orig_status == "nonexist" || m->tx->orig_status == "uninit");
 }
 
 }  // namespace mch

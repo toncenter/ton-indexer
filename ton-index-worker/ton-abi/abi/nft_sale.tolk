@@ -184,7 +184,11 @@ struct (0x8b771735) NftReportStaticData {
     collection: any_address;
 }
 
-type AllowedMessage = NftOwnershipAssignedPrevOwner | NftTransfer | SaleUpdateMessage | NftReportStaticData
+struct (0x474d0002) FixedSaleChangePrice {
+    price: coins;
+}
+
+type AllowedMessage = NftOwnershipAssignedPrevOwner | NftTransfer | SaleUpdateMessage | NftReportStaticData | FixedSaleChangePrice
 
 contract NftSaleMessages {
     incomingMessages: AllowedMessage
