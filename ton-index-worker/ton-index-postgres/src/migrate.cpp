@@ -1215,7 +1215,37 @@ EXECUTE FUNCTION update_nft_real_owner();
 }
 
 void run_1_3_1_migrations(const std::string& connection_string, bool dry_run) {
-  const auto query = "ALTER TABLE blocks DISABLE TRIGGER on_new_mc_block;\n" + set_version_query({1, 3, 1});
+  LOG(INFO) << "Running migrations to version 1.3.1";
+
+  LOG(INFO) << "Updating tables...";
+  try {
+    pqxx::connection c(connection_string);
+    pqxx::work txn(c);
+
+    std::string query = "";
+
+    query += "ALTER TABLE telemint_nft_items ALTER COLUMN end_time TYPE bigint;\n";
+
+    query += set_version_query({1, 3, 1});
+
+    if (dry_run) {
+      std::cout << query << std::endl;
+      return;
+    }
+
+    LOG(DEBUG) << query;
+    txn.exec(query).no_rows();
+    txn.commit();
+  } catch (const std::exception &e) {
+    LOG(ERROR) << "Error while migrating database: " << e.what();
+    std::exit(1);
+  }
+
+  LOG(INFO) << "Migration to version 1.3.1 completed successfully.";
+}
+
+void run_1_3_2_migrations(const std::string& connection_string, bool dry_run) {
+  const auto query = "ALTER TABLE blocks DISABLE TRIGGER on_new_mc_block;\n" + set_version_query({1, 3, 2});
   if (dry_run) {
     std::cout << query << std::endl;
     return;
@@ -1229,10 +1259,10 @@ void run_1_3_1_migrations(const std::string& connection_string, bool dry_run) {
     LOG(ERROR) << "Error while migrating database: " << e.what();
     std::exit(1);
   }
-  LOG(INFO) << "Migration to version 1.3.1 completed; classifier task trigger disabled.";
+  LOG(INFO) << "Migration to version 1.3.2 completed; classifier task trigger disabled.";
 }
 
-void run_1_3_2_migrations(const std::string& connection_string, bool dry_run) {
+void run_1_3_3_migrations(const std::string& connection_string, bool dry_run) {
   const auto query = R"SQL(create table if not exists _classifier_block_issues
 (
     id         serial primary key,
@@ -1241,7 +1271,7 @@ void run_1_3_2_migrations(const std::string& connection_string, bool dry_run) {
     created_at timestamp not null default now()
 );
 create index if not exists _classifier_block_issues_mc_seqno_idx on _classifier_block_issues (mc_seqno);
-)SQL" + set_version_query({1, 3, 2});
+)SQL" + set_version_query({1, 3, 3});
   if (dry_run) {
     std::cout << query << std::endl;
     return;
@@ -1255,7 +1285,7 @@ create index if not exists _classifier_block_issues_mc_seqno_idx on _classifier_
     LOG(ERROR) << "Error while migrating database: " << e.what();
     std::exit(1);
   }
-  LOG(INFO) << "Migration to version 1.3.2 completed; classifier block issues table created.";
+  LOG(INFO) << "Migration to version 1.3.3 completed; classifier block issues table created.";
 }
 
 void create_indexes(std::string connection_string, bool dry_run) {
@@ -1489,9 +1519,14 @@ int main(int argc, char *argv[]) {
       current_version = Version{1, 3, 1};
     }
 
-    if (rerun_last_migration || migration_needed(current_version, Version{1, 3, 2})) {
+    if (migration_needed(current_version, Version{1, 3, 2})) {
       run_1_3_2_migrations(pg_connection_string, dry_run);
       current_version = Version{1, 3, 2};
+    }
+
+    if (rerun_last_migration || migration_needed(current_version, Version{1, 3, 3})) {
+      run_1_3_3_migrations(pg_connection_string, dry_run);
+      current_version = Version{1, 3, 3};
     }
 
     // finally, we bump a version to the latest

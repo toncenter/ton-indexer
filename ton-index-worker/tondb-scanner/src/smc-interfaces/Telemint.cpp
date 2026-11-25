@@ -49,8 +49,8 @@ td::Result<TelemintContract::Result> TelemintContract::detect(
   data.token_name = std::move(token_name);
 
   // 2. Get auction state (may throw if no auction)
-  auto auction_state_r = execute_smc_method<5>(address, code_cell, data_cell, config, "get_telemint_auction_state", {},
-            {vm::StackEntry::Type::t_slice, vm::StackEntry::Type::t_int, vm::StackEntry::Type::t_int,
+  auto auction_state_r = execute_smc_method_nullable<5>(address, code_cell, data_cell, config, "get_telemint_auction_state", {},
+            {nullable(vm::StackEntry::Type::t_slice), vm::StackEntry::Type::t_int, vm::StackEntry::Type::t_int,
              vm::StackEntry::Type::t_int, vm::StackEntry::Type::t_int});
 
   bool has_auction = auction_state_r.is_ok();
@@ -60,7 +60,7 @@ td::Result<TelemintContract::Result> TelemintContract::detect(
 
     // Parse bidder_address (can be null)
     auto bidder_slice = auction_state_stack[0].as_slice();
-    if (bidder_slice->size() > 0) {
+    if (bidder_slice.not_null() && bidder_slice->size() > 0) {
       auto bidder_address = convert::to_std_address(bidder_slice);
       if (bidder_address.is_error()) {
         return bidder_address.move_as_error_prefix("bidder address parsing failed: ");

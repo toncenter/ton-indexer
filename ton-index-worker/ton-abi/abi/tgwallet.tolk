@@ -1,4 +1,4 @@
-tolk 1.4
+tolk 1.5.0
 
 // Key rotation declarations from the official Telegram wallet (WalletTg) contract.
 

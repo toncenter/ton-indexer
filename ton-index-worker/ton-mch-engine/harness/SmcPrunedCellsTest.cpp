@@ -169,14 +169,14 @@ struct Expect {
   const char *vm_code;  // integer or "-"
 };
 
-// Predictions from VmState::run() catch list: VmError/VmNoGas become exit codes;
-// VmVirtError is not caught and SmartContract's catch (...) LOG(FATAL) abort()s.
+// VmState::run() turns VmError/VmNoGas into exit codes; SmartContract catches
+// VmVirtError and returns ~Excno::virt_err (-15) without aborting.
 const Expect kExpect[] = {
     {"control", "exit:0", "0"},
     {"pruned_data", "exit:0", "9"},
     {"merkle_proof_data", "exit:0", "9"},
     {"library_cell_missing", "exit:0", "9"},
-    {"virtualized_pruned", "signal:6", "-"},
+    {"virtualized_pruned", "exit:0", "-15"},
 };
 
 bool run_forked(const Expect &expect, std::string &got_outcome, std::string &got_vm) {

@@ -1,4 +1,4 @@
-tolk 1.0
+tolk 1.5.0
 
 contract TolkCounter {
     incomingMessages: AllowedMessage
