@@ -28,4 +28,5 @@ BUILTIN_SIGNATURES: dict[str, int] = {
     "addr_hash_hex": 1,
     "out_messages": 1,
     "state_init": 1,
+    "muldiv": 3,
 }

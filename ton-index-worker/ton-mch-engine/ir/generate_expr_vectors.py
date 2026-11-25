@@ -390,6 +390,15 @@ _V: list[tuple] = [
     ("addr_hash_hex_str_fault", f'addr_hash_hex("{RAW}")', {}, FAULT),
     ("addr_hash_hex_leading_zero", f'addr_hash_hex(account("0:0F3A{"AB" * 30}"))', {}, "0xf3a" + "ab" * 30),
     ("addr_hash_hex_zero", f'addr_hash_hex(account("0:{"0" * 64}"))', {}, "0x0"),
+    ("muldiv_basic", "muldiv(5000000000, 250, 10000)", {}, 125000000),
+    ("muldiv_floor", "muldiv(7, 1, 2)", {}, 3),
+    ("muldiv_amount", "muldiv(amount(5000000000), 250, 10000)", {}, 125000000),
+    ("muldiv_wide_intermediate", f"muldiv({2**200}, {2**100}, {2**100})", {}, 2**200),
+    ("muldiv_null_a", "muldiv(null, 250, 10000)", {}, None),
+    ("muldiv_null_b", "muldiv(5000, null, 10000)", {}, None),
+    ("muldiv_null_c", "muldiv(5000, 250, null)", {}, None),
+    ("muldiv_zero_div_fault", "muldiv(5000, 250, 0)", {}, FAULT),
+    ("muldiv_str_fault", 'muldiv("5000", 250, 10000)', {}, FAULT),
     ("dotself_in_build_fault", ".", {}, FAULT),
 ]
 

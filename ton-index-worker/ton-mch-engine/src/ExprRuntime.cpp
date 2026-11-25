@@ -777,6 +777,23 @@ EvalResult rt_builtin_state_init(const Value &x) {
   return rt_ok(r_data.is_ok() ? Value::make_cell(r_data.move_as_ok()) : Value::null());
 }
 
+EvalResult rt_builtin_muldiv(const Value &a, const Value &b, const Value &c) {
+  if (rt_is_null(a) || rt_is_null(b) || rt_is_null(c)) return rt_ok(Value::null());
+  td::RefInt256 ai, bi, ci;
+  std::string err;
+  if (!coerce_int(a, ai, err) || !coerce_int(b, bi, err) || !coerce_int(c, ci, err)) {
+    return rt_fault("muldiv: " + err);
+  }
+  if (ci->sgn() == 0) {
+    return rt_fault("muldiv: division by zero");
+  }
+  td::RefInt256 res = td::muldiv(ai, bi, ci);
+  if (res.is_null() || !res->is_valid()) {
+    return rt_fault("muldiv: overflow");
+  }
+  return rt_ok(Value::make_int(std::move(res)));
+}
+
 EvalResult rt_builtin_uint_hex(const Value &x) {
   if (rt_is_null(x)) return rt_ok(Value::null());
   if (x.t != VType::Int || x.num.is_null() || x.num->sgn() < 0) {
@@ -966,6 +983,7 @@ EvalResult rt_call_builtin(const std::string &name, const std::vector<Value> &ar
       {"uint_hex", 1}, {"ext_addr_str", 1},
       {"txid_le_hex", 1}, {"hex", 2},
       {"addr_hash_hex", 1}, {"out_messages", 1}, {"state_init", 1},
+      {"muldiv", 3},
   };
   auto ar = arity.find(name);
   if (ar == arity.end()) {
@@ -1002,6 +1020,7 @@ EvalResult rt_call_builtin(const std::string &name, const std::vector<Value> &ar
   if (name == "addr_hash_hex") return rt_builtin_addr_hash_hex(args[0]);
   if (name == "out_messages") return rt_builtin_out_messages(args[0]);
   if (name == "state_init") return rt_builtin_state_init(args[0]);
+  if (name == "muldiv") return rt_builtin_muldiv(args[0], args[1], args[2]);
   return rt_fault("unreachable builtin " + name);
 }
 
