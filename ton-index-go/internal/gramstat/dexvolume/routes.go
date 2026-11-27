@@ -80,14 +80,16 @@ type Route struct {
 // Graph is scoped to one complete trace. Parent is derived from the two
 // directions of the same message, never from consecutive transaction LTs.
 type Graph struct {
-	Root      string
-	Owner     string
-	Wallet    bool
-	External  bool
-	RootFunds map[string]string // native value attached by the root, keyed by receiving tx
-	PtonIn    map[string]bool   // receiving tx of pton_ton_transfer
-	Parent    map[string]string
-	Receiver  map[string]string
+	Root        string
+	Owner       string
+	Wallet      bool
+	External    bool
+	RootFunds   map[string]string // native value attached by the root, keyed by receiving tx
+	PtonIn      map[string]bool   // receiving tx of pton_ton_transfer
+	NotifyFunds map[string]string // attached GRAM at coffee_notification
+	Payouts     map[string]Leg    // independently reconciled native debit of CoffeePayoutInternal
+	Parent      map[string]string
+	Receiver    map[string]string
 	// The incoming message creation LT (or external transaction LT).
 	Start map[int64][]string
 }
@@ -234,6 +236,7 @@ func branch(v []positioned, g Graph) (Route, bool) {
 			continue
 		}
 		ls := make([]Leg, 0, len(children[i]))
+		received := s.Out
 		for _, j := range children[i] {
 			if !v[j].OK {
 				return Route{}, false
@@ -250,6 +253,23 @@ func branch(v []positioned, g Graph) (Route, bool) {
 				}
 			}
 			input := v[j].In
+			// On this exact funding path the Coffee action can report the
+			// notification's gas-inclusive value rather than the payout.
+			h := v[j].path[len(v[j].path)-1]
+			notify := g.Parent[h]
+			if attached, ok := g.NotifyFunds[notify]; ok && s.Dex == "coffee" && v[j].Dex == "stonfi_v2" &&
+				s.Out.Asset == Native && input.Asset == Native && g.PtonIn[h] {
+				p := g.Parent[notify]
+				paid := g.Payouts[p]
+				if len(children[i]) != 1 || paid.quantity() == nil || paid.Holder != s.Out.Holder ||
+					paid.Holder != input.Holder || paid.Holder != g.Receiver[notify] || paid.Amount != input.Amount ||
+					(attached != s.Out.Amount && paid.Amount != s.Out.Amount) ||
+					!slices.Contains(s.Hashes, p) || !slices.Contains(s.Hashes, notify) ||
+					!slices.Contains(v[j].Hashes, notify) || !slices.Contains(v[j].Hashes, h) {
+					return Route{}, false
+				}
+				received = paid
+			}
 			if ptonEdge(s, v[j], g) {
 				delivered = true
 				input.Holder = s.Out.Holder
@@ -261,11 +281,11 @@ func branch(v []positioned, g Graph) (Route, bool) {
 		}
 		funded, ok := combine(ls)
 		if !ok || funded.Asset != s.Out.Asset || funded.Holder != s.Out.Holder ||
-			!handoff(s.Out.quantity(), funded.quantity()) {
+			!handoff(received.quantity(), funded.quantity()) {
 			return Route{}, false
 		}
-		through[i] = s.Out.Amount
-		if funded.quantity().Cmp(s.Out.quantity()) < 0 {
+		through[i] = received.Amount
+		if funded.quantity().Cmp(received.quantity()) < 0 {
 			through[i] = funded.Amount
 		}
 	}
@@ -330,6 +350,7 @@ func directSplit(groups map[string][]positioned, g Graph) (Route, bool) {
 	}
 	var ins, outs []Leg
 	var dex string
+	var stonV1, stonV2 bool
 	var end int64
 	for entry, v := range groups {
 		if len(v) != 1 {
@@ -349,13 +370,15 @@ func directSplit(groups map[string][]positioned, g Graph) (Route, bool) {
 		outs = append(outs, s.Out)
 		end = max(end, s.End)
 		d := venue(s.Dex)
+		stonV1 = stonV1 || s.Dex == "stonfi"
+		stonV2 = stonV2 || s.Dex == "stonfi_v2"
 		if dex == "" {
 			dex = d
 		} else if dex != d {
 			dex = "multiple"
 		}
 	}
-	if dex != "multiple" {
+	if dex != "multiple" && !(dex == "stonfi" && stonV1 && stonV2) {
 		return Route{}, false
 	}
 	in, ok := combine(ins)

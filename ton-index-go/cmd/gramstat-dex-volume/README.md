@@ -34,7 +34,12 @@ A STON.fi v2 pTON handoff may name the two ends of the same directed transfer:
 verify its opcode, paired message and action membership. Direct, separately
 funded GRAM legs from one external root to different venues that return the
 same token to that payer form one split, including when old wallet code is
-unavailable. Check the attached value but sum only actual swap amounts.
+unavailable. The same proof across STON.fi v1 and v2 contributes once to
+STON.fi. Check the attached value but sum only actual swap amounts.
+For a coffee_payout_internal → coffee_notification → STON.fi v2 pTON edge,
+reconcile the successful vault transaction's own debit (one outgoing message,
+its attached amount plus total fees and remaining forwarding fee minus credit)
+against the downstream swap input exactly. Never price the notification's gas.
 Separate branches of a common instruction use successful
 disjoint inputs only; separate commands from a recognized wallet may be
 independent. Failed, ambiguous and unpriced observations are never promoted to
@@ -62,6 +67,6 @@ before execution, without an age cap or later GRAM/USDT adjustment. An invalid
 latest quote invalidates the asset; it does not uncover an older valid quote.
 The USDT anchor itself must be from the preceding minute. Look up pre-window
 history only for assets on otherwise unpriced routes. V4 and v5 used 20% of
-the former `liquidity_quote`, not the full TVL. `dex_volume_gram_v6`
+the former `liquidity_quote`, not the full TVL. `dex_volume_gram_v7`
 records `carried` and `intermediate` as disjoint subsets of priced routes and
 does not overwrite earlier metric versions.

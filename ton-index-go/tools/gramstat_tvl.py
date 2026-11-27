@@ -9,6 +9,7 @@ from fractions import Fraction
 import json
 import sys
 import time
+from typing import NamedTuple
 
 USDT = '0:B113A994B5024A16719F69139328EB759596C38A25F59028B146FECDC3621DFE'
 GRAM = frozenset(('', '0:8CDC1D7640AD5EE326527FC1AD0514F468B30DC84B0173F0E155F451B4E11F7C',
@@ -42,11 +43,56 @@ CORE = GRAM | frozenset((
 
 FIRST = dt.date(2022, 11, 18)
 
+# Read these attributes at the *same version* as the two closing reserves.
+# A witness is an ordinary two-reserve constant product pool, so its marginal
+# rate before fees is the exact ratio of reserves. Never use a weighted pool
+# to corroborate its own price.
+WEIGHTED = """pool_type IN ('weighted_const_product','weighted_stableswap')
+              AND ifNull(w0,0)>0 AND w0<1000000000000000000 AND w0!=500000000000000000"""
+WITNESS_TIME = """if(pool_type IN ('constant_product','volatile') AND math_version>0
+                 AND NOT is_locked AND isFinite(spot) AND spot>0 AND fee_denominator>0
+                 AND (toUInt64(lp_fee)+protocol_fee)*100<=fee_denominator,
+                 toUnixTimestamp(block_utime),0)"""
 
-def value_pools(states, quotes, audit=False):
+
+class Pool(NamedTuple):
+    dex: str
+    assets: tuple
+    reserves: tuple
+    weighted: bool = False
+    witness_time: int = 0
+
+
+def support_at(states, quotes, multi, end):
+    """Largest corroborating external pool's smaller reserve, in nanograms."""
+    wanted={a for s in states.values() if s.weighted and all(s.reserves)
+            and sum(a in CORE for a in s.assets)==1 for a in s.assets if a not in CORE and a in multi}
+    support={}
+    if not wanted:
+        return support
+    for s in states.values():
+        if s.weighted or s.dex not in VENUES or not end-900 <= s.witness_time < end or not all(s.reserves):
+            continue
+        for i,a in enumerate(s.assets):
+            if a not in wanted:
+                continue
+            other=s.assets[1-i]
+            if other not in GRAM and (other!=USDT or USDT not in quotes):
+                continue
+            cash=s.reserves[1-i] * (1 if other in GRAM else quotes[USDT])
+            token=s.reserves[i]*quotes[a]
+            # Independent closing spot must agree within 1% of the published
+            # price, inclusive. Compare raw reserve values without rounding.
+            if abs(cash-token)*100 <= token:
+                support[a]=max(support.get(a,0),min(cash,token))
+    return support
+
+
+def value_pools(states, quotes, audit=False, support=None):
     result = {v: collections.Counter() for v in VENUES}
     top = {v: [] for v in VENUES}
-    for pool, (dex, assets, reserves) in states.items():
+    for pool, state in states.items():
+        dex, assets, reserves = state.dex, state.assets, state.reserves
         if dex not in result:
             continue
         native = missing = 0
@@ -66,7 +112,13 @@ def value_pools(states, quotes, audit=False):
         core = [a for a in assets if a in CORE]
         if all(reserves) and len(core) == 1 and core[0] in values:
             # Estimate the entire pool, not an add-on to the two reserves.
-            label, known = 'estimated', 2 * values[core[0]]
+            other=assets[1-assets.index(core[0])]
+            core_value=reserves[assets.index(core[0])]*quotes.get(core[0],1)
+            if state.weighted and other in values and support and support.get(other,0)>=core_value:
+                label, known = 'full', sum(values.values())
+                result[dex]['weighted_full'] += 1
+            else:
+                label, known = 'estimated', 2 * values[core[0]]
         else:
             label = 'none' if not values else 'partial' if missing else 'full'
             known = sum(values.values())
@@ -93,13 +145,15 @@ def rates(c, end):
     q = """SELECT asset,argMax(tuple(toString(price_raw),stale,pools,toUnixTimestamp(newest_utime)),
             tuple(minute,computed_at)) FROM price_1m
             WHERE minute>=toDateTime(%(lo)s,'UTC') AND minute<toDateTime(%(end)s,'UTC') AND {pred} GROUP BY asset"""
-    out = {}
+    out, multi = {}, set()
     def read(pred):
         return c.execute(q.format(pred=pred),bounds)
     for a, (p, stale, pools, newest) in bounded(read,'asset'):
         if a not in GRAM and a != USDT and not stale and pools and end-900 <= newest < end and p:
             if p.lower() not in ('nan','inf','-inf') and Fraction(p)>0:
                 out[a] = Fraction(p)
+                if pools>=2:
+                    multi.add(a)
     a = c.execute("""SELECT toString(price_raw) FROM anchor_1m FINAL
         WHERE minute=toDateTime(%(last)s,'UTC') AND NOT stale AND pools>0
         AND isFinite(price_raw) AND price_raw>0""", bounds)
@@ -107,7 +161,7 @@ def rates(c, end):
         raise ValueError("duplicate anchor")
     if a:
         out[USDT] = 1/Fraction(a[0][0])  # raw USDT per nanogram
-    return out
+    return out,multi
 
 
 def states_at(c, day):
@@ -132,13 +186,14 @@ def states_at(c, day):
             want = {p:(v,r0,r1) for p,v,r0,r1 in chunk}
             tables=[{'name':'wanted','structure':[('pool','String'),('mc','UInt32'),('mv','UInt16')],
                      'data':[(p,v>>16,v&65535) for p,v,_,_ in chunk]}]
-            q = """SELECT DISTINCT pool,mc_seqno,math_version,dex,asset0,asset1,reserve0,reserve1,removed
-                   FROM pool_snapshots WHERE toYYYYMM(block_utime)=%(month)s AND pool BETWEEN %(lo)s AND %(hi)s
+            q = f"""SELECT DISTINCT pool,mc_seqno,math_version,dex,asset0,asset1,reserve0,reserve1,removed,
+                   {WEIGHTED},{WITNESS_TIME} FROM pool_snapshots
+                   WHERE toYYYYMM(block_utime)=%(month)s AND pool BETWEEN %(lo)s AND %(hi)s
                    AND (pool,mc_seqno,math_version) IN (SELECT pool,mc,mv FROM wanted)"""
-            for p,mc,mv,venue,a,b,x,y,removed in c.execute(q,dict(month=month,lo=chunk[0][0],hi=chunk[-1][0]),external_tables=tables):
+            for p,mc,mv,venue,a,b,x,y,removed,weighted,wt in c.execute(q,dict(month=month,lo=chunk[0][0],hi=chunk[-1][0]),external_tables=tables):
                 if p in result or want.get(p) != ((mc<<16)|mv,x,y) or removed or a==b:
                     raise ValueError("conflicting pool snapshot: "+p)
-                result[p]=(venue,(a,b),(x,y))
+                result[p]=Pool(venue,(a,b),(x,y),bool(weighted),wt)
             if not all(p in result for p in want):
                 raise ValueError("missing pool metadata")
     return result,head
@@ -166,14 +221,14 @@ def advance(c, day, states, head):
     # Resolve only changed pools. Require agreement between raw snapshots
     # and the daily materialized view before replacing any previous state.
     params = {'day': str(day), 'hi': str(day+dt.timedelta(days=1)), 'month': day.year*100+day.month}
-    raw = """SELECT pool,argMax(tuple(dex,asset0,asset1,removed,reserve0,reserve1,
-              bitOr(bitShiftLeft(toUInt64(mc_seqno),16),toUInt64(math_version))),tuple(mc_seqno,math_version))
+    raw = f"""SELECT pool,argMax(tuple(dex,asset0,asset1,removed,reserve0,reserve1,
+               bitOr(bitShiftLeft(toUInt64(mc_seqno),16),toUInt64(math_version)),{WEIGHTED},{WITNESS_TIME}),tuple(mc_seqno,math_version))
              FROM pool_snapshots WHERE toYYYYMM(block_utime)=%(month)s
               AND block_utime>=toDateTime(%(day)s,'UTC') AND block_utime<toDateTime(%(hi)s,'UTC')
-              AND {pred} GROUP BY pool"""
+               AND {{pred}} GROUP BY pool"""
     daily = dict(c.execute("""SELECT pool,argMax(tuple(version,removed,reserve0,reserve1),version)
             FROM pool_daily WHERE day=toDate(%(day)s) GROUP BY pool""",params))
-    for p,(dex,a,b,removed,x,y,v) in bounded(lambda pred:c.execute(raw.format(pred=pred),params),'pool'):
+    for p,(dex,a,b,removed,x,y,v,weighted,wt) in bounded(lambda pred:c.execute(raw.format(pred=pred),params),'pool'):
         if (v,removed,x,y) != daily.pop(p,None):
             raise ValueError("daily and raw reserves disagree: "+p)
         head=max(head,v>>16)
@@ -182,17 +237,18 @@ def advance(c, day, states, head):
         elif a==b:
             raise ValueError("invalid funded pool: "+p)
         else:
-            states[p]=(dex,(a,b),(x,y))
+            states[p]=Pool(dex,(a,b),(x,y),bool(weighted),wt)
     if daily:
         raise ValueError("missing raw pool updates")
     return head
 
 
 def projection(day, head, counts):
-    b={'method':2}
+    b={'method':3}
     total=priced=count=partial=0
     for v in VENUES:
         c=counts[v]
+        b[v+':weighted_full']=c['weighted_full']
         for key in ('full','estimated','partial','none'):
             b[v+':'+key]=c[key]
         for key in ('full','estimated','partial','native'):
@@ -208,7 +264,7 @@ def projection(day, head, counts):
     if not head:
         raise ValueError("no dated source state")
     end=day+dt.timedelta(days=1)
-    return dict(metric='dex_tvl_gram_v1',day=str(day),value=count,
+    return dict(metric='dex_tvl_gram_v2',day=str(day),value=count,
                 amount_nanoton=str(total) if priced or not count else None,
                 is_partial=int(bool(partial)),source_mc_seqno=head,data_through=str(end)+' 00:00:00',breakdown=b)
 
@@ -224,7 +280,8 @@ def run(c, lo, hi, emit, audit=False):
         end=int(dt.datetime.combine(day+dt.timedelta(days=1),dt.time(),dt.timezone.utc).timestamp())
         if i:
             head=advance(c,day,states,head)
-        counts,top=value_pools(states,rates(c,end),audit)
+        quotes,multi=rates(c,end)
+        counts,top=value_pools(states,quotes,audit,support_at(states,quotes,multi,end))
         row=projection(day,head,counts)
         if audit:
             print(json.dumps(dict(day=str(day),byDex=counts,top=top,seconds=round(time.monotonic()-started,3))),file=sys.stderr)

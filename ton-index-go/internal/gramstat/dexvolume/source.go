@@ -3,6 +3,7 @@ package dexvolume
 import (
 	"context"
 	"fmt"
+	"math/big"
 	"sort"
 	"time"
 
@@ -164,8 +165,8 @@ func readGraphs(ctx context.Context, tx pgx.Tx, ids []string, swaps map[string][
 	}
 	rows, err = tx.Query(ctx, `SELECT trace_id::text,tx_hash::text,msg_hash::text,direction::text,coalesce(created_lt,tx_lt),coalesce(destination::text,''),
  (source IS NULL AND direction='in' AND tx_hash=trace_id),
- CASE WHEN direction='out' AND tx_hash=trace_id THEN coalesce(value::text,'') ELSE '' END,
- coalesce(opcode=32736093 AND direction='in',false)
+ CASE WHEN (direction='out' AND tx_hash=trace_id) OR (direction='in' AND opcode IN (-1056969162,-1056969183)) THEN coalesce(value::text,'') ELSE '' END,
+ coalesce(opcode,0)
  FROM public.messages WHERE trace_id=ANY(($1::text[])::tonhash[]) AND mc_seqno BETWEEN $2 AND $3`, valid, minMC, hi)
 	if err != nil {
 		return nil, err
@@ -173,12 +174,14 @@ func readGraphs(ctx context.Context, tx pgx.Tx, ids []string, swaps map[string][
 	type key struct{ id, h string }
 	in, out := map[key]string{}, map[key]string{}
 	rootFunds := map[key]string{}
+	payoutCredits := map[key]string{}
 	for rows.Next() {
 		var id, txh, h, dir, dest string
 		var lt int64
-		var external, pton bool
+		var external bool
+		var op int64
 		var attached string
-		if err = rows.Scan(&id, &txh, &h, &dir, &lt, &dest, &external, &attached, &pton); err != nil {
+		if err = rows.Scan(&id, &txh, &h, &dir, &lt, &dest, &external, &attached, &op); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -195,8 +198,17 @@ func readGraphs(ctx context.Context, tx pgx.Tx, ids []string, swaps map[string][
 			}
 			in[k] = txh
 			g.Receiver[txh] = dest
-			if pton {
+			if op == 32736093 {
 				g.PtonIn[txh] = true
+			}
+			if op == -1056969162 {
+				if g.NotifyFunds == nil {
+					g.NotifyFunds = map[string]string{}
+				}
+				g.NotifyFunds[txh] = attached
+			}
+			if op == -1056969183 {
+				payoutCredits[key{id, txh}] = attached
 			}
 			g.Start[lt] = append(g.Start[lt], txh)
 			if txh == id {
@@ -223,6 +235,56 @@ func readGraphs(ctx context.Context, tx pgx.Tx, ids []string, swaps map[string][
 			if funds, ok := rootFunds[k]; ok {
 				trees[k.id].RootFunds[child] = funds
 			}
+		}
+	}
+	// Historical message bodies can be pruned. For a successful native payout
+	// with just one outgoing message, the vault debit is the outgoing value
+	// plus all fees less the incoming credit. total_fees already includes the
+	// action share of forwarding fees, so add only the remaining share.
+	notes := map[key]string{}
+	var hashes []string
+	for id, g := range trees {
+		for n := range g.NotifyFunds {
+			k := key{id, g.Parent[n]}
+			if payoutCredits[k] != "" {
+				notes[k] = n
+				hashes = append(hashes, k.h)
+			}
+		}
+	}
+	if len(hashes) > 0 {
+		rows, err = tx.Query(ctx, `SELECT trace_id::text,hash::text,credit::text,
+			(total_fees::numeric+action_total_fwd_fees-action_total_action_fees-credit)::text
+			FROM public.transactions WHERE hash=ANY(($1::text[])::tonhash[]) AND mc_block_seqno BETWEEN $2 AND $3
+			AND descr='ord' AND NOT aborted AND NOT destroyed AND compute_success AND action_success AND action_valid
+			AND action_skipped_actions=0 AND action_msgs_created=1 AND credit IS NOT NULL
+			AND total_fees IS NOT NULL AND action_total_fwd_fees>=action_total_action_fees`, hashes, minMC, hi)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var k key
+			var credit, adjust string
+			if err = rows.Scan(&k.id, &k.h, &credit, &adjust); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			g := trees[k.id]
+			n := notes[k]
+			if n == "" || g == nil || credit != payoutCredits[k] {
+				continue
+			}
+			v, ok := new(big.Int).SetString(adjust, 10)
+			attached := (Leg{Amount: g.NotifyFunds[n]}).quantity()
+			if ok && attached != nil && v.Add(v, attached).Sign() > 0 && v.Cmp(attached) <= 0 {
+				if g.Payouts == nil {
+					g.Payouts = map[string]Leg{}
+				}
+				g.Payouts[k.h] = Leg{Native, v.String(), g.Receiver[n]}
+			}
+		}
+		if err = rows.Err(); err != nil {
+			return nil, err
 		}
 	}
 	// Separate root-level messages can be independent wallet commands.

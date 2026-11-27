@@ -9,7 +9,7 @@ import os
 import subprocess
 from urllib.parse import urlsplit
 
-METRIC = 'dex_tvl_gram_v1'
+METRIC = 'dex_tvl_gram_v2'
 FIRST = dt.date(2022, 11, 18)
 ONE = dt.timedelta(days=1)
 VENUES = ('stonfi', 'dedust')
@@ -39,8 +39,8 @@ def check(row,day):
         raise ValueError('bad snapshot identity')
     b=row['breakdown']
     expected={'method'} | {v+':'+s for v in VENUES for s in
-              ('full','estimated','partial','none','native_gram','native_nano','full_gram','full_nano','partial_gram','partial_nano','estimated_gram','estimated_nano')}
-    if set(b)!=expected or b['method']!=2 or any(type(n) is not int or not 0<=n<2**64 for n in b.values()):
+               ('full','weighted_full','estimated','partial','none','native_gram','native_nano','full_gram','full_nano','partial_gram','partial_nano','estimated_gram','estimated_nano')}
+    if set(b)!=expected or b['method']!=3 or any(type(n) is not int or not 0<=n<2**64 for n in b.values()):
         raise ValueError('invalid categories')
     counts=[0,0,0,0]
     total=0
@@ -55,7 +55,7 @@ def check(row,day):
         for i,k in enumerate(('full','estimated','partial','none')):
             counts[i]+=val(k)
         f,e,p=amount('full'),amount('estimated'),amount('partial')
-        if ((f and not val('full')) or (p and not val('partial')) or (e and not val('estimated')) or e%2 or amount('native')>f+e//2+p):
+        if (val('weighted_full')>val('full') or (f and not val('full')) or (p and not val('partial')) or (e and not val('estimated')) or e%2 or amount('native')>f+e//2+p):
             raise ValueError('inconsistent reserve attribution')
         total+=f+e+p
     expected_total=str(total) if sum(counts[:3]) or not counts[3] else None
@@ -91,7 +91,7 @@ def main():
     done=set()
     if args.missing:
         done={dt.date.fromisoformat(d) for d in query(
-            f"SELECT day FROM gramstat.daily_metrics FINAL WHERE metric='{METRIC}' AND breakdown['method']=2 ORDER BY day FORMAT TSV").decode().splitlines()}
+            f"SELECT day FROM gramstat.daily_metrics FINAL WHERE metric='{METRIC}' AND breakdown['method']=3 ORDER BY day FORMAT TSV").decode().splitlines()}
     for lo,hi in ranges(args.lo,args.hi,done):
         raw=subprocess.run(['/usr/bin/ssh','-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes',
                             '-F',args.ssh_config,'gramstat-tvl'],

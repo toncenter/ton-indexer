@@ -100,8 +100,47 @@ func TestDisjointNativeFundingAtRoot(t *testing.T) {
 	b.Out.Asset = "OTHER"
 	reject()
 	b.Out.Asset = USDT
+	b.Dex = "stonfi_v2"
+	rs, m = Resolve([]Swap{a, b}, g)
+	if m != 0 || len(rs) != 1 || rs[0].Dex != "stonfi" || rs[0].In.Amount != "1000000000000" {
+		t.Fatal(rs, m)
+	}
+	b.Dex = "stonfi"
+	reject() // two commands of the same version are not this split pattern
+	b.Dex = "stonfi_v2"
 	g.External = false
 	reject()
+}
+
+func TestCoffeeNetPayoutFundsNextSwap(t *testing.T) {
+	g := Graph{Root: "w", Parent: map[string]string{"a": "w", "pay": "a", "note": "pay", "b": "note"},
+		Start: map[int64][]string{1: {"a"}, 2: {"b"}}, Receiver: map[string]string{"note": "router"},
+		NotifyFunds: map[string]string{"note": "1487422773"}, PtonIn: map[string]bool{"b": true},
+		Payouts: map[string]Leg{"pay": leg(Native, "1176404203", "router")}}
+	a := sw("coffee", 1, "a", leg(USDT, "2006230", "w"), leg(Native, "1487422773", "router"))
+	b := sw("stonfi_v2", 2, "b", leg(Native, "1176404203", "router"), leg("X", "9", "w"))
+	a.Hashes = append(a.Hashes, "pay", "note")
+	b.Hashes = append(b.Hashes, "note")
+	check := func(ok bool) {
+		t.Helper()
+		rs, m := Resolve([]Swap{b, a}, g)
+		if ok {
+			if len(rs) != 1 || m != 0 || rs[0].Dex != "multiple" || rs[0].Via.Gram != "1176404203" {
+				t.Fatal(rs, m)
+			}
+		} else if len(rs) != 0 || m != 1 {
+			t.Fatal("unverified payout", rs, m)
+		}
+	}
+	check(true)
+	b.In.Amount = "1176404204"
+	check(false)
+	b.In.Amount = "1176404203"
+	delete(g.Payouts, "pay")
+	check(false)
+	g.Payouts["pay"] = leg(Native, "1176404203", "router")
+	b.Hashes = []string{"b"}
+	check(false)
 }
 
 func TestDirectPtonMessageLinksOppositeEndpoints(t *testing.T) {

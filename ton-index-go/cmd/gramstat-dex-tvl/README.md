@@ -1,7 +1,7 @@
 # Closing pool TVL
 
 `publish.py --from YYYY-MM-DD --to YYYY-MM-DD` produces a dry run (end
-exclusive). `--write` replaces the whole day's `dex_tvl_gram_v1` metric;
+exclusive). `--write` replaces the whole day's `dex_tvl_gram_v2` metric;
 `--missing` skips existing observations even if some sides lack a quote.
 Explicit recalculation omits `--missing`. Day-end **stock**, not turnover.
 
@@ -27,4 +27,10 @@ Method 2 doubles the closing value of the sole core asset in a two-funded
 reserve pool, as in DefiLlama's `transformDexBalances`. The TON core list
 is pinned in the reader; all prices remain Gramstat's own. Estimates are
 reported separately, while native exposure records actual balances only.
-`--missing` includes previously published method-1 days in the rebuild.
+Method 3 retains this rule except for asymmetric weighted pools with two
+closing prices and independent confirmation of the non-core quote. Require
+at least two quote contributors and a separate ordinary pool against GRAM
+or canonical USDT with a last-15-minute closing snapshot, a fee up to 1%,
+and a reserve ratio within 1% of that quote. Each corroborating reserve must
+be worth at least the weighted pool's core reserve. `weighted_full` counts
+these pools within `full`. The rebuild preserves the v1 series.
