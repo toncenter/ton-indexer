@@ -12,8 +12,9 @@ for the result. Supply only these variables to the service. The public API
 reads prepared rows; it has no route to either raw source.
 
 Install `tools/gramstat-dex-prices.py` on the authorized price reader host
-with `python3-clickhouse-driver`. Provision `/etc/gramstat-dex-prices.json`
-with the native `host`, `port`, `user`, `password` for `dex_prices_hist`;
+with `python3-clickhouse-driver`. Provision `/etc/gramstat-dex-snapshots.json`
+with the native `host`, `port`, `user`, `password` for the primary ClickHouse.
+Volume reads `dex_snapshots.price_1m`, `anchor_1m`, and `aggregate_state`;
 only the restricted reader and administrators should be able to read it.
 Configure the `gramstat-prices` host alias in `/etc/gramstat-dex/ssh_config`
 with a dedicated key and pinned host key. Restrict the authorized key to
@@ -52,13 +53,15 @@ match both endpoints exactly; the same 20% tolerance applies only between
 adjacent hops in raw units. Only then fall back to
 a jetton spot estimate, preferring the received token over the spent token
 at equal freshness. Admit estimates only up to 20% of the historical
-`liquidity_quote` in nanograms from the same observation; above that we cannot
+`tvl_quote` in nanograms (both reserves of the pools used for that price);
+above that we cannot
 reliably infer the execution value from a marginal rate. Prefer quotes no
 more than 15 minutes old on either boundary. If
 neither side can be valued this way, use the latest still-valid jetton quote
 before execution, without an age cap or later GRAM/USDT adjustment. An invalid
 latest quote invalidates the asset; it does not uncover an older valid quote.
 The USDT anchor itself must be from the preceding minute. Look up pre-window
-history only for assets on otherwise unpriced routes. `dex_volume_gram_v5`
+history only for assets on otherwise unpriced routes. V4 and v5 used 20% of
+the former `liquidity_quote`, not the full TVL. `dex_volume_gram_v6`
 records `carried` and `intermediate` as disjoint subsets of priced routes and
 does not overwrite earlier metric versions.

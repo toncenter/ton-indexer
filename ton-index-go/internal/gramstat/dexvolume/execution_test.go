@@ -19,7 +19,7 @@ func TestMarch8ExecutionNotMarginalPrice(t *testing.T) {
 	if miss != 0 || len(rs) != 1 || rs[0].Dex != "multiple" || rs[0].Via.USDT != "630223953" {
 		t.Fatal(rs, miss)
 	}
-	book, e := readBook(strings.NewReader("USDT\t600\t0.0013373642036286892\t600\t-\nA\t600\t240.97260801768934\t645\t943491767295.9705\ndone-depth\n"), "done-depth")
+	book, e := readBook(strings.NewReader("USDT\t600\t0.0013373642036286892\t600\t-\nA\t600\t240.97260801768934\t645\t943491767295.9705\ndone-tvl\n"), "done-tvl")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -132,7 +132,7 @@ func TestDirectPtonMessageLinksOppositeEndpoints(t *testing.T) {
 }
 
 func TestTokenSpotOnlyForSmallValuations(t *testing.T) {
-	b, e := readBook(strings.NewReader("X\t600\t1\t605\t500\nY\t600\t1\t606\t1000\ndone-depth\n"), "done-depth")
+	b, e := readBook(strings.NewReader("X\t600\t1\t605\t500\nY\t600\t1\t606\t1000\ndone-tvl\n"), "done-tvl")
 	if e != nil {
 		t.Fatal(e)
 	}

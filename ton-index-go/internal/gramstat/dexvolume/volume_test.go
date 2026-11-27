@@ -57,7 +57,7 @@ func TestRoutes(t *testing.T) {
 	assert([]Swap{first, independent}, 0, 1, "", "")
 }
 func TestHistoricalValuation(t *testing.T) {
-	b, e := readBook(strings.NewReader("USDT\t600\t0.002\t600\t-\nTOKEN\t540\t1.5\t555\t500\nTOKEN\t600\t-\t620\t-\nTOKEN\t660\t99\t675\t99999\ndone-depth\n"), "done-depth")
+	b, e := readBook(strings.NewReader("USDT\t600\t0.002\t600\t-\nTOKEN\t540\t1.5\t555\t500\nTOKEN\t600\t-\t620\t-\nTOKEN\t660\t99\t675\t99999\ndone-tvl\n"), "done-tvl")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -85,7 +85,7 @@ func TestHistoricalValuation(t *testing.T) {
 }
 
 func TestLastKnownOnlyWhenNeitherBoundaryIsFresh(t *testing.T) {
-	b, err := readBook(strings.NewReader("A\t60\t1.5\t90\t500\nB\t960\t2\t965\t2000\nUSDT\t60\t0.002\t60\t-\nA\t1080\t-\t1085\t-\ndone-depth\n"), "done-depth")
+	b, err := readBook(strings.NewReader("A\t60\t1.5\t90\t500\nB\t960\t2\t965\t2000\nUSDT\t60\t0.002\t60\t-\nA\t1080\t-\t1085\t-\ndone-tvl\n"), "done-tvl")
 	if err != nil {
 		t.Fatal(err)
 	}

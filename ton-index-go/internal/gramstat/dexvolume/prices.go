@@ -18,7 +18,7 @@ import (
 type quote struct {
 	minute, newest int64
 	raw            *big.Rat
-	liquidity      *big.Rat // contemporaneous quoted liquidity in nanograms
+	tvl            *big.Rat // both reserves of the pools used for this quote, in nanograms
 }
 type Book map[string][]quote
 type Books map[int64]Book // by UTC day of execution, not trace completion
@@ -54,15 +54,15 @@ func readBook(r io.Reader, terminator string) (Book, error) {
 				return nil, fmt.Errorf("invalid decimal price")
 			}
 		}
-		var liquidity *big.Rat
+		var tvl *big.Rat
 		if fields[4] != "-" {
 			var ok bool
-			liquidity, ok = new(big.Rat).SetString(fields[4])
-			if !ok || liquidity.Sign() <= 0 {
-				return nil, fmt.Errorf("invalid quote liquidity")
+			tvl, ok = new(big.Rat).SetString(fields[4])
+			if !ok || tvl.Sign() <= 0 {
+				return nil, fmt.Errorf("invalid quote TVL")
 			}
 		}
-		book[fields[0]] = append(rows, quote{at, newest, raw, liquidity})
+		book[fields[0]] = append(rows, quote{at, newest, raw, tvl})
 	}
 	if err := sc.Err(); err != nil {
 		return nil, err
@@ -156,8 +156,8 @@ func requestBook(ctx context.Context, sshConfig string, day time.Time, needed ma
 	if opening {
 		mode, terminator = "opening", "done-opening"
 	}
-	terminator += "-depth"
-	body, err := json.Marshal(map[string]any{"day": day.Format(time.DateOnly), "assets": keys, "mode": mode, "depth": true})
+	terminator += "-tvl"
+	body, err := json.Marshal(map[string]any{"day": day.Format(time.DateOnly), "assets": keys, "mode": mode, "depth": "tvl_quote"})
 	if err != nil {
 		return nil, err
 	}
@@ -219,8 +219,8 @@ func (b Book) price(l Leg, ts int64) (*big.Rat, bool) {
 	v.Mul(v, q.raw)
 	// Spot is a marginal rate, not a firm quote for an arbitrary quantity.
 	// This is a conservative admission test, NOT a simulated execution curve.
-	// Accept v <= 20% of quoted liquidity, before rounding.
-	if q.liquidity == nil || new(big.Rat).Mul(v, big.NewRat(5, 1)).Cmp(q.liquidity) > 0 {
+	// Accept v <= 20% of the full TVL at the quote minute, before rounding.
+	if q.tvl == nil || new(big.Rat).Mul(v, big.NewRat(5, 1)).Cmp(q.tvl) > 0 {
 		return nil, false
 	}
 	return v, old
