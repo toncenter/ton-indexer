@@ -233,9 +233,9 @@ def run(c, lo, hi, emit, audit=False):
 
 def client():
     from clickhouse_driver import Client
-    with open('/etc/gramstat-dex-prices.json',encoding='utf-8') as f:
+    with open('/etc/gramstat-dex-snapshots.json',encoding='utf-8') as f:
         config=json.load(f)
-    return Client(**config,database='dex_prices_hist',connect_timeout=5,send_receive_timeout=40,
+    return Client(**config,database='dex_snapshots',connect_timeout=5,send_receive_timeout=40,
                   settings={'readonly':1,'max_execution_time':25,'max_threads':2,
                             'max_memory_usage':300000000,'max_rows_to_read':5000000,'max_result_rows':100000})
 

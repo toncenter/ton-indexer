@@ -6,8 +6,10 @@ exclusive). `--write` replaces the whole day's `dex_tvl_gram_v1` metric;
 Explicit recalculation omits `--missing`. Day-end **stock**, not turnover.
 
 Install `tools/gramstat_tvl.py` and `python3-clickhouse-driver` on the approved
-price reader host with the same read-only connection configuration as the DEX
-price reader. Provision a separate restricted SSH key with a source address
+price reader host. Use `/etc/gramstat-dex-snapshots.json` for the native
+connection to the primary ClickHouse. The reader needs SELECT on
+`dex_snapshots.{aggregate_state,ingest_head,price_1m,anchor_1m,pool_daily,pool_snapshots}`.
+Provision a separate restricted SSH key with a source address
 restriction and forced command `/usr/bin/python3 -I /opt/gramstat-prices/tvl.py`.
 Configure alias `gramstat-tvl` in `/etc/gramstat-dex/ssh_tvl_config` with its
 own identity and pinned host key. The sink service only needs the existing
