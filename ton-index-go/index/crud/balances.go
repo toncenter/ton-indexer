@@ -1,63 +1,55 @@
 package crud
 
 import (
+	"context"
 	"encoding/base64"
-	"fmt"
-	"math"
+	"errors"
 	"math/big"
-	"slices"
-	"time"
 
-	mapset "github.com/deckarep/golang-set/v2"
-	"github.com/gofiber/fiber/v2/log"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
-	"github.com/xssnick/tonutils-go/tlb"
-	"github.com/xssnick/tonutils-go/ton/jetton"
 	"github.com/xssnick/tonutils-go/tvm/cell"
 )
 
-var timings = make([]time.Duration, 0)
+const (
+	opJettonTransfer         uint32 = 0x0f8a7ea5
+	opJettonInternalTransfer uint32 = 0x178d4519
+	opJettonInternalEthena   uint32 = 0xb2583ed5
+	opJettonBurn             uint32 = 0x595f07bc
+	opJettonBurnNotification uint32 = 0x7bdd97de
+	opBounceLegacy           uint32 = 0xffffffff
+	opBounceNew              uint32 = 0xfffffffe
+)
+
+var errTraceNotFound = errors.New("trace not found")
 
 type ShortMessage struct {
-	Hash            *models.HashType
-	TransactionHash *models.HashType
-	BodyHash        *models.HashType
-	Source          *models.AccountAddress
-	Destination     *models.AccountAddress
-	Opcode          *models.OpcodeType
-	Value           *int64
-	Direction       *string
-	FwdFee          *uint64
-	Body            *models.BytesType
-	Transaction     *ShortTransaction
+	Hash        *models.HashType
+	BodyHash    *models.HashType
+	Source      *models.AccountAddress
+	Destination *models.AccountAddress
+	Opcode      *models.OpcodeType
+	Value       *int64
+	Direction   *string
+	FwdFee      *uint64
+	IhrFee      *uint64
+	Bounced     *bool
+	Body        *models.BytesType
+	Transaction *ShortTransaction
 }
 
 type ShortTransaction struct {
-	Hash      models.HashType
-	Account   models.AccountAddress
-	TotalFees *int64
-	Lt        int64
+	Hash                   models.HashType
+	Account                models.AccountAddress
+	TotalFees              *int64
+	Credit                 *int64
+	CreditDueFeesCollected *int64
+	Aborted                *bool
+	Lt                     int64
 
 	OutMsgs []*ShortMessage
 	InMsg   *ShortMessage
-}
-
-type Node struct {
-	Msg            *ShortMessage
-	TxHash         models.HashType
-	NextNodes      []*Node
-	PreviousNode   *Node
-	BalanceChanges *BalanceChanges
-}
-
-func (n *Node) AddNextNode(node *Node) {
-	n.NextNodes = append(n.NextNodes, node)
-	node.SetPreviousNode(n)
-}
-
-func (n *Node) SetPreviousNode(node *Node) {
-	n.PreviousNode = node
 }
 
 type BalanceChanges struct {
@@ -66,48 +58,23 @@ type BalanceChanges struct {
 	Jettons map[models.AccountAddress]map[models.AccountAddress]*big.Int
 }
 
-func (v *BalanceChanges) add_value(addr models.AccountAddress, value int64) {
-	if _, ok := v.Value[addr]; !ok {
-		v.Value[addr] = 0
+func newBalanceChanges() *BalanceChanges {
+	return &BalanceChanges{
+		Value:   make(map[models.AccountAddress]int64),
+		Fees:    make(map[models.AccountAddress]int64),
+		Jettons: make(map[models.AccountAddress]map[models.AccountAddress]*big.Int),
 	}
+}
+
+func (v *BalanceChanges) addValue(addr models.AccountAddress, value int64) {
 	v.Value[addr] += value
 }
 
-func (v *BalanceChanges) add_fees(addr models.AccountAddress, value int64) {
-	if _, ok := v.Fees[addr]; !ok {
-		v.Fees[addr] = 0
-	}
+func (v *BalanceChanges) addFees(addr models.AccountAddress, value int64) {
 	v.Fees[addr] += value
 }
 
-func (v *BalanceChanges) merge(other_changes *BalanceChanges) {
-	for addr, value := range other_changes.Value {
-		if _, ok := v.Value[addr]; !ok {
-			v.Value[addr] = 0
-		}
-		v.Value[addr] += value
-	}
-	for addr, value := range other_changes.Fees {
-		if _, ok := v.Fees[addr]; !ok {
-			v.Fees[addr] = 0
-		}
-		v.Fees[addr] += value
-	}
-	for addr, jettons := range other_changes.Jettons {
-		if _, ok := v.Jettons[addr]; !ok {
-			v.Jettons[addr] = make(map[models.AccountAddress]*big.Int)
-		}
-		for jetton, value := range jettons {
-			if _, ok := v.Jettons[addr][jetton]; !ok {
-				newInt := big.NewInt(0)
-				v.Jettons[addr][jetton] = newInt
-			}
-			v.Jettons[addr][jetton].Add(v.Jettons[addr][jetton], value)
-		}
-	}
-}
-
-func (v *BalanceChanges) add_jetton(addr models.AccountAddress, jetton models.AccountAddress, value *big.Int, negate bool) {
+func (v *BalanceChanges) addJetton(addr models.AccountAddress, jetton models.AccountAddress, value *big.Int, negate bool) {
 	if _, ok := v.Jettons[addr]; !ok {
 		v.Jettons[addr] = make(map[models.AccountAddress]*big.Int)
 	}
@@ -121,229 +88,28 @@ func (v *BalanceChanges) add_jetton(addr models.AccountAddress, jetton models.Ac
 	}
 }
 
-func (v *BalanceChanges) get_summarized_balance_changes() map[models.AccountAddress]int64 {
-	balances := make(map[models.AccountAddress]int64)
+func (v *BalanceChanges) pruneZeroJettons() {
+	for addr, jettons := range v.Jettons {
+		for jetton, bal := range jettons {
+			if bal.Sign() == 0 {
+				delete(jettons, jetton)
+			}
+		}
+		if len(jettons) == 0 {
+			delete(v.Jettons, addr)
+		}
+	}
+}
+
+func (v *BalanceChanges) getSummarizedBalanceChanges() map[models.AccountAddress]int64 {
+	balances := make(map[models.AccountAddress]int64, len(v.Value)+len(v.Fees))
 	for addr, value := range v.Value {
 		balances[addr] = value
 	}
 	for addr, value := range v.Fees {
-		if _, ok := balances[addr]; !ok {
-			balances[addr] = 0
-		}
 		balances[addr] -= value
 	}
 	return balances
-}
-
-func compare(t1 *ShortTransaction, t2 *ShortTransaction) int {
-	if t1.Lt < t2.Lt {
-		return 1
-	}
-	if t1.Lt > t2.Lt {
-		return -1
-	}
-	return 0
-}
-
-func CalculateBalanceChanges(traceId models.HashType, conn *pgxpool.Conn, store *KvrocksStore, settings models.RequestSettings) (*BalanceChanges, map[models.HashType]*BalanceChanges, error) {
-	tx_map, err := fetchTrace(traceId, conn, store, settings)
-	if err != nil {
-		return nil, nil, err
-	}
-	if len(tx_map) == 0 {
-		return nil, nil, fmt.Errorf("trace not found")
-	}
-	msg_tx_map := make(map[models.HashType]models.HashType)
-	nodes := make(map[models.HashType]*Node)
-	txs := make([]*ShortTransaction, 0)
-	for _, tx := range tx_map {
-		txs = append(txs, tx)
-	}
-	slices.SortFunc(txs, compare)
-
-	var maxInt int32 = math.MaxInt32
-	actionsQuery, actionsArgs, err := buildActionsQuery(models.ActionRequest{TraceId: []models.HashType{traceId}, LimitParams: models.LimitParams{Limit: &maxInt}}, models.RequestSettings{
-		MaxLimit: int(maxInt),
-	})
-	if err != nil {
-		return nil, nil, err
-	}
-	actions, err := queryRawActionsImpl(actionsQuery, conn, models.RequestSettings{
-		Timeout: time.Second,
-	}, actionsArgs...)
-	for _, tx := range txs {
-		if _, ok := nodes[tx.Hash]; !ok {
-			nodes[tx.Hash] = &Node{
-				TxHash: tx.Hash,
-				Msg:    tx.InMsg,
-			}
-			if tx.InMsg != nil {
-				msg_tx_map[*tx.InMsg.Hash] = tx.Hash
-			}
-			for _, msg := range tx.OutMsgs {
-				if msg.Destination == nil {
-					nodes[tx.Hash].AddNextNode(&Node{
-						TxHash: tx.Hash,
-						Msg:    msg,
-					})
-					msg_tx_map[*msg.Hash] = tx.Hash
-				} else {
-					nodes[tx.Hash].AddNextNode(nodes[msg_tx_map[*msg.Hash]])
-				}
-			}
-		}
-	}
-	root := nodes[txs[len(txs)-1].Hash]
-
-	queue := make([]*Node, 0)
-	queue = append(queue, root)
-	jetton_wallet_candidates := mapset.NewSet[models.AccountAddress]()
-	trace_balance_changes := &BalanceChanges{
-		Value:   make(map[models.AccountAddress]int64),
-		Fees:    make(map[models.AccountAddress]int64),
-		Jettons: make(map[models.AccountAddress]map[models.AccountAddress]*big.Int),
-	}
-	for len(queue) > 0 {
-		node := queue[0]
-		queue = queue[1:]
-		if node.Msg != nil {
-			if node.BalanceChanges == nil {
-				node.BalanceChanges = &BalanceChanges{
-					Value:   make(map[models.AccountAddress]int64),
-					Fees:    make(map[models.AccountAddress]int64),
-					Jettons: make(map[models.AccountAddress]map[models.AccountAddress]*big.Int),
-				}
-			}
-			if node.PreviousNode != nil && node.PreviousNode.Msg != nil {
-				for _, outMsg := range node.PreviousNode.Msg.Transaction.OutMsgs {
-					if *outMsg.Hash == *node.Msg.Hash {
-						node.BalanceChanges.add_fees(*node.Msg.Source, int64(*outMsg.FwdFee))
-						break
-					}
-				}
-			}
-			if *node.Msg.Direction == "in" {
-				node.BalanceChanges.add_fees(*node.Msg.Destination, *node.Msg.Transaction.TotalFees)
-
-				//node.BalanceChanges.add_fees(*node.Msg.Source, int64(*node.Msg.FwdFee))
-				if node.Msg.Value != nil {
-					node.BalanceChanges.add_value(*node.Msg.Source, -*node.Msg.Value)
-					node.BalanceChanges.add_value(*node.Msg.Destination, *node.Msg.Value)
-
-				}
-				for _, outMsg := range node.Msg.Transaction.OutMsgs {
-					if outMsg.FwdFee != nil && outMsg.Destination == nil {
-						node.BalanceChanges.add_fees(*node.Msg.Destination, int64(*outMsg.FwdFee))
-					}
-				}
-			}
-			if node.Msg.Opcode != nil && *node.Msg.Opcode == 0x0f8a7ea5 {
-				jetton_wallet_candidates.Add(*node.Msg.Destination)
-			}
-			if node.Msg.Opcode != nil && *node.Msg.Opcode == 0x178d4519 {
-				jetton_wallet_candidates.Add(*node.Msg.Source)
-				jetton_wallet_candidates.Add(*node.Msg.Destination)
-			}
-		}
-
-		for _, next := range node.NextNodes {
-			queue = append(queue, next)
-		}
-	}
-
-	wallet_infos, err := checkJettonWallets(jetton_wallet_candidates, conn, store, settings)
-	if err != nil {
-		return nil, nil, err
-	}
-	owner_wallets := map[models.AccountAddress]map[models.AccountAddress]walletInfo{}
-	for w := range wallet_infos.Iter() {
-		if _, ok := owner_wallets[w.jettonMaster]; !ok {
-			owner_wallets[w.jettonMaster] = make(map[models.AccountAddress]walletInfo)
-		}
-		owner_wallets[w.jettonMaster][w.owner] = w
-	}
-
-	queue = append(queue, root)
-	for len(queue) > 0 {
-		node := queue[0]
-		queue = queue[1:]
-		if node.Msg != nil {
-			if node.Msg.Opcode != nil && *node.Msg.Opcode == 0x0f8a7ea5 && node.Msg.Body != nil {
-				body, err := base64.StdEncoding.DecodeString(node.Msg.Body.String())
-				if err != nil {
-					log.Error(err)
-					continue
-				}
-				c, err := cell.FromBOC(body)
-				if err != nil {
-					log.Error(err)
-					continue
-				}
-				var transfer jetton.TransferPayload
-				err = tlb.LoadFromCell(&transfer, c.BeginParse())
-				destination_raw := transfer.Destination.String()
-				var destination models.AccountAddress
-				addr_loc, err := models.ParseAccountAddress(destination_raw)
-				if err == nil && addr_loc != nil {
-					destination = *addr_loc
-				}
-				source := *node.Msg.Source
-				var jetton_master models.AccountAddress
-				source_jetton_wallet := *node.Msg.Destination
-				for v := range wallet_infos.Iter() {
-					if v.address == source_jetton_wallet {
-						jetton_master = v.jettonMaster
-						break
-					}
-				}
-				sender := owner_wallets[jetton_master][source]
-				receiver := owner_wallets[jetton_master][destination]
-				node.BalanceChanges.add_jetton(sender.owner, jetton_master, transfer.Amount.Nano(), true)
-				node.BalanceChanges.add_jetton(receiver.owner, jetton_master, transfer.Amount.Nano(), false)
-				if err != nil {
-					log.Error(err)
-					continue
-				}
-			}
-		}
-		if node.BalanceChanges != nil {
-			trace_balance_changes.merge(node.BalanceChanges)
-		}
-
-		for _, next := range node.NextNodes {
-			queue = append(queue, next)
-		}
-	}
-
-	action_balance_changes := make(map[models.HashType]*BalanceChanges)
-	for _, action := range actions {
-		if action.Type == "contract_deploy" {
-			continue
-		}
-		transactions := make([]*ShortTransaction, 0)
-		for _, tx := range action.TxHashes {
-			transactions = append(transactions, tx_map[tx])
-		}
-		slices.SortFunc(transactions, compare)
-		earliest_tx := transactions[len(transactions)-1]
-		if earliest_tx.InMsg.Source != nil {
-			transactions = transactions[0 : len(transactions)-1]
-		}
-		balance_changes := &BalanceChanges{
-			Value:   make(map[models.AccountAddress]int64),
-			Fees:    make(map[models.AccountAddress]int64),
-			Jettons: make(map[models.AccountAddress]map[models.AccountAddress]*big.Int),
-		}
-		for _, node := range nodes {
-			for _, tx := range transactions {
-				if node.TxHash == tx.Hash {
-					balance_changes.merge(node.BalanceChanges)
-				}
-			}
-		}
-		action_balance_changes[action.ActionId] = balance_changes
-	}
-	return trace_balance_changes, action_balance_changes, nil
 }
 
 type walletInfo struct {
@@ -352,140 +118,441 @@ type walletInfo struct {
 	jettonMaster models.AccountAddress
 }
 
-func (v *walletInfo) Equals(other *walletInfo) bool {
-	return v.address == other.address && v.owner == other.owner && v.jettonMaster == other.jettonMaster
+type traceBounds struct {
+	mcSeqnoStart *int32
+	mcSeqnoEnd   int32
 }
 
-func checkJettonWallets(jetton_wallet_candidates mapset.Set[models.AccountAddress], conn *pgxpool.Conn, store *KvrocksStore, settings models.RequestSettings) (mapset.Set[walletInfo], error) {
+func isAborted(tx *ShortTransaction) bool {
+	return tx.Aborted != nil && *tx.Aborted
+}
+
+func isBounced(msg *ShortMessage) bool {
+	return msg.Bounced != nil && *msg.Bounced
+}
+
+// Postgres stores opcodes as signed int32 (0xffffffff arrives as -1), so
+// comparisons normalize to uint32 first.
+func isJettonCandidateTx(tx *ShortTransaction) bool {
+	if tx == nil || isAborted(tx) || tx.InMsg == nil || tx.InMsg.Opcode == nil {
+		return false
+	}
+	op := uint32(*tx.InMsg.Opcode)
+	if isBounced(tx.InMsg) {
+		return op == opBounceLegacy || op == opBounceNew
+	}
+	switch op {
+	case opJettonTransfer, opJettonInternalTransfer, opJettonInternalEthena, opJettonBurn:
+		return true
+	default:
+		return false
+	}
+}
+
+// Real TEP-74 transfers emit an internal transfer; proxy-TON wallets emit plain
+// TON instead, so checking the outbound opcode skips pTON without an address list.
+func hasOutboundInternalTransfer(tx *ShortTransaction) bool {
+	for _, outMsg := range tx.OutMsgs {
+		if outMsg.Destination == nil || outMsg.Opcode == nil {
+			continue
+		}
+		op := uint32(*outMsg.Opcode)
+		if op == opJettonInternalTransfer || op == opJettonInternalEthena {
+			return true
+		}
+	}
+	return false
+}
+
+// Reads only the TEP-74 prefix (op, query_id, amount) so truncated 256-bit
+// bounced bodies and non-standard forward_payload layouts still decode.
+func parseJettonAmount(body models.BytesType, bounced bool, op uint32) (uint32, *big.Int, bool) {
+	raw, err := base64.StdEncoding.DecodeString(body.String())
+	if err != nil {
+		return 0, nil, false
+	}
+	c, err := cell.FromBOC(raw)
+	if err != nil {
+		return 0, nil, false
+	}
+	slice := c.BeginParse()
+
+	loadedOp, err := slice.LoadUInt(32)
+	if err != nil || uint32(loadedOp) != op {
+		return 0, nil, false
+	}
+
+	origOp := op
+	if bounced {
+		if op == opBounceNew {
+			slice, err = slice.LoadRef()
+			if err != nil {
+				return 0, nil, false
+			}
+		}
+		innerOp, err := slice.LoadUInt(32)
+		if err != nil {
+			return 0, nil, false
+		}
+		origOp = uint32(innerOp)
+	}
+
+	if _, err := slice.LoadUInt(64); err != nil {
+		return 0, nil, false
+	}
+	amount, err := slice.LoadBigCoins()
+	if err != nil {
+		return 0, nil, false
+	}
+	return origOp, amount, true
+}
+
+func applyJettonChanges(bc *BalanceChanges, tx *ShortTransaction, wallets map[models.AccountAddress]walletInfo) {
+	if !isJettonCandidateTx(tx) || tx.InMsg.Body == nil {
+		return
+	}
+	w, ok := wallets[tx.Account]
+	if !ok || w.owner == "" || w.jettonMaster == "" {
+		return
+	}
+	op := uint32(*tx.InMsg.Opcode)
+	bounced := isBounced(tx.InMsg)
+	if !bounced && op == opJettonTransfer && !hasOutboundInternalTransfer(tx) {
+		return
+	}
+	origOp, amount, ok := parseJettonAmount(*tx.InMsg.Body, bounced, op)
+	if !ok {
+		return
+	}
+	if !bounced {
+		switch op {
+		case opJettonTransfer, opJettonBurn:
+			bc.addJetton(w.owner, w.jettonMaster, amount, true)
+		case opJettonInternalTransfer, opJettonInternalEthena:
+			bc.addJetton(w.owner, w.jettonMaster, amount, false)
+		}
+		return
+	}
+	switch origOp {
+	case opJettonInternalTransfer, opJettonInternalEthena, opJettonBurnNotification:
+		bc.addJetton(w.owner, w.jettonMaster, amount, false)
+	}
+}
+
+// Transactions that collect storage due fees in the credit phase deduct them
+// from credit while also including them in total_fees.
+func applyTxCredit(bc *BalanceChanges, tx *ShortTransaction) {
+	if tx.Credit != nil {
+		bc.addValue(tx.Account, *tx.Credit)
+	}
+	if tx.CreditDueFeesCollected != nil {
+		bc.addValue(tx.Account, *tx.CreditDueFeesCollected)
+	}
+}
+
+// Subtracts an outbound internal message's value, ihr_fee (delivered into
+// receiver credit when IHR is disabled), and fwd_fee from its sender.
+func applyOutboundDebit(bc *BalanceChanges, sender models.AccountAddress, msg *ShortMessage) {
+	if msg.Value != nil {
+		bc.addValue(sender, -*msg.Value)
+	}
+	if msg.IhrFee != nil {
+		bc.addValue(sender, -int64(*msg.IhrFee))
+	}
+	if msg.FwdFee != nil {
+		bc.addFees(sender, int64(*msg.FwdFee))
+	}
+}
+
+// Computes TON, fee, and jetton balance deltas for either a full trace
+// (actionTxHashes empty) or a single action's transaction subset.
+func computeBalanceChanges(
+	txs map[models.HashType]*ShortTransaction,
+	wallets map[models.AccountAddress]walletInfo,
+	actionTxHashes []models.HashType,
+) (*BalanceChanges, bool) {
+	if len(txs) == 0 {
+		return nil, false
+	}
+	bc := newBalanceChanges()
+
+	if len(actionTxHashes) == 0 {
+		for _, tx := range txs {
+			if tx.TotalFees != nil {
+				bc.addFees(tx.Account, *tx.TotalFees)
+			}
+			applyTxCredit(bc, tx)
+			for _, outMsg := range tx.OutMsgs {
+				if outMsg.Destination == nil {
+					continue
+				}
+				applyOutboundDebit(bc, tx.Account, outMsg)
+			}
+			applyJettonChanges(bc, tx, wallets)
+		}
+		bc.pruneZeroJettons()
+		return bc, true
+	}
+
+	actionSet := make(map[models.HashType]*ShortTransaction, len(actionTxHashes))
+	var initTx *ShortTransaction
+	for _, h := range actionTxHashes {
+		tx, ok := txs[h]
+		if !ok {
+			continue
+		}
+		actionSet[h] = tx
+		if initTx == nil || tx.Lt < initTx.Lt || (tx.Lt == initTx.Lt && tx.Hash < initTx.Hash) {
+			initTx = tx
+		}
+	}
+	if len(actionSet) == 0 {
+		return nil, false
+	}
+
+	outMsgByHash := make(map[models.HashType]*ShortMessage)
+	for _, tx := range txs {
+		for _, outMsg := range tx.OutMsgs {
+			if outMsg.Destination != nil && outMsg.Hash != nil {
+				outMsgByHash[*outMsg.Hash] = outMsg
+			}
+		}
+	}
+
+	// Multi-tx actions include their initiating transaction; if it received an
+	// internal message, its own fees, credit, and jetton op belong to the upstream action.
+	initIsInternal := len(actionSet) > 1 && initTx.InMsg != nil && initTx.InMsg.Source != nil
+	for _, tx := range actionSet {
+		if tx == initTx && initIsInternal {
+			continue
+		}
+		if tx.TotalFees != nil {
+			bc.addFees(tx.Account, *tx.TotalFees)
+		}
+		applyTxCredit(bc, tx)
+		applyJettonChanges(bc, tx, wallets)
+
+		if tx.InMsg != nil && tx.InMsg.Source != nil && tx.InMsg.Hash != nil {
+			if outMsg := outMsgByHash[*tx.InMsg.Hash]; outMsg != nil {
+				applyOutboundDebit(bc, outMsg.Transaction.Account, outMsg)
+			} else {
+				applyOutboundDebit(bc, *tx.InMsg.Source, tx.InMsg)
+			}
+		}
+	}
+	bc.pruneZeroJettons()
+	return bc, true
+}
+
+func CalculateBalanceChanges(
+	traceId models.HashType,
+	bounds traceBounds,
+	actionTxHashes []models.HashType,
+	conn *pgxpool.Conn,
+	store *KvrocksStore,
+	settings models.RequestSettings,
+) (*BalanceChanges, error) {
+	txs, err := fetchTrace(traceId, bounds, conn, store, settings)
+	if err != nil {
+		return nil, err
+	}
+	if len(txs) == 0 {
+		return nil, errTraceNotFound
+	}
+
+	candidateSet := make(map[models.AccountAddress]struct{})
+	for _, tx := range txs {
+		if isJettonCandidateTx(tx) {
+			candidateSet[tx.Account] = struct{}{}
+		}
+	}
+	candidates := make([]models.AccountAddress, 0, len(candidateSet))
+	for addr := range candidateSet {
+		candidates = append(candidates, addr)
+	}
+
+	wallets, err := checkJettonWallets(candidates, conn, store, settings)
+	if err != nil {
+		return nil, err
+	}
+
+	res, ok := computeBalanceChanges(txs, wallets, actionTxHashes)
+	if !ok {
+		return nil, errTraceNotFound
+	}
+	return res, nil
+}
+
+func fetchTraceBounds(ctx context.Context, conn *pgxpool.Conn, traceId models.HashType) (traceBounds, bool, error) {
+	var b traceBounds
+	err := conn.QueryRow(
+		ctx,
+		`SELECT mc_seqno_start, mc_seqno_end FROM traces WHERE trace_id = $1 ORDER BY mc_seqno_end DESC LIMIT 1`,
+		traceId,
+	).Scan(&b.mcSeqnoStart, &b.mcSeqnoEnd)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return traceBounds{}, false, nil
+		}
+		return traceBounds{}, false, err
+	}
+	return b, true, nil
+}
+
+func checkJettonWallets(
+	candidates []models.AccountAddress,
+	conn *pgxpool.Conn,
+	store *KvrocksStore,
+	settings models.RequestSettings,
+) (map[models.AccountAddress]walletInfo, error) {
+	res := make(map[models.AccountAddress]walletInfo, len(candidates))
+	if len(candidates) == 0 {
+		return res, nil
+	}
+
 	if store != nil {
 		ctx, cancel := requestContext(settings)
 		defer cancel()
-		wallets, err := store.GetJettonWallets(ctx, jetton_wallet_candidates.ToSlice())
+		wallets, err := store.GetJettonWallets(ctx, candidates)
 		if err != nil {
 			return nil, err
 		}
-		jetton_wallets := mapset.NewSet[walletInfo]()
 		for _, wallet := range wallets {
-			jetton_wallets.Add(walletInfo{
+			res[wallet.Address] = walletInfo{
 				address:      wallet.Address,
 				owner:        wallet.Owner,
 				jettonMaster: wallet.Jetton,
-			})
+			}
 		}
-		return jetton_wallets, nil
+		return res, nil
 	}
 
-	var query = `
+	const query = `
 		SELECT address, owner, jetton
 		FROM jetton_wallets
 		WHERE address = ANY($1) AND NOT destroyed`
 	ctx, cancel := requestContext(settings)
 	defer cancel()
-	rows, err := conn.Query(ctx, query, jetton_wallet_candidates.ToSlice())
+	rows, err := conn.Query(ctx, query, candidates)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	jetton_wallets := mapset.NewSet[walletInfo]()
 	for rows.Next() {
-		var addr models.AccountAddress
-		var owner models.AccountAddress
-		var jetton_master models.AccountAddress
-		if err := rows.Scan(&addr, &owner, &jetton_master); err != nil {
+		var w walletInfo
+		if err := rows.Scan(&w.address, &w.owner, &w.jettonMaster); err != nil {
 			return nil, err
 		}
-		jetton_wallets.Add(walletInfo{
-			address:      addr,
-			owner:        owner,
-			jettonMaster: jetton_master,
-		})
+		res[w.address] = w
 	}
-	return jetton_wallets, nil
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 
-func fetchTrace(trace_id models.HashType, conn *pgxpool.Conn, store *KvrocksStore, settings models.RequestSettings) (map[models.HashType]*ShortTransaction, error) {
+func fetchTrace(
+	traceId models.HashType,
+	bounds traceBounds,
+	conn *pgxpool.Conn,
+	store *KvrocksStore,
+	settings models.RequestSettings,
+) (map[models.HashType]*ShortTransaction, error) {
 	var query string
+	args := []any{traceId}
+	hasBounds := bounds.mcSeqnoStart != nil && *bounds.mcSeqnoStart > 0 && *bounds.mcSeqnoStart <= bounds.mcSeqnoEnd
+
+	msgJoin := `LEFT JOIN messages M ON M.tx_hash = Tx.hash AND M.tx_lt = Tx.lt AND M.mc_seqno = Tx.mc_block_seqno`
+	if hasBounds {
+		msgJoin += ` AND M.mc_seqno BETWEEN $2 AND $3`
+	}
+
 	if store != nil {
 		query = `
-		SELECT T.trace_id, Tx.hash, Tx.account, Tx.lt, Tx.total_fees, M.msg_hash, M.tx_hash,
-		M.source, M.destination, M.opcode, M.value, M.direction, M.fwd_fee, M.body_hash
-		FROM traces T
-		JOIN transactions Tx ON T.trace_id = Tx.trace_id
-		LEFT JOIN messages M ON Tx.hash = M.tx_hash
-		WHERE T.trace_id = $1`
+		SELECT Tx.hash, Tx.account, Tx.lt, Tx.total_fees, Tx.credit, Tx.credit_due_fees_collected, Tx.aborted,
+		M.msg_hash, M.source, M.destination, M.opcode, M.value, M.direction, M.fwd_fee, M.ihr_fee, M.bounced, M.body_hash
+		FROM transactions Tx
+		` + msgJoin + `
+		WHERE Tx.trace_id = $1`
 	} else {
 		query = `
-		SELECT T.trace_id, Tx.hash, Tx.account, Tx.lt, Tx.total_fees, M.msg_hash, M.tx_hash,
-		M.source, M.destination, M.opcode, M.value, M.direction, M.fwd_fee, MC.body
-		FROM traces T
-		JOIN transactions Tx ON T.trace_id = Tx.trace_id
-		LEFT JOIN messages M ON Tx.hash = M.tx_hash
+		SELECT Tx.hash, Tx.account, Tx.lt, Tx.total_fees, Tx.credit, Tx.credit_due_fees_collected, Tx.aborted,
+		M.msg_hash, M.source, M.destination, M.opcode, M.value, M.direction, M.fwd_fee, M.ihr_fee, M.bounced, MC.body
+		FROM transactions Tx
+		` + msgJoin + `
 		LEFT JOIN message_contents MC ON M.body_hash = MC.hash
-		WHERE T.trace_id = $1`
+		WHERE Tx.trace_id = $1`
 	}
+	if hasBounds {
+		query += ` AND Tx.mc_block_seqno BETWEEN $2 AND $3`
+		args = append(args, *bounds.mcSeqnoStart, bounds.mcSeqnoEnd)
+	}
+
 	ctx, cancel := requestContext(settings)
 	defer cancel()
-	rows, err := conn.Query(ctx, query, trace_id)
+	rows, err := conn.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	var (
-		txs      = make(map[models.HashType]*ShortTransaction)
-		messages []*ShortMessage
-	)
+	txs := make(map[models.HashType]*ShortTransaction)
 	for rows.Next() {
 		var (
 			t = ShortTransaction{}
 			m = ShortMessage{}
 		)
 		if store != nil {
-			if err := rows.Scan(&trace_id, &t.Hash, &t.Account, &t.Lt, &t.TotalFees, &m.Hash, &m.TransactionHash,
-				&m.Source, &m.Destination, &m.Opcode, &m.Value, &m.Direction, &m.FwdFee, &m.BodyHash); err != nil {
+			if err := rows.Scan(&t.Hash, &t.Account, &t.Lt, &t.TotalFees, &t.Credit, &t.CreditDueFeesCollected, &t.Aborted,
+				&m.Hash, &m.Source, &m.Destination, &m.Opcode, &m.Value, &m.Direction, &m.FwdFee, &m.IhrFee, &m.Bounced, &m.BodyHash); err != nil {
 				return nil, err
 			}
 		} else {
-			if err := rows.Scan(&trace_id, &t.Hash, &t.Account, &t.Lt, &t.TotalFees, &m.Hash, &m.TransactionHash,
-				&m.Source, &m.Destination, &m.Opcode, &m.Value, &m.Direction, &m.FwdFee, &m.Body); err != nil {
+			if err := rows.Scan(&t.Hash, &t.Account, &t.Lt, &t.TotalFees, &t.Credit, &t.CreditDueFeesCollected, &t.Aborted,
+				&m.Hash, &m.Source, &m.Destination, &m.Opcode, &m.Value, &m.Direction, &m.FwdFee, &m.IhrFee, &m.Bounced, &m.Body); err != nil {
 				return nil, err
 			}
 		}
-		if _, ok := txs[t.Hash]; !ok {
-			txs[t.Hash] = &t
+		tx, ok := txs[t.Hash]
+		if !ok {
+			tx = &t
+			txs[t.Hash] = tx
 		}
-		if m.Hash != nil {
-			tx := txs[*m.TransactionHash]
+		if m.Hash != nil && m.Direction != nil {
 			msg := &m
+			msg.Transaction = tx
 			if *m.Direction == "out" {
 				tx.OutMsgs = append(tx.OutMsgs, msg)
 			} else {
 				tx.InMsg = msg
 			}
-			msg.Transaction = tx
-			messages = append(messages, msg)
 		}
 	}
-	if store != nil && len(messages) > 0 {
-		hashes := make([]models.HashType, 0, len(messages))
-		for _, msg := range messages {
-			if msg.BodyHash != nil {
-				hashes = append(hashes, *msg.BodyHash)
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	if store != nil {
+		hashes := make([]models.HashType, 0)
+		candidateMsgs := make([]*ShortMessage, 0)
+		for _, tx := range txs {
+			if isJettonCandidateTx(tx) && tx.InMsg.BodyHash != nil {
+				hashes = append(hashes, *tx.InMsg.BodyHash)
+				candidateMsgs = append(candidateMsgs, tx.InMsg)
 			}
 		}
-		ctx, cancel := requestContext(settings)
-		defer cancel()
-		contents, err := store.GetMessageContents(ctx, hashes)
-		if err != nil {
-			return nil, err
-		}
-		for _, msg := range messages {
-			if msg.BodyHash == nil {
-				continue
+		if len(hashes) > 0 {
+			bodyCtx, bodyCancel := requestContext(settings)
+			defer bodyCancel()
+			contents, err := store.GetMessageContents(bodyCtx, hashes)
+			if err != nil {
+				return nil, err
 			}
-			if content, ok := contents[*msg.BodyHash]; ok {
-				msg.Body = content.Body
+			for _, msg := range candidateMsgs {
+				if content, ok := contents[*msg.BodyHash]; ok {
+					msg.Body = content.Body
+				}
 			}
 		}
 	}
