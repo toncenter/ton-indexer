@@ -13,13 +13,15 @@ import (
 )
 
 const (
-	opJettonTransfer         uint32 = 0x0f8a7ea5
-	opJettonInternalTransfer uint32 = 0x178d4519
-	opJettonInternalEthena   uint32 = 0xb2583ed5
-	opJettonBurn             uint32 = 0x595f07bc
-	opJettonBurnNotification uint32 = 0x7bdd97de
-	opBounceLegacy           uint32 = 0xffffffff
-	opBounceNew              uint32 = 0xfffffffe
+	opJettonTransfer           uint32 = 0x0f8a7ea5
+	opJettonInternalTransfer   uint32 = 0x178d4519
+	opHipoReceiveTokens        uint32 = 0x5445efee
+	opJettonBurn               uint32 = 0x595f07bc
+	opJettonBurnNotification   uint32 = 0x7bdd97de
+	opStonfiV2BurnNotification uint32 = 0x297437cf
+	opHipoBurnNotification     uint32 = 0x688b0213
+	opBounceLegacy             uint32 = 0xffffffff
+	opBounceNew                uint32 = 0xfffffffe
 )
 
 var errTraceNotFound = errors.New("trace not found")
@@ -142,7 +144,7 @@ func isJettonCandidateTx(tx *ShortTransaction) bool {
 		return op == opBounceLegacy || op == opBounceNew
 	}
 	switch op {
-	case opJettonTransfer, opJettonInternalTransfer, opJettonInternalEthena, opJettonBurn:
+	case opJettonTransfer, opJettonInternalTransfer, opHipoReceiveTokens, opJettonBurn:
 		return true
 	default:
 		return false
@@ -156,8 +158,7 @@ func hasOutboundInternalTransfer(tx *ShortTransaction) bool {
 		if outMsg.Destination == nil || outMsg.Opcode == nil {
 			continue
 		}
-		op := uint32(*outMsg.Opcode)
-		if op == opJettonInternalTransfer || op == opJettonInternalEthena {
+		if uint32(*outMsg.Opcode) == opJettonInternalTransfer {
 			return true
 		}
 	}
@@ -228,13 +229,13 @@ func applyJettonChanges(bc *BalanceChanges, tx *ShortTransaction, wallets map[mo
 		switch op {
 		case opJettonTransfer, opJettonBurn:
 			bc.addJetton(w.owner, w.jettonMaster, amount, true)
-		case opJettonInternalTransfer, opJettonInternalEthena:
+		case opJettonInternalTransfer, opHipoReceiveTokens:
 			bc.addJetton(w.owner, w.jettonMaster, amount, false)
 		}
 		return
 	}
 	switch origOp {
-	case opJettonInternalTransfer, opJettonInternalEthena, opJettonBurnNotification:
+	case opJettonInternalTransfer, opJettonBurnNotification, opStonfiV2BurnNotification, opHipoBurnNotification:
 		bc.addJetton(w.owner, w.jettonMaster, amount, false)
 	}
 }
@@ -295,15 +296,9 @@ func computeBalanceChanges(
 	}
 
 	actionSet := make(map[models.HashType]*ShortTransaction, len(actionTxHashes))
-	var initTx *ShortTransaction
 	for _, h := range actionTxHashes {
-		tx, ok := txs[h]
-		if !ok {
-			continue
-		}
-		actionSet[h] = tx
-		if initTx == nil || tx.Lt < initTx.Lt || (tx.Lt == initTx.Lt && tx.Hash < initTx.Hash) {
-			initTx = tx
+		if tx, ok := txs[h]; ok {
+			actionSet[h] = tx
 		}
 	}
 	if len(actionSet) == 0 {
@@ -319,11 +314,30 @@ func computeBalanceChanges(
 		}
 	}
 
-	// Multi-tx actions include their initiating transaction; if it received an
-	// internal message, its own fees, credit, and jetton op belong to the upstream action.
-	initIsInternal := len(actionSet) > 1 && initTx.InMsg != nil && initTx.InMsg.Source != nil
+	var entryTx *ShortTransaction
+	entryCount := 0
 	for _, tx := range actionSet {
-		if tx == initTx && initIsInternal {
+		var parentInAction bool
+		if tx.InMsg != nil && tx.InMsg.Hash != nil {
+			if outMsg := outMsgByHash[*tx.InMsg.Hash]; outMsg != nil {
+				_, parentInAction = actionSet[outMsg.Transaction.Hash]
+			}
+		}
+		if !parentInAction {
+			entryTx = tx
+			entryCount++
+		}
+	}
+
+	// Skip the initiating transaction only when the action has a single entry node
+	// whose parent exists in the trace (not a multi-branch forest or trace root).
+	var skipInitTx *ShortTransaction
+	if len(actionSet) > 1 && entryCount == 1 && entryTx.InMsg != nil && entryTx.InMsg.Hash != nil && outMsgByHash[*entryTx.InMsg.Hash] != nil {
+		skipInitTx = entryTx
+	}
+
+	for _, tx := range actionSet {
+		if tx == skipInitTx {
 			continue
 		}
 		if tx.TotalFees != nil {
