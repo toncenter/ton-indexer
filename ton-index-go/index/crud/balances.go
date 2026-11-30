@@ -335,8 +335,6 @@ func computeBalanceChanges(
 		if tx.InMsg != nil && tx.InMsg.Source != nil && tx.InMsg.Hash != nil {
 			if outMsg := outMsgByHash[*tx.InMsg.Hash]; outMsg != nil {
 				applyOutboundDebit(bc, outMsg.Transaction.Account, outMsg)
-			} else {
-				applyOutboundDebit(bc, *tx.InMsg.Source, tx.InMsg)
 			}
 		}
 	}
