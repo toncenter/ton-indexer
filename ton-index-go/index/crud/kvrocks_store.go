@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/toncenter/ton-indexer/ton-index-go/index/rowdata"
 	"log"
 	"sort"
 	"strconv"
@@ -284,13 +285,7 @@ func kvrocksPayloadString(value interface{}) (string, error) {
 }
 
 func kvrocksPayloadDestroyed(id string, table string, payload string) (bool, error) {
-	var row struct {
-		Destroyed bool `json:"destroyed"`
-	}
-	if err := json.Unmarshal([]byte(payload), &row); err != nil {
-		return false, fmt.Errorf("decode %s %s destroyed flag: %w", table, id, err)
-	}
-	return row.Destroyed, nil
+	return rowdata.PayloadDestroyed(id, table, payload)
 }
 
 func (s *KvrocksStore) indexKey(table string, name string) string {
@@ -735,19 +730,11 @@ func (s *KvrocksStore) GetMessageContents(ctx context.Context, hashes []models.H
 		return nil, err
 	}
 
-	res := make(map[models.HashType]*models.MessageContent, len(payloads))
-	for id, payload := range payloads {
-		var row struct {
-			Hash models.HashType   `json:"hash"`
-			Body *models.BytesType `json:"body"`
-		}
-		if err := json.Unmarshal([]byte(payload), &row); err != nil {
-			return nil, fmt.Errorf("decode message_contents %s: %w", id, err)
-		}
-		hash := row.Hash
-		res[hash] = &models.MessageContent{Hash: &hash, Body: row.Body}
-	}
-	return res, nil
+	return decodeMessageContents(payloads)
+}
+
+func decodeMessageContents(payloads map[string]string) (map[models.HashType]*models.MessageContent, error) {
+	return rowdata.DecodeMessageContents(payloads)
 }
 
 func (s *KvrocksStore) GetAccountStates(ctx context.Context, hashes []models.HashType) (map[models.HashType]*models.AccountState, error) {
@@ -760,33 +747,11 @@ func (s *KvrocksStore) GetAccountStates(ctx context.Context, hashes []models.Has
 		return nil, err
 	}
 
-	res := make(map[models.HashType]*models.AccountState, len(payloads))
-	for id, payload := range payloads {
-		var row struct {
-			Hash                   models.HashType        `json:"hash"`
-			Account                *models.AccountAddress `json:"account"`
-			Balance                *string                `json:"balance"`
-			BalanceExtraCurrencies map[string]string      `json:"balance_extra_currencies"`
-			AccountStatus          *string                `json:"account_status"`
-			FrozenHash             *models.HashType       `json:"frozen_hash"`
-			DataHash               *models.HashType       `json:"data_hash"`
-			CodeHash               *models.HashType       `json:"code_hash"`
-		}
-		if err := json.Unmarshal([]byte(payload), &row); err != nil {
-			return nil, fmt.Errorf("decode account_states %s: %w", id, err)
-		}
-		res[row.Hash] = &models.AccountState{
-			Hash:                   row.Hash,
-			Account:                row.Account,
-			Balance:                row.Balance,
-			BalanceExtraCurrencies: row.BalanceExtraCurrencies,
-			AccountStatus:          row.AccountStatus,
-			FrozenHash:             row.FrozenHash,
-			DataHash:               row.DataHash,
-			CodeHash:               row.CodeHash,
-		}
-	}
-	return res, nil
+	return decodeAccountStates(payloads)
+}
+
+func decodeAccountStates(payloads map[string]string) (map[models.HashType]*models.AccountState, error) {
+	return rowdata.DecodeAccountStates(payloads)
 }
 
 type kvLatestAccountStatePayload struct {
@@ -1151,42 +1116,7 @@ func (s *KvrocksStore) GetJettonWallets(ctx context.Context, addresses []models.
 }
 
 func decodeJettonWalletPayload(id string, payload string) (models.JettonWallet, error) {
-	var row struct {
-		Address           models.AccountAddress `json:"address"`
-		Balance           string                `json:"balance"`
-		Owner             models.AccountAddress `json:"owner"`
-		Jetton            models.AccountAddress `json:"jetton"`
-		LastTransactionLt int64                 `json:"last_transaction_lt,string"`
-		CodeHash          *models.HashType      `json:"code_hash"`
-		DataHash          *models.HashType      `json:"data_hash"`
-		MintlessIsClaimed *bool                 `json:"mintless_is_claimed"`
-		MintlessAmount    *string               `json:"mintless_amount"`
-		MintlessStartFrom *int64                `json:"mintless_start_from"`
-		MintlessExpireAt  *int64                `json:"mintless_expire_at"`
-		CustomPayloadURI  []string              `json:"custom_payload_api_uri"`
-	}
-	if err := json.Unmarshal([]byte(payload), &row); err != nil {
-		return models.JettonWallet{}, fmt.Errorf("decode jetton_wallets %s: %w", id, err)
-	}
-	res := models.JettonWallet{
-		Address:           row.Address,
-		Balance:           row.Balance,
-		Owner:             row.Owner,
-		Jetton:            row.Jetton,
-		LastTransactionLt: row.LastTransactionLt,
-		CodeHash:          row.CodeHash,
-		DataHash:          row.DataHash,
-	}
-	if row.MintlessIsClaimed != nil && !*row.MintlessIsClaimed && row.MintlessAmount != nil {
-		res.MintlessInfo = &models.JettonWalletMintlessInfo{
-			IsClaimed:           row.MintlessIsClaimed,
-			Amount:              row.MintlessAmount,
-			StartFrom:           row.MintlessStartFrom,
-			ExpireAt:            row.MintlessExpireAt,
-			CustomPayloadApiUri: row.CustomPayloadURI,
-		}
-	}
-	return res, nil
+	return rowdata.DecodeJettonWallet(id, payload)
 }
 
 func (s *KvrocksStore) GetJettonMasters(ctx context.Context, addresses []models.AccountAddress) (map[models.AccountAddress]*models.JettonMaster, error) {

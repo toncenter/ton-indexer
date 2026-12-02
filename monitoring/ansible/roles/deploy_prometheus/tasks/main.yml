@@ -171,6 +171,9 @@
   when: prometheus_has_legacy_scrape_include
   notify: restart prometheus
 
+- name: Install shared webhook monitoring rules
+  ansible.builtin.include_tasks: webhook_rules.yml
+
 - name: Re-read the updated Prometheus configuration
   ansible.builtin.slurp:
     path: "{{ prometheus_config_file }}"

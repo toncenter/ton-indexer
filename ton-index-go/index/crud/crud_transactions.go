@@ -3,6 +3,7 @@ package crud
 import (
 	"context"
 	"fmt"
+	"github.com/toncenter/ton-indexer/ton-index-go/index/rowdata"
 	"log"
 	"sort"
 	"strings"
@@ -12,18 +13,7 @@ import (
 	"github.com/toncenter/ton-indexer/ton-index-go/index/parse"
 )
 
-const transactionsColumns = `T.account, T.hash, T.lt, T.block_workchain, T.block_shard, T.block_seqno, T.mc_block_seqno, T.trace_id,
-	T.prev_trans_hash, T.prev_trans_lt, T.now, T.orig_status, T.end_status, T.total_fees, T.total_fees_extra_currencies,
-	T.account_state_hash_before, T.account_state_hash_after, T.descr, T.aborted, T.destroyed, T.credit_first, T.is_tock,
-	T.installed, T.storage_fees_collected, T.storage_fees_due, T.storage_status_change, T.credit_due_fees_collected, T.credit,
-	T.credit_extra_currencies, T.compute_skipped, T.skipped_reason, T.compute_success, T.compute_msg_state_used, T.compute_account_activated,
-	T.compute_gas_fees, T.compute_gas_used, T.compute_gas_limit, T.compute_gas_credit, T.compute_mode, T.compute_exit_code, T.compute_exit_arg,
-	T.compute_vm_steps, T.compute_vm_init_state_hash, T.compute_vm_final_state_hash, T.action_success, T.action_valid, T.action_no_funds,
-	T.action_status_change, T.action_total_fwd_fees, T.action_total_action_fees, T.action_result_code, T.action_result_arg,
-	T.action_tot_actions, T.action_spec_actions, T.action_skipped_actions, T.action_msgs_created, T.action_action_list_hash,
-	T.action_tot_msg_size_cells, T.action_tot_msg_size_bits, T.bounce, T.bounce_msg_size_cells, T.bounce_msg_size_bits,
-	T.bounce_req_fwd_fees, T.bounce_msg_fees, T.bounce_fwd_fees, T.split_info_cur_shard_pfx_len, T.split_info_acc_split_depth,
-	T.split_info_this_addr, T.split_info_sibling_addr, false as emulated, 2 as finality`
+const transactionsColumns = rowdata.TransactionsColumns
 
 // messageFilterExists builds an EXISTS subquery for the message-level filters
 func messageFilterExists(req models.TransactionsRequest, args *[]any) string {
@@ -447,26 +437,13 @@ func collectAddressesFromTransactions(addr_list *map[models.AccountAddress]bool,
 // scanTransactionsImpl runs a transactions query and scans the bare rows.
 // Account states and messages are attached separately, per owning DB.
 func scanTransactionsImpl(query string, conn *pgxpool.Conn, settings models.RequestSettings, args ...any) ([]models.Transaction, error) {
-	txs := []models.Transaction{}
-	ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
-	defer cancel_ctx()
-	rows, err := conn.Query(ctx, query, args...)
-	if err != nil {
-		return nil, models.IndexError{Code: 500, Message: err.Error()}
-	}
-	defer rows.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), settings.Timeout)
+	defer cancel()
+	return scanTransactionsContext(ctx, conn, query, args...)
+}
 
-	for rows.Next() {
-		if tx, err := parse.ScanTransaction(rows); err == nil {
-			txs = append(txs, *tx)
-		} else {
-			return nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-	}
-	if rows.Err() != nil {
-		return nil, models.IndexError{Code: 500, Message: rows.Err().Error()}
-	}
-	return txs, nil
+func scanTransactionsContext(ctx context.Context, conn SQLQueryer, query string, args ...any) ([]models.Transaction, error) {
+	return rowdata.ScanTransactions(ctx, conn, query, args...)
 }
 
 // enrichTransactionsImpl attaches account states and messages to the

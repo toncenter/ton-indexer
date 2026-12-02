@@ -1,0 +1,806 @@
+rule_files:
+- ton-webhooks.rules.yml
+evaluation_interval: 15s
+tests:
+- name: due queue fires and recovers
+  interval: 1m
+  input_series:
+  - series: ton_webhooks_delivery_enabled{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_maintenance_leader{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_probe_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_source_probe_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 10000x40
+  - series: ton_webhooks_delivery_due_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 300x8 0x32
+  - series: ton_webhooks_unleased_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_outbox_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  alert_rule_test:
+  - alertname: TonWebhooksDeliveryStalled
+    eval_time: 4m
+    exp_alerts: []
+  - alertname: TonWebhooksDeliveryStalled
+    eval_time: 6m
+    exp_alerts:
+    - exp_labels:
+        environment: fixture
+        network: mainnet
+        severity: warning
+      exp_annotations:
+        summary: An active pending batch has remained overdue; inspect workers, proxy and result commits.
+  - alertname: TonWebhooksDeliveryStalled
+    eval_time: 10m
+    exp_alerts: []
+- name: stale samples suppress queue alarms
+  interval: 1m
+  input_series:
+  - series: ton_webhooks_delivery_enabled{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_maintenance_leader{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_source_probe_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_source_probe_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 10000x40
+  - series: ton_webhooks_delivery_due_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 300x40
+  - series: ton_webhooks_unleased_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_outbox_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 900x40
+  alert_rule_test:
+  - alertname: TonWebhooksStateSampleFailed
+    eval_time: 5m
+    exp_alerts:
+    - exp_labels:
+        environment: fixture
+        network: mainnet
+        severity: warning
+      exp_annotations: &id001
+        summary: Webhook state sampling failed or is stale; backlog metrics cannot be trusted.
+  - alertname: TonWebhooksDeliveryStalled
+    eval_time: 7m
+    exp_alerts: []
+  - alertname: TonWebhooksOutboxStalled
+    eval_time: 7m
+    exp_alerts: []
+- name: sampling errors suppress queue alarms
+  interval: 1m
+  input_series:
+  - series: ton_webhooks_delivery_enabled{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_maintenance_leader{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_state_sample_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_probe_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_source_probe_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 10000x40
+  - series: ton_webhooks_delivery_due_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 300x40
+  - series: ton_webhooks_unleased_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_outbox_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  alert_rule_test:
+  - alertname: TonWebhooksStateSampleFailed
+    eval_time: 3m
+    exp_alerts:
+    - exp_labels:
+        environment: fixture
+        network: mainnet
+        severity: warning
+      exp_annotations: *id001
+  - alertname: TonWebhooksDeliveryStalled
+    eval_time: 7m
+    exp_alerts: []
+- name: disabled delivery suppresses delivery source and proxy alerts
+  interval: 1m
+  input_series:
+  - series: ton_webhooks_delivery_enabled{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_maintenance_leader{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_state_sample_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_probe_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_source_probe_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 10000x40
+  - series: ton_webhooks_delivery_due_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 300x40
+  - series: ton_webhooks_unleased_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 300x40
+  - series: ton_webhooks_outbox_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_http_attempts_total{environment="fixture",network="mainnet",role="worker",instance="worker-1",outcome="proxy_unavailable"}
+    values: 0+10x40
+  alert_rule_test:
+  - alertname: TonWebhooksDeliveryDisabled
+    eval_time: 6m
+    exp_alerts:
+    - exp_labels:
+        environment: fixture
+        network: mainnet
+        severity: warning
+      exp_annotations:
+        summary: Delivery is disabled on every visible worker; check the restore or rollout gate.
+  - alertname: TonWebhooksNoMaintenanceLeader
+    eval_time: 6m
+    exp_alerts: []
+  - alertname: TonWebhooksDeliveryStalled
+    eval_time: 7m
+    exp_alerts: []
+  - alertname: TonWebhooksUnleasedBacklog
+    eval_time: 7m
+    exp_alerts: []
+  - alertname: TonWebhooksSourceUnavailable
+    eval_time: 7m
+    exp_alerts: []
+  - alertname: TonWebhooksProxyUnavailable
+    eval_time: 7m
+    exp_alerts: []
+- name: paused or scheduled retry is not an overdue queue
+  interval: 1m
+  input_series:
+  - series: ton_webhooks_delivery_enabled{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_maintenance_leader{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_probe_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_source_probe_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 10000x40
+  - series: ton_webhooks_delivery_due_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_unleased_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_outbox_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_pending_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 3600x40
+  alert_rule_test:
+  - alertname: TonWebhooksDeliveryStalled
+    eval_time: 10m
+    exp_alerts: []
+  - alertname: TonWebhooksUnleasedBacklog
+    eval_time: 10m
+    exp_alerts: []
+- name: TonWebhooksNoMaintenanceLeader
+  interval: 1m
+  input_series:
+  - series: ton_webhooks_delivery_enabled{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_maintenance_leader{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_state_sample_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_probe_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_source_probe_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 10000x40
+  - series: ton_webhooks_delivery_due_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_unleased_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_outbox_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  alert_rule_test:
+  - alertname: TonWebhooksNoMaintenanceLeader
+    eval_time: 3m
+    exp_alerts:
+    - exp_labels:
+        environment: fixture
+        network: mainnet
+        severity: critical
+      exp_annotations:
+        summary: No webhook maintenance leader; inspect service database connectivity and worker health.
+- name: TonWebhooksSourceUnavailable
+  interval: 1m
+  input_series:
+  - series: ton_webhooks_delivery_enabled{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_maintenance_leader{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_probe_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_source_probe_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 10000x40
+  - series: ton_webhooks_delivery_due_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_unleased_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_outbox_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  alert_rule_test:
+  - alertname: TonWebhooksSourceUnavailable
+    eval_time: 3m
+    exp_alerts:
+    - exp_labels:
+        environment: fixture
+        network: mainnet
+        severity: critical
+      exp_annotations:
+        summary: Webhook source bounds are unavailable; saved pending deliveries can still run.
+- name: TonWebhooksSourceStalled
+  interval: 1m
+  input_series:
+  - series: ton_webhooks_delivery_enabled{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_maintenance_leader{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_probe_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_source_probe_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100x40
+  - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 10000x40
+  - series: ton_webhooks_delivery_due_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_unleased_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_outbox_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  alert_rule_test:
+  - alertname: TonWebhooksSourceStalled
+    eval_time: 12m
+    exp_alerts:
+    - exp_labels:
+        environment: fixture
+        network: mainnet
+        severity: warning
+      exp_annotations:
+        summary: Ready source head has stopped advancing; inspect indexer and selected Kvrocks watermark.
+- name: TonWebhooksKVBehind
+  interval: 1m
+  input_series:
+  - series: ton_webhooks_delivery_enabled{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_maintenance_leader{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_probe_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_source_probe_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1000+1x40
+  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 10000x40
+  - series: ton_webhooks_delivery_due_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_unleased_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_outbox_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  alert_rule_test:
+  - alertname: TonWebhooksKVBehind
+    eval_time: 6m
+    exp_alerts:
+    - exp_labels:
+        environment: fixture
+        network: mainnet
+        severity: warning
+      exp_annotations:
+        summary: Selected Kvrocks node is more than 100 masterchain blocks behind PostgreSQL.
+- name: TonWebhooksUnleasedBacklog
+  interval: 1m
+  input_series:
+  - series: ton_webhooks_delivery_enabled{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_maintenance_leader{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_probe_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_source_probe_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 10000x40
+  - series: ton_webhooks_delivery_due_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_unleased_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 300x40
+  - series: ton_webhooks_outbox_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  alert_rule_test:
+  - alertname: TonWebhooksUnleasedBacklog
+    eval_time: 6m
+    exp_alerts:
+    - exp_labels:
+        environment: fixture
+        network: mainnet
+        severity: warning
+      exp_annotations:
+        summary: Eligible subscriptions have waited without a lease; inspect worker capacity and claim failures.
+- name: TonWebhooksRetentionRisk
+  interval: 1m
+  input_series:
+  - series: ton_webhooks_delivery_enabled{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_maintenance_leader{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_probe_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_source_probe_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 500x40
+  - series: ton_webhooks_delivery_due_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_unleased_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_outbox_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  alert_rule_test:
+  - alertname: TonWebhooksRetentionRisk
+    eval_time: 6m
+    exp_alerts:
+    - exp_labels:
+        environment: fixture
+        network: mainnet
+        severity: warning
+      exp_annotations:
+        summary: A nonexpired subscription is close to the hot boundary, including paused or suspended subscriptions.
+- name: TonWebhooksOutboxStalled
+  interval: 1m
+  input_series:
+  - series: ton_webhooks_delivery_enabled{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_maintenance_leader{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_probe_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_source_probe_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 10000x40
+  - series: ton_webhooks_delivery_due_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_unleased_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_outbox_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 900x40
+  alert_rule_test:
+  - alertname: TonWebhooksOutboxStalled
+    eval_time: 6m
+    exp_alerts:
+    - exp_labels:
+        environment: fixture
+        network: mainnet
+        severity: warning
+      exp_annotations:
+        summary: Unacknowledged control events are older than five minutes; inspect the private consumer.
+- name: TonWebhooksScanAdmissionPaused
+  interval: 1m
+  input_series:
+  - series: ton_webhooks_delivery_enabled{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_maintenance_leader{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_probe_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_source_probe_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 10000x40
+  - series: ton_webhooks_delivery_due_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_unleased_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_outbox_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_scan_admission_paused{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  alert_rule_test:
+  - alertname: TonWebhooksScanAdmissionPaused
+    eval_time: 3m
+    exp_alerts:
+    - exp_labels:
+        environment: fixture
+        network: mainnet
+        severity: warning
+        instance: worker-1
+        role: worker
+      exp_annotations:
+        summary: Worker scan admission is paused by pending storage pressure or a failed pressure check.
+- name: unavailable source does not use stale retention bounds
+  interval: 1m
+  input_series:
+  - series: ton_webhooks_delivery_enabled{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_maintenance_leader{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_probe_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_source_probe_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 500x40
+  - series: ton_webhooks_delivery_due_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_unleased_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_outbox_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  alert_rule_test:
+  - alertname: TonWebhooksRetentionRisk
+    eval_time: 7m
+    exp_alerts: []
+- name: proxy failures do not count as endpoint failures
+  interval: 1m
+  input_series:
+  - series: ton_webhooks_delivery_enabled{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_maintenance_leader{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_probe_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_source_probe_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 10000x40
+  - series: ton_webhooks_delivery_due_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_unleased_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_outbox_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_http_attempts_total{environment="fixture",network="mainnet",role="worker",instance="worker-1",outcome="proxy_unavailable"}
+    values: 0+10x40
+  alert_rule_test:
+  - alertname: TonWebhooksProxyUnavailable
+    eval_time: 4m
+    exp_alerts:
+    - exp_labels:
+        environment: fixture
+        network: mainnet
+        severity: critical
+      exp_annotations:
+        summary: Webhook egress proxy is unavailable; these failures are not charged to recipient endpoints.
+  - alertname: TonWebhooksEndpointErrors
+    eval_time: 20m
+    exp_alerts: []
+- name: endpoint failures
+  interval: 1m
+  input_series:
+  - series: ton_webhooks_delivery_enabled{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_maintenance_leader{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_probe_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_source_probe_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 10000x40
+  - series: ton_webhooks_delivery_due_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_unleased_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_outbox_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_http_attempts_total{environment="fixture",network="mainnet",role="worker",instance="worker-1",outcome="http_error"}
+    values: 0+30x40
+  - series: ton_webhooks_http_attempts_total{environment="fixture",network="mainnet",role="worker",instance="worker-1",outcome="success"}
+    values: 0+1x40
+  alert_rule_test:
+  - alertname: TonWebhooksEndpointErrors
+    eval_time: 15m
+    exp_alerts:
+    - exp_labels:
+        environment: fixture
+        network: mainnet
+        severity: warning
+      exp_annotations:
+        summary: More than half of recipient attempts are failing; inspect aggregate delivery logs and egress health.
+- name: slow synchronous commits
+  interval: 1m
+  input_series:
+  - series: ton_webhooks_delivery_enabled{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_maintenance_leader{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_probe_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_source_probe_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 10000x40
+  - series: ton_webhooks_delivery_due_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_unleased_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_outbox_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_sql_duration_seconds_bucket{environment="fixture",network="mainnet",role="worker",instance="worker-1",pool="service",operation="commit",le="0.25"}
+    values: '0x40'
+  - series: ton_webhooks_sql_duration_seconds_bucket{environment="fixture",network="mainnet",role="worker",instance="worker-1",pool="service",operation="commit",le="1"}
+    values: 0+30x40
+  - series: ton_webhooks_sql_duration_seconds_bucket{environment="fixture",network="mainnet",role="worker",instance="worker-1",pool="service",operation="commit",le="+Inf"}
+    values: 0+30x40
+  - series: ton_webhooks_sql_duration_seconds_count{environment="fixture",network="mainnet",role="worker",instance="worker-1",pool="service",operation="commit"}
+    values: 0+30x40
+  alert_rule_test:
+  - alertname: TonWebhooksSlowCommit
+    eval_time: 8m
+    exp_alerts:
+    - exp_labels:
+        environment: fixture
+        network: mainnet
+        severity: warning
+      exp_annotations:
+        summary: Service database commit latency is elevated; inspect synchronous replica and WAL latency.
+- name: partial source gaps despite healthy head
+  interval: 1m
+  input_series:
+  - series: ton_webhooks_delivery_enabled{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_maintenance_leader{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_probe_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_source_probe_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 10000x40
+  - series: ton_webhooks_delivery_due_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_unleased_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_outbox_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_subscriptions{environment="fixture",network="mainnet",role="worker",instance="worker-1",status="active",suspended="false",blocked_reason="source_not_ready"}
+    values: 1x40
+  alert_rule_test:
+  - alertname: TonWebhooksSourceBlocked
+    eval_time: 6m
+    exp_alerts:
+    - exp_labels:
+        environment: fixture
+        network: mainnet
+        severity: warning
+      exp_annotations:
+        summary: Active subscriptions remain blocked on source data; inspect blocked reasons even if the global head is healthy.
+- name: disabled replica with enabled peer does not alert on scan admission
+  interval: 1m
+  input_series:
+  - series: ton_webhooks_delivery_enabled{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_maintenance_leader{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_state_sample_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_probe_success{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_source_probe_timestamp_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 0+60x40
+  - series: ton_webhooks_source_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 100+1x40
+  - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 10000x40
+  - series: ton_webhooks_delivery_due_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_unleased_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_outbox_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: '0x40'
+  - series: ton_webhooks_scan_admission_paused{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+    values: 1x40
+  - series: ton_webhooks_delivery_enabled{environment="fixture",network="mainnet",role="worker",instance="worker-2"}
+    values: 1x40
+  alert_rule_test:
+  - alertname: TonWebhooksScanAdmissionPaused
+    eval_time: 6m
+    exp_alerts: []
+- name: unreachable metrics listener
+  interval: 1m
+  input_series:
+  - series: up{service="ton-webhooks",environment="fixture",instance="worker-1"}
+    values: '0x5'
+  alert_rule_test:
+  - alertname: TonWebhooksTargetDown
+    eval_time: 3m
+    exp_alerts:
+    - exp_labels:
+        service: ton-webhooks
+        environment: fixture
+        instance: worker-1
+        severity: critical
+      exp_annotations:
+        summary: Webhook metrics target is unreachable.

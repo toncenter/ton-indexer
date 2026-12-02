@@ -1,0 +1,6 @@
+/.runtime/
+/secrets.json
+/second-wallet.json
+/*.private.json
+/received/
+/history/

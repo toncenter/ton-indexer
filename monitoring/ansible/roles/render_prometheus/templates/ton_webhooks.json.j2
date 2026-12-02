@@ -1,0 +1,9 @@
+[
+  {
+    "targets": {{ prometheus_webhooks_targets | to_json }},
+    "labels": {
+      "environment": "{{ prometheus_render_stack_name }}",
+      "service": "ton-webhooks"
+    }
+  }
+]
