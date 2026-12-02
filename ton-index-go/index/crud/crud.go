@@ -2,6 +2,7 @@ package crud
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/services"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -584,8 +586,7 @@ func (db *DbClient) QueryBalanceChanges(
 	req models.BalanceChangesRequest,
 	settings models.RequestSettings,
 ) (models.BalanceChangesResult, error) {
-	trace_id := req.TraceId
-	if trace_id == nil && req.ActionId == nil {
+	if req.TraceId == nil && req.ActionId == nil {
 		return models.BalanceChangesResult{}, models.IndexError{Code: 400, Message: "trace_id or action_id is required"}
 	}
 
@@ -595,45 +596,71 @@ func (db *DbClient) QueryBalanceChanges(
 	}
 	defer release()
 
-	ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
-	defer cancel_ctx()
+	ctx, cancelCtx := requestContext(settings)
+	defer cancelCtx()
 
-	// A trace (and its actions) lives wholly in one partition family -> on hot or
-	// cold. Resolve + compute on hot first, fall back to cold if absent there.
-	attempt := func(conn *pgxpool.Conn) (*BalanceChanges, map[models.HashType]*BalanceChanges, bool, error) {
-		trace_id := req.TraceId
-		if trace_id == nil && req.ActionId != nil {
-			if e := conn.QueryRow(ctx, "SELECT trace_id FROM actions WHERE action_id = $1", *req.ActionId).Scan(&trace_id); e != nil {
-				return nil, nil, false, nil // action not on this side
+	attempt := func(conn *pgxpool.Conn, checkSplit bool) (*BalanceChanges, bool, error) {
+		var traceId models.HashType
+		var actionTxHashes []models.HashType
+
+		if req.ActionId != nil {
+			var query string
+			var args []any
+			if req.TraceId != nil {
+				query = `SELECT trace_id, tx_hashes FROM actions WHERE action_id = $1 AND trace_id = $2 ORDER BY trace_mc_seqno_end DESC LIMIT 1`
+				args = []any{*req.ActionId, *req.TraceId}
+			} else {
+				query = `SELECT trace_id, tx_hashes FROM actions WHERE action_id = $1 ORDER BY trace_mc_seqno_end DESC LIMIT 1`
+				args = []any{*req.ActionId}
 			}
+			if e := conn.QueryRow(ctx, query, args...).Scan(&traceId, &actionTxHashes); e != nil {
+				if errors.Is(e, pgx.ErrNoRows) {
+					return nil, false, nil
+				}
+				return nil, false, e
+			}
+			if len(actionTxHashes) == 0 {
+				return nil, false, nil
+			}
+		} else {
+			traceId = *req.TraceId
 		}
-		if trace_id == nil {
-			return nil, nil, false, models.IndexError{Code: 400, Message: "trace_id is required"}
+
+		bounds, found, e := fetchTraceBounds(ctx, conn, traceId)
+		if e != nil || !found {
+			return nil, false, e
 		}
-		tc, ac, e := CalculateBalanceChanges(models.HashType(*trace_id), conn, db.Kvrocks, settings)
+		if checkSplit && bounds.mcSeqnoStart != nil && *bounds.mcSeqnoStart > 0 && fc.coldForSeqno(uint64(*bounds.mcSeqnoStart)) {
+			return nil, false, nil
+		}
+
+		res, e := CalculateBalanceChanges(traceId, bounds, actionTxHashes, conn, db.Kvrocks, settings)
 		if e != nil {
-			if e.Error() == "trace not found" {
-				return nil, nil, false, nil // trace not on this side
+			if errors.Is(e, errTraceNotFound) {
+				return nil, false, nil
 			}
-			return nil, nil, false, e
+			return nil, false, e
 		}
-		return tc, ac, true, nil
+		return res, true, nil
 	}
 
-	hotConn, err := fc.hot()
-	if err != nil {
-		return models.BalanceChangesResult{}, models.IndexError{Code: 500, Message: err.Error()}
+	var (
+		targetChanges *BalanceChanges
+		found         bool
+	)
+	hotConn, hotErr := fc.hot()
+	if hotErr == nil {
+		targetChanges, found, hotErr = attempt(hotConn, fc.federated)
 	}
-	trace_changes, actions_changes, found, err := attempt(hotConn)
-	if err != nil {
-		return models.BalanceChangesResult{}, models.IndexError{Code: 500, Message: err.Error()}
+	if hotErr != nil && !fc.federated {
+		return models.BalanceChangesResult{}, models.IndexError{Code: 500, Message: hotErr.Error()}
 	}
-	if !found && fc.federated {
+	if (!found || hotErr != nil) && fc.federated {
 		coldConn, cerr := fc.cold()
 		if cerr != nil {
 			return models.BalanceChangesResult{}, models.IndexError{Code: 500, Message: cerr.Error()}
 		}
-		trace_changes, actions_changes, found, err = attempt(coldConn)
+		targetChanges, found, err = attempt(coldConn, false)
 		if err != nil {
 			return models.BalanceChangesResult{}, models.IndexError{Code: 500, Message: err.Error()}
 		}
@@ -641,24 +668,17 @@ func (db *DbClient) QueryBalanceChanges(
 	if !found {
 		return models.BalanceChangesResult{}, models.IndexError{Code: 404, Message: "trace or action not found"}
 	}
-	var targetChanges *BalanceChanges = trace_changes
-	if req.ActionId != nil {
-		if v, ok := actions_changes[models.HashType(*req.ActionId)]; ok {
-			targetChanges = v
-		} else {
-			return models.BalanceChangesResult{}, nil
-		}
-	}
-	jetton_changes := make(map[models.AccountAddress]map[models.AccountAddress]string)
+
+	jettonChanges := make(map[models.AccountAddress]map[models.AccountAddress]string, len(targetChanges.Jettons))
 	for accountAddress, jettons := range targetChanges.Jettons {
-		jetton_changes[accountAddress] = make(map[models.AccountAddress]string)
+		jettonChanges[accountAddress] = make(map[models.AccountAddress]string, len(jettons))
 		for jetton, balance := range jettons {
-			jetton_changes[accountAddress][jetton] = balance.String()
+			jettonChanges[accountAddress][jetton] = balance.String()
 		}
 	}
 	return models.BalanceChangesResult{
-		Ton:     targetChanges.get_summarized_balance_changes(),
+		Ton:     targetChanges.getSummarizedBalanceChanges(),
 		Fees:    targetChanges.Fees,
-		Jettons: jetton_changes,
+		Jettons: jettonChanges,
 	}, nil
 }
