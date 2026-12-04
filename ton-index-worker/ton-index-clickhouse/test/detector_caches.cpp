@@ -1,3 +1,11 @@
+#include <cstddef>
+#include <initializer_list>
+#include <memory>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
+
 #include "BlockInterfacesDetector.h"
 #include "Statistics.h"
 #include "smc-interfaces/AccountLookupContext.h"
@@ -35,7 +43,7 @@ Detection detect(td::Ref<vm::Cell> code, bool filter) {
     return result;
 }
 
-void count_is(const std::string& report, const std::string& name, unsigned count) {
+void count_is(const std::string& report, const std::string& name, std::size_t count) {
     CHECK(report.find(name + " COUNT : " + std::to_string(count) + "\n") != std::string::npos);
 }
 
@@ -53,14 +61,15 @@ void same(const Detection& a, const Detection& b) {
 }
 
 void check_filter() {
+    constexpr auto detector_count = std::variant_size_v<FullDetector::DetectedInterface>;
     auto throw11 = vm::CellBuilder().store_long(0xf20b, 16).finalize();
     for (auto [method, expected_skips] : {std::pair{42U, 10U}, {97026U, 9U}, {72748U, 8U}, {123140U, 9U}}) {
         auto code = test_method_dispatcher(method, throw11);
         auto baseline = detect(code, false);
         auto filtered = detect(code, true);
         same(baseline, filtered);
-        count_is(baseline.stats, "indexer.detector.started", 13);
-        count_is(filtered.stats, "indexer.detector.started", 13 - expected_skips);
+        count_is(baseline.stats, "indexer.detector.started", detector_count);
+        count_is(filtered.stats, "indexer.detector.started", detector_count - expected_skips);
         count_is(filtered.stats, "indexer.detector.skipped", expected_skips);
         // A declared getter throwing 11 is unknown, not an absent interface.
         if (method == 97026) CHECK(!filtered.status.jetton_wallet.has_value());
@@ -88,11 +97,11 @@ void check_filter() {
     filtered = detect(custom, true);
     same(baseline, filtered);
     CHECK(filtered.interfaces.size() == 1 && filtered.status.nft_item == true);
-    count_is(filtered.stats, "indexer.detector.started", 13);
+    count_is(filtered.stats, "indexer.detector.started", detector_count);
     count_is(filtered.stats, "indexer.detector.filter_fallback", 1);
 
     same(detect(throw11, false), detect(throw11, true));
-    count_is(detect(throw11, true).stats, "indexer.detector.started", 13);
+    count_is(detect(throw11, true).stats, "indexer.detector.started", detector_count);
 }
 
 td::Ref<vm::Cell> wallet_code(const block::StdAddress& owner, const block::StdAddress& master) {

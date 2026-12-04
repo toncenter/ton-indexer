@@ -1,3 +1,11 @@
+#include <cstddef>
+#include <initializer_list>
+#include <iostream>
+#include <memory>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
 #include "StateUpdateReader.h"
 #include "vm/boc.h"
 #include "vm/cells/ExtCell.h"
@@ -5,7 +13,6 @@
 #include "vm/cells/UsageCell.h"
 #include "vm/db/CellStorage.h"
 #include "td/utils/logging.h"
-#include <iostream>
 
 namespace {
 
@@ -61,7 +68,7 @@ struct Fixture {
 Fixture fixture() {
   auto old_child = vm::CellBuilder().store_long(42,32).store_ref(vm::CellBuilder().store_long(99,32).finalize()).finalize();
   auto old_root = vm::CellBuilder().store_long(1,32).store_ref(old_child).finalize();
-  auto usage = std::make_shared<vm::CellUsageTree>();
+  auto usage = std::make_shared<vm::CellUsageTree>(old_root);
   auto tracked = vm::UsageCell::create(old_root, usage->root_ptr());
   auto reused = vm::CellSlice(vm::NoVm(), tracked).prefetch_ref();
   auto new_child = vm::CellBuilder().store_long(7,32).finalize();
