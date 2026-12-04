@@ -139,6 +139,10 @@ from indexer.events.blocks.layerzero import LayerZeroCommitPacketMatcher, LayerZ
 from indexer.events.blocks.tgbtc import TgBTCBurnBlockMatcher, TgBTCMintBlockMatcher, TgBTCNewKeyBlockMatcher
 from indexer.events.blocks.tgbtc import TgBTCMintLogOnlyMatcher, TgBTCBurnLogOnlyMatcher, TgBTCNewKeyLogOnlyMatcher, TgBTCDkgLogOnlyMatcher
 from indexer.events.blocks.tgwallet import ChangeWalletKeyMatcher
+from indexer.events.blocks.nft_offer import NftOfferAcceptMatcher, NftOfferCancelMatcher, NftOfferCreateMatcher, \
+    NftOfferExternalCancelMatcher
+from indexer.events.blocks.fixed_sale import FixedSaleCancelMatcher, FixedSaleCreateMatcher, FixedSalePurchaseMatcher, \
+    FixedSaleUpdateMatcher
 
 async_session = sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
 logger = logging.getLogger(__name__)
@@ -197,6 +201,16 @@ def init_from_external(node: EventNode) -> Block:
             node.add_child(new_node)
 
     return init_block(node)
+
+# Composite types that consume an nft_mint block yet keep it as its own action.
+nft_mint_unwind_parents = {'tonstakers_withdraw_request'}
+
+
+async def unwind_nft_mints(blocks: list[Block]) -> list[Block]:
+    for block in list(blocks):
+        if block.btype in nft_mint_unwind_parents:
+            blocks.extend(c for c in block.children_blocks if c.btype == 'nft_mint')
+    return blocks
 
 async def unwind_deployments(blocks: list[Block]) -> list[Block]:
     visited = set()
@@ -318,6 +332,14 @@ matchers = [
     CocoonGrantRefundMatcher(),
     CocoonClientIncreaseStakeMatcher(),
     CocoonClientWithdrawMatcher(),
+    NftOfferCreateMatcher(),
+    NftOfferCancelMatcher(),
+    NftOfferExternalCancelMatcher(),
+    NftOfferAcceptMatcher(),
+    FixedSaleCreateMatcher(),
+    FixedSaleUpdateMatcher(),
+    FixedSalePurchaseMatcher(),
+    FixedSaleCancelMatcher(),
     # last: only claims a change key call_contract block that no composite matcher wanted
     ChangeWalletKeyMatcher(),
 ]
@@ -325,6 +347,7 @@ matchers = [
 trace_post_processors = [
     post_process_dedust_liquidity,
     post_process_dedust_v2_liquidity,
+    unwind_nft_mints,
     unwind_deployments,
     unwind_gasless_requests
 ]

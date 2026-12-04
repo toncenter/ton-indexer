@@ -21,11 +21,14 @@ public:
   struct Options {};
 private:
   InsertManagerClickhouse::Credential credential_;
+  std::string dex_snapshots_database_;  // empty: no DEX pool snapshots
   bool collect_gramstat_{false};
   std::string gramstat_db_;
 public:
-  InsertManagerClickhouse(Credential credential, bool collect_gramstat = false, std::string gramstat_db = "gramstat")
-     : credential_(credential), collect_gramstat_(collect_gramstat), gramstat_db_(std::move(gramstat_db)) {}
+  InsertManagerClickhouse(Credential credential, std::string dex_snapshots_database = "",
+                          bool collect_gramstat = false, std::string gramstat_db = "gramstat")
+    : credential_(credential), dex_snapshots_database_(std::move(dex_snapshots_database)),
+      collect_gramstat_(collect_gramstat), gramstat_db_(std::move(gramstat_db)) {}
 
   void start_up() override;
 

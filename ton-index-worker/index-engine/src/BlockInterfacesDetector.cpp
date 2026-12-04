@@ -27,6 +27,14 @@ void BlockInterfaceProcessor::start_up() {
 
   for (const auto &[_, state] : account_states_to_detect) {
     const auto& account_state = *state;
+    if (dex_snapshots_enabled() && (!account_state.code_hash || account_state.code.is_null() ||
+        !dex_constants::is_pool_code_hash(account_state.code_hash->to_hex()))) {
+      if (auto gone = make_dex_pool_removal(account_state.account, account_state.code_hash.value_or(td::Bits256::zero()),
+                                            account_state.last_trans_lt)) {
+        dex_pool_snapshots_.push_back(std::move(*gone));
+        dex_removed_.insert(account_state.account);
+      }
+    }
     // Select the final state BEFORE filtering: a later destruction/freeze must
     // supersede an earlier active state from another shard block in this MC.
     interfaces_[account_state.account] = {};
@@ -63,10 +71,19 @@ void BlockInterfaceProcessor::process_address_interfaces(
     td::Bits256 code_hash, td::Bits256 data_hash, uint64_t last_trans_lt,
     uint32_t last_trans_now, TokenDetectionStatus token_detection, td::Promise<td::Unit> promise) {
   block_->token_detection_[address] = token_detection;
+  const bool dex_snapshots = dex_snapshots_enabled();
+  bool pool_detected = false;
   for (auto &interface : interfaces) {
     std::visit(
         [&](auto &&arg) {
           using T = std::decay_t<decltype(arg)>;
+          if constexpr (std::is_same_v<T, DedustPoolDetector::Result> || std::is_same_v<T, StonfiPoolDetector::Result>) {
+            pool_detected = true;
+            // An older state of a pool removed later in this block gives no snapshot.
+            if (dex_snapshots && !dex_removed_.contains(address)) {
+              dex_pool_snapshots_.push_back(make_dex_pool_snapshot(arg, last_trans_lt, code_hash));
+            }
+          }
           if constexpr (std::is_same_v<T, JettonMasterDetectorR::Result>) {
             schema::JettonMasterDataV2 jetton_master_data;
             jetton_master_data.address = address;
@@ -315,6 +332,13 @@ void BlockInterfaceProcessor::process_address_interfaces(
         },
         interface);
   }
+  if (dex_snapshots && !pool_detected && !dex_removed_.contains(address) &&
+      dex_constants::is_pool_code_hash(code_hash.to_hex())) {
+    auto removed = make_dex_pool_removal(address, code_hash, last_trans_lt);
+    if (removed) {
+      dex_pool_snapshots_.push_back(std::move(*removed));
+    }
+  }
   promise.set_value(td::Unit());
 }
 void BlockInterfaceProcessor::finish(td::Result<td::Unit> status) {
@@ -323,6 +347,7 @@ void BlockInterfaceProcessor::finish(td::Result<td::Unit> status) {
   } else {
     block_->account_interfaces_ = std::move(interfaces_);
     block_->contract_methods_ = std::move(contract_methods_);
+    block_->dex_pool_snapshots_ = std::move(dex_pool_snapshots_);
     promise_.set_result(std::move(block_));
   }
   g_statistics.record_time(DETECT_INTERFACES_SEQNO, timer_.elapsed() * 1e3);
