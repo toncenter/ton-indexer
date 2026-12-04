@@ -6,6 +6,7 @@ import (
 	"math/big"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
 )
 
@@ -20,12 +21,10 @@ func ScanLegacyRawAction(row pgx.Row) (*models.RawAction, error) {
 	var (
 		exitCode       *int32
 		claimedJettons []models.AccountAddress
-		nativeFee      *uint64
-		zroFee         *uint64
+		nativeFee      pgtype.Numeric
+		zroFee         pgtype.Numeric
 		srcEid         *int32
 		dstEid         *int32
-		packetNonce    *int64
-		dvnNonce       *int64
 	)
 	err := row.Scan(
 		&act.TraceId,
@@ -220,10 +219,10 @@ func ScanLegacyRawAction(row pgx.Row) (*models.RawAction, error) {
 		&act.LayerzeroPacketDstOapp,
 		&srcEid,
 		&dstEid,
-		&packetNonce,
+		&act.LayerzeroPacketNonce,
 		&act.LayerzeroPacketGuid,
 		&act.LayerzeroPacketMessage,
-		&dvnNonce,
+		&act.LayerzeroDvnVerifyNonce,
 		&act.LayerzeroDvnVerifyStatus,
 		&act.LayerzeroDvnVerifyDvn,
 		&act.LayerzeroDvnVerifyProxy,
@@ -263,32 +262,30 @@ func ScanLegacyRawAction(row pgx.Row) (*models.RawAction, error) {
 		return nil, err
 	}
 	act.Legacy = true
-	if err := convertLegacyFields(&act, exitCode, claimedJettons, nativeFee, zroFee, srcEid, dstEid, packetNonce, dvnNonce); err != nil {
+	if err := convertLegacyFields(&act, exitCode, claimedJettons, nativeFee, zroFee, srcEid, dstEid); err != nil {
 		return nil, fmt.Errorf("trace_id=%v action_id=%v: %w", act.TraceId, act.ActionId, err)
 	}
 	return &act, nil
 }
 
 func convertLegacyFields(act *models.RawAction, exitCode *int32, claimedJettons []models.AccountAddress,
-	nativeFee, zroFee *uint64, srcEid, dstEid *int32, packetNonce, dvnNonce *int64) error {
+	nativeFee, zroFee pgtype.Numeric, srcEid, dstEid *int32) error {
 	var err error
-	if act.MultisigApproveExitCode, err = toUnsigned[uint32]("multisig exit_code", exitCode); err != nil {
+	if act.MultisigApproveExitCode, err = toUint32("multisig exit_code", exitCode); err != nil {
 		return err
 	}
-	if act.LayerzeroPacketSrcEid, err = toUnsigned[uint32]("layerzero src_eid", srcEid); err != nil {
+	if act.LayerzeroPacketSrcEid, err = toUint32("layerzero src_eid", srcEid); err != nil {
 		return err
 	}
-	if act.LayerzeroPacketDstEid, err = toUnsigned[uint32]("layerzero dst_eid", dstEid); err != nil {
+	if act.LayerzeroPacketDstEid, err = toUint32("layerzero dst_eid", dstEid); err != nil {
 		return err
 	}
-	if act.LayerzeroPacketNonce, err = toUnsigned[uint64]("layerzero nonce", packetNonce); err != nil {
+	if act.LayerzeroSendNativeFee, err = numericToBigInt("layerzero native_fee", nativeFee); err != nil {
 		return err
 	}
-	if act.LayerzeroDvnVerifyNonce, err = toUnsigned[uint64]("layerzero dvn nonce", dvnNonce); err != nil {
+	if act.LayerzeroSendZroFee, err = numericToBigInt("layerzero zro_fee", zroFee); err != nil {
 		return err
 	}
-	act.LayerzeroSendNativeFee = toBigInt(nativeFee)
-	act.LayerzeroSendZroFee = toBigInt(zroFee)
 
 	if len(claimedJettons) != len(act.JvaultClaimClaimedAmounts) {
 		act.JvaultClaimUnpairedJettons = claimedJettons
@@ -303,20 +300,38 @@ func convertLegacyFields(act *models.RawAction, exitCode *int32, claimedJettons 
 	return nil
 }
 
-func toUnsigned[U uint32 | uint64, S int32 | int64](field string, v *S) (*U, error) {
+func toUint32(field string, v *int32) (*uint32, error) {
 	if v == nil {
 		return nil, nil
 	}
 	if *v < 0 {
 		return nil, fmt.Errorf("%s: negative value %d", field, *v)
 	}
-	u := U(*v)
+	u := uint32(*v)
 	return &u, nil
 }
 
-func toBigInt(v *uint64) *big.Int {
-	if v == nil {
-		return nil
+func numericToBigInt(field string, n pgtype.Numeric) (*big.Int, error) {
+	if !n.Valid {
+		return nil, nil
 	}
-	return new(big.Int).SetUint64(*v)
+	if n.NaN || n.InfinityModifier != pgtype.Finite || n.Int == nil {
+		return nil, fmt.Errorf("%s: non-finite numeric", field)
+	}
+	num := new(big.Int).Set(n.Int)
+	if n.Exp > 0 {
+		mul := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(n.Exp)), nil)
+		num.Mul(num, mul)
+	} else if n.Exp < 0 {
+		div := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(-n.Exp)), nil)
+		rem := new(big.Int)
+		num.DivMod(num, div, rem)
+		if rem.Sign() != 0 {
+			return nil, fmt.Errorf("%s: non-integer numeric", field)
+		}
+	}
+	if num.Sign() < 0 {
+		return nil, fmt.Errorf("%s: negative value %s", field, num.String())
+	}
+	return num, nil
 }

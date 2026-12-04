@@ -2,9 +2,12 @@ package parse_test
 
 import (
 	"encoding/json"
+	"math"
+	"math/big"
 	"reflect"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/parse"
 )
@@ -59,8 +62,16 @@ func scanLegacy(t *testing.T, slots ...slot) (*models.RawAction, error) {
 }
 
 func int32Ptr(v int32) *int32    { return &v }
-func int64Ptr(v int64) *int64    { return &v }
 func uint64Ptr(v uint64) *uint64 { return &v }
+
+func numericVal(t *testing.T, s string) pgtype.Numeric {
+	t.Helper()
+	var n pgtype.Numeric
+	if err := n.Scan(s); err != nil {
+		t.Fatalf("numeric %q: %v", s, err)
+	}
+	return n
+}
 
 func TestScanLegacyRawActionJvaultClaim(t *testing.T) {
 	amounts := func(a *models.RawAction) any { return &a.JvaultClaimClaimedAmounts }
@@ -112,50 +123,108 @@ func TestScanLegacyRawActionJvaultClaim(t *testing.T) {
 func TestScanLegacyRawActionWidening(t *testing.T) {
 	sendUln := func(a *models.RawAction) any { return &a.LayerzeroSendUln }
 	packetDstOapp := func(a *models.RawAction) any { return &a.LayerzeroPacketDstOapp }
-	packetMessage := func(a *models.RawAction) any { return &a.LayerzeroPacketMessage }
+	packetNonce := func(a *models.RawAction) any { return &a.LayerzeroPacketNonce }
+	dvnNonce := func(a *models.RawAction) any { return &a.LayerzeroDvnVerifyNonce }
 	approveSigner := func(a *models.RawAction) any { return &a.MultisigApproveSignerIndex }
 
+	const maxUint128 = "340282366920938463463374607431768211455"
 	act, err := scanLegacy(t,
-		slot{field: sendUln, offset: 1, value: uint64Ptr(1<<63 + 5)},
+		slot{field: sendUln, offset: 1, value: numericVal(t, maxUint128)},
+		slot{field: sendUln, offset: 2, value: numericVal(t, "12300000000000000000000")},
 		slot{field: packetDstOapp, offset: 1, value: int32Ptr(30101)},
-		slot{field: packetDstOapp, offset: 3, value: int64Ptr(7)},
-		slot{field: packetMessage, offset: 1, value: int64Ptr(8)},
+		slot{field: packetNonce, value: uint64Ptr(math.MaxUint64)},
+		slot{field: dvnNonce, value: uint64Ptr(1<<63 + 8)},
 		slot{field: approveSigner, offset: 1, value: int32Ptr(13)},
 	)
 	if err != nil {
 		t.Fatalf("scan: %v", err)
 	}
-	if act.LayerzeroSendNativeFee == nil || act.LayerzeroSendNativeFee.String() != "9223372036854775813" {
-		t.Errorf("native fee = %v", act.LayerzeroSendNativeFee)
+	if act.LayerzeroSendNativeFee == nil || act.LayerzeroSendNativeFee.String() != maxUint128 {
+		t.Errorf("native fee = %v, want %s", act.LayerzeroSendNativeFee, maxUint128)
 	}
-	if act.LayerzeroSendZroFee != nil {
-		t.Errorf("zro fee = %v, want nil", act.LayerzeroSendZroFee)
+	if act.LayerzeroSendZroFee == nil || act.LayerzeroSendZroFee.String() != "12300000000000000000000" {
+		t.Errorf("zro fee = %v, want 12300000000000000000000", act.LayerzeroSendZroFee)
 	}
 	if act.LayerzeroPacketSrcEid == nil || *act.LayerzeroPacketSrcEid != 30101 || act.LayerzeroPacketDstEid != nil {
 		t.Errorf("eids = %v %v", act.LayerzeroPacketSrcEid, act.LayerzeroPacketDstEid)
 	}
-	if act.LayerzeroPacketNonce == nil || *act.LayerzeroPacketNonce != 7 {
-		t.Errorf("nonce = %v", act.LayerzeroPacketNonce)
+	if act.LayerzeroPacketNonce == nil || *act.LayerzeroPacketNonce != math.MaxUint64 {
+		t.Errorf("nonce = %v, want %d", act.LayerzeroPacketNonce, uint64(math.MaxUint64))
 	}
-	if act.LayerzeroDvnVerifyNonce == nil || *act.LayerzeroDvnVerifyNonce != 8 {
+	if act.LayerzeroDvnVerifyNonce == nil || *act.LayerzeroDvnVerifyNonce != 1<<63+8 {
 		t.Errorf("dvn nonce = %v", act.LayerzeroDvnVerifyNonce)
 	}
 	if act.MultisigApproveExitCode == nil || *act.MultisigApproveExitCode != 13 {
 		t.Errorf("exit code = %v", act.MultisigApproveExitCode)
 	}
+
+	// Verify pgx binary+text numeric codecs scan wide values into the real ScanLegacyRawAction destinations.
+	probe := &fakeRow{}
+	probed, err := parse.ScanLegacyRawAction(probe)
+	if err != nil {
+		t.Fatalf("probe: %v", err)
+	}
+	m := pgtype.NewMap()
+	destIndex := func(ptr any) int {
+		for i, d := range probe.dest {
+			if d == ptr {
+				return i
+			}
+		}
+		t.Fatalf("destination %T not found", ptr)
+		return -1
+	}
+	ulnIdx := destIndex(&probed.LayerzeroSendUln)
+	for _, format := range []int16{pgtype.BinaryFormatCode, pgtype.TextFormatCode} {
+		for _, tc := range []struct {
+			idx   int
+			input string
+		}{
+			{ulnIdx + 1, maxUint128},
+			{ulnIdx + 2, "1000000000.00"},
+			{destIndex(&probed.LayerzeroPacketNonce), "18446744073709551615"},
+			{destIndex(&probed.LayerzeroDvnVerifyNonce), "9223372036854775808"},
+		} {
+			enc, err := m.Encode(pgtype.NumericOID, format, numericVal(t, tc.input), nil)
+			if err != nil {
+				t.Fatalf("encode %s (fmt %d): %v", tc.input, format, err)
+			}
+			plan := m.PlanScan(pgtype.NumericOID, format, probe.dest[tc.idx])
+			if plan == nil {
+				t.Fatalf("no scan plan for dest %T (fmt %d)", probe.dest[tc.idx], format)
+			}
+			if err := plan.Scan(enc, probe.dest[tc.idx]); err != nil {
+				t.Fatalf("scan %s (fmt %d): %v", tc.input, format, err)
+			}
+		}
+	}
+	if got := probed.LayerzeroPacketNonce; got == nil || *got != math.MaxUint64 {
+		t.Errorf("pgx packet nonce = %v, want %d", got, uint64(math.MaxUint64))
+	}
+	if got := probed.LayerzeroDvnVerifyNonce; got == nil || *got != 1<<63 {
+		t.Errorf("pgx dvn nonce = %v, want %d", got, uint64(1<<63))
+	}
+	// Verify fractional zero-tail (1000000000.00) converts cleanly without losing precision.
+	zeroTail, err := scanLegacy(t, slot{field: sendUln, offset: 1, value: numericVal(t, "1000000000.00")})
+	if err != nil || zeroTail.LayerzeroSendNativeFee == nil || zeroTail.LayerzeroSendNativeFee.String() != "1000000000" {
+		t.Errorf("zero-tail numeric = %v, err=%v", zeroTail, err)
+	}
 }
 
 func TestScanLegacyRawActionNegativeValue(t *testing.T) {
+	sendUln := func(a *models.RawAction) any { return &a.LayerzeroSendUln }
 	packetDstOapp := func(a *models.RawAction) any { return &a.LayerzeroPacketDstOapp }
 	approveSigner := func(a *models.RawAction) any { return &a.MultisigApproveSignerIndex }
 	for name, s := range map[string]slot{
-		"src_eid":   {field: packetDstOapp, offset: 1, value: int32Ptr(-1)},
-		"nonce":     {field: packetDstOapp, offset: 3, value: int64Ptr(-1)},
-		"exit_code": {field: approveSigner, offset: 1, value: int32Ptr(-1)},
+		"src_eid":            {field: packetDstOapp, offset: 1, value: int32Ptr(-1)},
+		"exit_code":          {field: approveSigner, offset: 1, value: int32Ptr(-1)},
+		"native_fee_neg":     {field: sendUln, offset: 1, value: pgtype.Numeric{Int: big.NewInt(-1), Valid: true}},
+		"zro_fee_fractional": {field: sendUln, offset: 2, value: numericVal(t, "1.5")},
+		"zro_fee_nan":        {field: sendUln, offset: 2, value: pgtype.Numeric{NaN: true, Valid: true}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := scanLegacy(t, s); err == nil {
-				t.Error("negative value scanned without an error")
+				t.Error("invalid value scanned without an error")
 			}
 		})
 	}
