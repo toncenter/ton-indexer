@@ -14,7 +14,8 @@ CREATE TABLE IF NOT EXISTS public.jetton_wallet_states (
     PRIMARY KEY (account, mc_seqno),
     CHECK ((existing IS TRUE AND balance IS NOT NULL AND balance >= 0)
         OR (existing IS NOT TRUE AND balance IS NULL))
-);
+) PARTITION BY RANGE (mc_seqno);
+CREATE TABLE IF NOT EXISTS public.jetton_wallet_states_default PARTITION OF public.jetton_wallet_states DEFAULT;
 )SQL";
 
 }  // namespace jetton_history::postgres
@@ -31,7 +32,8 @@ CREATE TABLE IF NOT EXISTS public.nft_item_states (
     owner tonaddr,
     PRIMARY KEY (account, mc_seqno),
     CHECK (existing IS TRUE OR owner IS NULL)
-);
+) PARTITION BY RANGE (mc_seqno);
+CREATE TABLE IF NOT EXISTS public.nft_item_states_default PARTITION OF public.nft_item_states DEFAULT;
 CREATE INDEX IF NOT EXISTS nft_item_states_owner_account_idx
 ON public.nft_item_states (owner, account)
 WHERE existing IS TRUE AND owner IS NOT NULL;

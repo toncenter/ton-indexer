@@ -1,6 +1,7 @@
 #include <iostream>
 
 #include "GramstatPostgres.h"
+#include "PartitionManagerPostgres.h"
 #include "TokenStatesPostgres.h"
 #include "TokenStatesSchema.h"
 #include "ValidatorRoundResultsSchema.h"
@@ -26,7 +27,7 @@ InsertTaskStruct task(std::uint32_t seqno, std::uint32_t time, const char* total
     return result;
 }
 
-long long count(pqxx::connection& connection, const char* table) {
+long long count(pqxx::connection& connection, const std::string& table) {
     pqxx::read_transaction txn(connection);
     return txn.query_value<long long>(std::string("SELECT count(*) FROM ") + table);
 }
@@ -315,9 +316,47 @@ void check_resume(pqxx::connection& connection, pqxx::connection& observer) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    CHECK(argc == 2);  // The test runner supplies a fresh, private PostgreSQL cluster.
+    CHECK(argc == 2 || argc == 3);  // The test runner supplies a fresh, private PostgreSQL cluster.
     pqxx::connection connection(argv[1]);
     pqxx::connection observer(argv[1]);
+    if (argc == 3) {
+        CHECK(std::string_view(argv[2]) == "partitions");
+        {
+            pqxx::work txn(connection);
+            for (std::string table : {"jetton_wallet_states", "nft_item_states"}) {
+                txn.exec0("CREATE TABLE " + table + "_p_0_99 PARTITION OF " + table + " FOR VALUES FROM (0) TO (99)");
+            }
+            txn.commit();
+        }
+        PartitionManagerConfig config{.enabled = true, .partition_size_mc_seqnos = 2, .precreate_count = 0};
+        PartitionManagerPostgres(config).ensure_partitions(connection, 100, 103);
+        PartitionManagerPostgres(config).ensure_partitions(connection, 99, 99);
+        for (std::string table : {"jetton_wallet_states", "nft_item_states"}) {
+            CHECK(count(observer, table + "_p_99_100") == 0);
+        }
+        check_jetton_history(connection, observer);
+        check_round_results(connection, observer);
+        {
+            pqxx::work txn(connection);
+            txn.exec0("INSERT INTO _ton_indexer_progress(id, finalized_mc_seqno) VALUES (1,104)");
+            txn.commit();
+        }
+        PartitionManagerPostgres(config).drop_old_partitions(connection); // zero retention
+        PartitionManagerPostgres({.enabled = false, .retention_mc_seqnos = 2}).drop_old_partitions(connection);
+        for (std::string table : {"jetton_wallet_states", "nft_item_states"}) {
+            CHECK(count(observer, table + "_p_100_102") == 2);
+            CHECK(count(observer, table + "_p_102_104") == 2);
+        }
+        config.retention_mc_seqnos = 2;
+        PartitionManagerPostgres(config).drop_old_partitions(connection);
+        for (std::string table : {"jetton_wallet_states", "nft_item_states"}) {
+            CHECK(count(observer, table) == 2);
+            CHECK(pqxx::read_transaction(observer).query_value<bool>(
+                "SELECT to_regclass('public." + table + "_p_100_102') IS NULL"));
+        }
+        CHECK(count(observer, "validator_round_results") == 1);
+        return 0;
+    }
     {
         pqxx::work txn(connection);
         // The ordinary migrations create these domains before Gramstat's 1.3.2 DDL.

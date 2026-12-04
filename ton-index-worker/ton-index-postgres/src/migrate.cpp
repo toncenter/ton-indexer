@@ -1608,8 +1608,10 @@ void run_1_3_1_migrations(const std::string& connection_string, bool dry_run) {
   LOG(INFO) << "Migration to version 1.3.1 completed successfully.";
 }
 
-void run_1_3_2_migrations(const std::string& connection_string, bool dry_run) {
-  LOG(INFO) << "Running migrations to version 1.3.2";
+void run_1_3_3_migrations(const std::string& connection_string, bool dry_run) {
+  LOG(INFO) << "Running migrations to version 1.3.3";
+  // Several releases shared the 1.3.2 stamp. Include its idempotent DDL so
+  // upgrading an earlier installation also creates any missing tables/columns.
   const auto query = std::string(
       "ALTER TABLE blocks "
       "ADD COLUMN IF NOT EXISTS transaction_fees numeric(38, 0), "
@@ -1618,10 +1620,60 @@ void run_1_3_2_migrations(const std::string& connection_string, bool dry_run) {
       "ADD COLUMN IF NOT EXISTS burned numeric(38, 0), "
       "ADD COLUMN IF NOT EXISTS global_balance numeric(38, 0), "
       "ADD COLUMN IF NOT EXISTS out_msg_queue_size bigint;\n") +
-      gramstat::postgres::SCHEMA_SQL + jetton_history::postgres::SCHEMA_SQL +
+      gramstat::postgres::SCHEMA_SQL + R"SQL(
+DO $convert$
+DECLARE
+  history text;
+  heap regclass;
+  leaf text;
+  upper_seqno bigint;
+BEGIN
+  FOREACH history IN ARRAY ARRAY['jetton_wallet_states', 'nft_item_states'] LOOP
+    heap := to_regclass(format('public.%I', history));
+    IF heap IS NULL OR (SELECT relkind = 'p' FROM pg_class WHERE oid = heap) THEN
+      CONTINUE;
+    END IF;
+    EXECUTE format('LOCK TABLE %s IN ACCESS EXCLUSIVE MODE', heap);
+    -- Views (including optional daily MVs) and foreign keys bind to the OID,
+    -- not the table name. Never leave such a reader attached to just one leaf.
+    IF EXISTS (SELECT FROM pg_depend WHERE refclassid = 'pg_class'::regclass AND refobjid = heap
+               AND classid = 'pg_rewrite'::regclass)
+       OR EXISTS (SELECT FROM pg_constraint WHERE contype = 'f' AND (conrelid = heap OR confrelid = heap))
+       OR EXISTS (SELECT FROM pg_trigger WHERE tgrelid = heap AND NOT tgisinternal)
+       OR EXISTS (SELECT FROM pg_class WHERE oid = heap AND relrowsecurity)
+       OR EXISTS (SELECT FROM pg_attribute WHERE attrelid = heap AND attacl IS NOT NULL)
+       OR EXISTS (SELECT FROM pg_publication_tables WHERE schemaname = 'public' AND tablename = history)
+       OR EXISTS (SELECT FROM pg_subscription_rel WHERE srrelid = heap) THEN
+      RAISE EXCEPTION 'Rebind dependencies of % before conversion; see hot-cold.md (upgrade to 1.3.3)', heap;
+    END IF;
+
+    EXECUTE format('SELECT max(mc_seqno) + 1 FROM %s', heap) INTO upper_seqno;
+    leaf := history || CASE WHEN upper_seqno IS NULL THEN '_default' ELSE '_p_0_' || upper_seqno END;
+    EXECUTE format('ALTER TABLE %s RENAME TO %I', heap, leaf);
+    EXECUTE format('ALTER INDEX public.%I RENAME TO %I', history || '_pkey', leaf || '_pkey');
+    IF history = 'nft_item_states' THEN
+      ALTER INDEX IF EXISTS public.nft_item_states_owner_account_idx RENAME TO nft_item_states_legacy_owner_idx;
+    END IF;
+    EXECUTE format('CREATE TABLE public.%I (LIKE %s INCLUDING ALL) PARTITION BY RANGE (mc_seqno)', history, heap);
+    -- New root must expose the same owner and access as the heap. In particular
+    -- do not silently widen access through the migrator's default privileges.
+    IF EXISTS (SELECT FROM pg_class old, pg_class root
+               WHERE old.oid = heap AND root.oid = to_regclass(format('public.%I', history))
+                 AND (old.relowner <> root.relowner OR
+                      coalesce(old.relacl, acldefault('r', old.relowner)) <>
+                      coalesce(root.relacl, acldefault('r', root.relowner)))) THEN
+      RAISE EXCEPTION 'Migrate % as its owner with matching default privileges (see hot-cold.md)', history;
+    END IF;
+    EXECUTE format('ALTER TABLE public.%I ATTACH PARTITION %s %s', history, heap,
+                   CASE WHEN upper_seqno IS NULL THEN 'DEFAULT'
+                        ELSE format('FOR VALUES FROM (0) TO (%s)', upper_seqno) END);
+  END LOOP;
+END
+$convert$;
+)SQL" + jetton_history::postgres::SCHEMA_SQL +
       nft_history::postgres::SCHEMA_SQL +
       elector::postgres::SCHEMA_SQL +
-      set_version_query({1, 3, 2});
+      set_version_query({1, 3, 3});
   if (dry_run) {
     std::cout << query << std::endl;
     return;
@@ -1636,7 +1688,7 @@ void run_1_3_2_migrations(const std::string& connection_string, bool dry_run) {
     LOG(ERROR) << "Error while migrating database: " << e.what();
     std::exit(1);
   }
-  LOG(INFO) << "Migration to version 1.3.2 completed successfully.";
+  LOG(INFO) << "Migration to version 1.3.3 completed successfully.";
 }
 
 void create_indexes(std::string connection_string, bool dry_run) {
@@ -1866,9 +1918,9 @@ int main(int argc, char *argv[]) {
       run_1_3_1_migrations(pg_connection_string, dry_run);
       current_version = Version{1, 3, 1};
     }
-    if (rerun_last_migration || migration_needed(current_version, Version{1, 3, 2})) {
-      run_1_3_2_migrations(pg_connection_string, dry_run);
-      current_version = Version{1, 3, 2};
+    if (rerun_last_migration || migration_needed(current_version, Version{1, 3, 3})) {
+      run_1_3_3_migrations(pg_connection_string, dry_run);
+      current_version = Version{1, 3, 3};
     }
 
     // In future, more migrations will be added here

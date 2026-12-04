@@ -72,14 +72,30 @@ def main():
                          f"EXECUTE deployments(ARRAY['{code1}', '{code2}']::tonhash[], 1788220800, 1788393600);")
             assert points.splitlines() == ["2026-09-01\t2", "2026-09-02\t1"], points
 
-            # Exercise the real 1.3.2 migration and its rerun over an earlier 1.3.2.
+            sql("CREATE DATABASE hot;")
+            hot = connection.replace("dbname=postgres", "dbname=hot")
+            run(migrate, "--pg", hot, "--no-create-indexes")
+            run(binary, hot, "partitions")
+
+            # Model the two populated 1.3.2 heaps, with an optional MV bound to
+            # one of the old OIDs. Conversion must fail atomically until rebound.
+            for table in ("jetton_wallet_states", "nft_item_states"):
+                sql(f"ALTER TABLE {table} DETACH PARTITION {table}_default;"
+                    f"DROP TABLE {table}; ALTER TABLE {table}_default RENAME TO {table};"
+                    f"ALTER INDEX {table}_default_pkey RENAME TO {table}_pkey;")
+            sql("ALTER INDEX nft_item_states_default_owner_account_idx RENAME TO nft_item_states_owner_account_idx;")
             sql("CREATE TABLE ton_db_version (id int PRIMARY KEY, major int, minor int, patch int);"
-                "INSERT INTO ton_db_version VALUES (1, 1, 3, 1);")
+                "INSERT INTO ton_db_version VALUES (1, 1, 3, 2);")
+            sql(nft_daily)
+            blocked = subprocess.run([migrate, "--pg", connection, "--no-create-indexes"], capture_output=True, timeout=90)
+            assert blocked.returncode and b"Rebind dependencies" in blocked.stderr, blocked.stderr
+            assert sql("SELECT relkind FROM pg_class WHERE oid='jetton_wallet_states'::regclass") == "r"
+            assert sql("SELECT patch FROM ton_db_version") == "2"
+            sql("DROP MATERIALIZED VIEW nft_item_counts_daily;")
             for extra in ([], ["--rerun-last-migration"]):
                 sql("DROP TABLE gramstat.account_deltas; DROP TABLE gramstat.deployments;")
-                sql("DROP TABLE nft_item_states;")
                 run(migrate, "--pg", connection, "--no-create-indexes", *extra)
-                assert sql("SELECT major || '.' || minor || '.' || patch FROM ton_db_version") == "1.3.2"
+                assert sql("SELECT major || '.' || minor || '.' || patch FROM ton_db_version") == "1.3.3"
                 assert sql("SELECT count(*) FROM gramstat.account_deltas") == "0"
                 assert sql("SELECT to_regclass('gramstat.total_supply') IS NULL") == "t"
                 assert sql("SELECT count(*) FROM information_schema.columns WHERE table_schema='public' "
@@ -90,7 +106,8 @@ def main():
                 assert sql("SELECT count(*) FROM pg_indexes WHERE schemaname='public' AND tablename='jetton_wallet_states'") == "1"
                 assert sql("SELECT to_regclass('public.jetton_wallet_counts_daily') IS NULL") == "t"
                 assert sql("SELECT to_regclass('public.jetton_wallet_counts_daily_day_idx') IS NULL") == "t"
-                assert sql("SELECT count(*) FROM nft_item_states") == "0"
+                assert sql("SELECT count(*) FROM nft_item_states_p_0_104") == "4"
+                assert sql("SELECT count(*) FROM jetton_wallet_states_p_0_104 WHERE nonzero") == "2"
                 assert sql("SELECT count(*) FROM pg_indexes WHERE schemaname='public' AND tablename='nft_item_states'") == "2"
                 assert sql("SELECT to_regclass('public.nft_item_counts_daily') IS NULL") == "t"
                 assert sql("SELECT to_regclass('public.nft_item_counts_daily_day_idx') IS NULL") == "t"
@@ -102,7 +119,7 @@ def main():
                 "ON CONFLICT (account,mc_seqno) DO NOTHING;")
             assert sql("SELECT count(*) FROM jetton_wallet_states") == "11"
             # Optional aggregation is installed explicitly using the documentation,
-            # never by the production migration (including a 1.3.2 rerun).
+            # never by the production migration.
             sql(jetton_daily)
             # The first refresh populates the view. Later refreshes can be concurrent.
             sql("REFRESH MATERIALIZED VIEW jetton_wallet_counts_daily;")
@@ -134,7 +151,7 @@ def main():
             assert points.splitlines() == [daily[0], "2026-09-02\t4\t2\t0", "2026-09-03\t5\t2\t0", *daily[3:]], points
             assert sql("SELECT count(*) FROM nft_item_states WHERE existing AND owner IS NULL") == "1"
             print("PostgreSQL NFT owner history, replay and documented optional daily view: OK")
-            print("PostgreSQL documented Accounts/deployments SQL, prefix gaps and migration 1.3.2 rerun: OK")
+            print("PostgreSQL partition retention, 1.3.2 heap upgrade and 1.3.3 rerun: OK")
         finally:
             run(pg_ctl, "-D", str(data), "-m", "immediate", "-w", "stop")
     return 0
