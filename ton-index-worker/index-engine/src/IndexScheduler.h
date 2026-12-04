@@ -24,10 +24,19 @@ using Detector = InterfacesDetector<JettonWalletDetectorR, JettonMasterDetectorR
                                       NominatorPoolContract, TelemintContract>;
 
 class IndexScheduler: public td::actor::Actor {
+  friend class IndexSchedulerRetryTest;
 private:
   std::deque<std::uint32_t> queued_seqnos_;
   std::set<std::uint32_t> processing_seqnos_;
-  std::set<std::uint32_t> inserting_seqnos_;
+  // TraceAssembler has consumed these blocks. Keep the stage input until the
+  // final insert acknowledgment (or an intentional archive skip).
+  struct AssembledSeqno {
+    ParsedBlockPtr block;
+    std::shared_ptr<const ParentAccountView> parent_view;
+    unsigned retry_delay_seconds{1};
+    bool retrying_insert{false};
+  };
+  std::unordered_map<std::uint32_t, AssembledSeqno> assembled_seqnos_;
   std::set<std::uint32_t> indexed_seqnos_;
   std::unordered_set<std::uint32_t> skip_insert_seqnos_;
 
@@ -107,9 +116,17 @@ private:
   void seqno_fetched(std::uint32_t mc_seqno, schema::MasterchainBlockDataState block_data_state);
   void seqno_parsed(std::uint32_t mc_seqno, ParsedBlockPtr parsed_block);
   void seqno_traces_assembled(std::uint32_t mc_seqno, ParsedBlockPtr parsed_block);
-  void seqno_interfaces_processed(std::uint32_t mc_seqno, ParsedBlockPtr parsed_block);
-  void seqno_actions_processed(std::uint32_t mc_seqno, ParsedBlockPtr parsed_block);
-  void insert_seqno(std::uint32_t mc_seqno, ParsedBlockPtr parsed_block);
+  using AssembledStage = void (IndexScheduler::*)(std::uint32_t);
+  td::Promise<ParsedBlockPtr> detector_promise(std::uint32_t mc_seqno, AssembledStage stage,
+                                              AssembledStage next, const char* error_type);
+  void detect_interfaces(std::uint32_t mc_seqno);
+  void collect_token_history(std::uint32_t mc_seqno);
+  void detect_actions(std::uint32_t mc_seqno);
+  void seqno_actions_processed(std::uint32_t mc_seqno);
+  void collect_gramstat(std::uint32_t mc_seqno);
+  void insert_seqno(std::uint32_t mc_seqno);
+  void stage_failed(std::uint32_t mc_seqno, AssembledStage stage, std::string error_type, td::Status error);
+  void retry_stage(std::uint32_t mc_seqno, AssembledStage stage);
   void seqno_queued_to_insert(std::uint32_t mc_seqno, QueueState status);
   void set_seqno_otel_attribute(std::uint32_t mc_seqno, const std::string& key,
                                 const OtelStageSpan::AttributeValue& value, bool include_stage = true);

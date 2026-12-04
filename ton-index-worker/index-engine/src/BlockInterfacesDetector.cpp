@@ -70,7 +70,7 @@ void BlockInterfaceProcessor::process_address_interfaces(
     std::vector<FullDetector::DetectedInterface> interfaces,
     td::Bits256 code_hash, td::Bits256 data_hash, uint64_t last_trans_lt,
     uint32_t last_trans_now, TokenDetectionStatus token_detection, td::Promise<td::Unit> promise) {
-  block_->token_detection_[address] = token_detection;
+  token_detection_[address] = token_detection;
   const bool dex_snapshots = dex_snapshots_enabled();
   bool pool_detected = false;
   for (auto &interface : interfaces) {
@@ -346,6 +346,7 @@ void BlockInterfaceProcessor::finish(td::Result<td::Unit> status) {
     promise_.set_error(status.move_as_error_prefix("Failed to detect interfaces: "));
   } else {
     block_->account_interfaces_ = std::move(interfaces_);
+    block_->token_detection_ = std::move(token_detection_);
     block_->contract_methods_ = std::move(contract_methods_);
     block_->dex_pool_snapshots_ = std::move(dex_pool_snapshots_);
     promise_.set_result(std::move(block_));

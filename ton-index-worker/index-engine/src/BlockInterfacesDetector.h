@@ -21,6 +21,7 @@ private:
     ParsedBlockPtr block_;
     td::Promise<ParsedBlockPtr> promise_;
     std::unordered_map<block::StdAddress, std::vector<schema::BlockchainInterfaceV2>> interfaces_{};
+    std::unordered_map<block::StdAddress, TokenDetectionStatus> token_detection_;
     std::unordered_multimap<td::Bits256, uint64_t> contract_methods_{};
     std::vector<schema::DexPoolSnapshot> dex_pool_snapshots_{};
     std::unordered_set<block::StdAddress> dex_removed_{};  // pools whose newest state in this block removes them

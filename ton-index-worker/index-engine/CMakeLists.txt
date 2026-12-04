@@ -15,3 +15,10 @@ target_link_libraries(index-engine-core
         tondb-scanner
         ton-observability
         mch-classify)
+
+add_executable(test-index-stage-retry EXCLUDE_FROM_ALL test/stage-retry.cpp)
+target_link_libraries(test-index-stage-retry PRIVATE index-engine-core)
+target_include_directories(test-index-stage-retry PRIVATE ../tondb-scanner/test)
+target_compile_features(test-index-stage-retry PRIVATE cxx_std_20)
+add_test(NAME index_stage_retry COMMAND test-index-stage-retry)
+set_tests_properties(index_stage_retry PROPERTIES TIMEOUT 30)
