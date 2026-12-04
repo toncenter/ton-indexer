@@ -6,6 +6,7 @@
 #include "TraceInterfaceDetector.h"
 #include <cstdint>
 #include <map>
+#include <quic/quic-sender.h>
 #include <tdutils/td/utils/filesystem.h>
 
 void OverlayListener::start_up() {
@@ -108,7 +109,9 @@ void OverlayListener::start_up() {
 
     td::actor::send_closure(adnl_, &ton::adnl::Adnl::register_dht_node, dht_.get());
 
-    overlays_ = ton::overlay::Overlays::create("", keyring_.get(), adnl_.get(), dht_.get());
+    auto peer_table = td::actor::actor_dynamic_cast<ton::adnl::AdnlPeerTable>(adnl_.get());
+    quic_ = td::actor::create_actor<ton::quic::QuicSender>("QuicSender", peer_table, keyring_.get());
+    overlays_ = ton::overlay::Overlays::create("", keyring_.get(), adnl_.get(), quic_.get(), dht_.get());
     td::actor::send_closure(overlays_, &ton::overlay::Overlays::create_public_overlay, ton::adnl::AdnlNodeIdShort{pub.compute_short_id()}, overlay_id_full.clone(),
                             std::make_unique<Callback>(actor_id(this)), rules, PSTRING() << "{ \"type\": \"shard\", \"shard_id\": " << ton::shardIdAll << ", \"workchain_id\": " << 0 << " }");
 }
