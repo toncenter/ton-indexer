@@ -12,13 +12,15 @@ import tempfile
 from validators_sql import check_validators
 
 
+QUERIES = Path(__file__).resolve().with_name("queries")
+
+
 def check_jetton_history(binary, clickhouse):
     def exported(option):
         return subprocess.check_output([binary, option], text=True)
 
     fixture = (Path(__file__).resolve().parents[2] / "tondb-scanner/test/jetton-wallet-history.sql").read_text()
-    docs = (Path(__file__).resolve().parents[3] / "docs/gramstat.md").read_text()
-    view = docs.split("<!-- jetton-daily-clickhouse -->", 1)[1].split("```sql\n", 1)[1].split("```", 1)[0]
+    view = (QUERIES / "jetton-daily.sql").read_text()
     query = view.split("EMPTY AS\n", 1)[1].rstrip().removesuffix(";") + " ORDER BY day;\n"
     schema = exported("--jetton-schema")
     sql = "CREATE DATABASE history ENGINE=Atomic; USE history;\n"
@@ -52,9 +54,8 @@ def check_jetton_history(binary, clickhouse):
 
 def check_nft_history(binary, clickhouse):
     fixture = (Path(__file__).resolve().parents[2] / "tondb-scanner/test/nft-item-history.sql").read_text()
-    docs = (Path(__file__).resolve().parents[3] / "docs/gramstat.md").read_text()
-    view = docs.split("<!-- nft-daily-clickhouse -->", 1)[1].split("```sql\n", 1)[1].split("```", 1)[0]
-    owner_query = docs.split("<!-- nft-owner-clickhouse -->", 1)[1].split("```sql\n", 1)[1].split("```", 1)[0]
+    view = (QUERIES / "nft-daily.sql").read_text()
+    owner_query = (QUERIES / "nft-owner.sql").read_text()
     query = view.split("EMPTY AS\n", 1)[1].rstrip().removesuffix(";") + " ORDER BY day;\n"
     schema = subprocess.check_output([binary, "--nft-schema"], text=True)
     sql = "CREATE DATABASE history ENGINE=Atomic; USE history;\n"
@@ -197,10 +198,9 @@ def main():
     schema = exported("--schema")
     completed = exported("--completed-query")
     legacy = exported("--legacy-query")
-    docs = (Path(__file__).resolve().parents[3] / "docs/gramstat.md").read_text()
-    accounts = docs.split("<!-- accounts-clickhouse -->", 1)[1].split("```sql\n", 1)[1].split("```", 1)[0]
-    deployments = docs.split("<!-- deployments-clickhouse -->", 1)[1].split("```sql\n", 1)[1].split("```", 1)[0]
-    activity = docs.split("<!-- active-wallets-clickhouse -->", 1)[1].split("```sql\n", 1)[1].split("```", 1)[0]
+    accounts = (QUERIES / "accounts.sql").read_text()
+    deployments = (QUERIES / "deployments.sql").read_text()
+    activity = (QUERIES / "active-wallets.sql").read_text()
     code1, code2, other = [base64.b64encode(bytes([i]) * 32).decode() for i in range(3)]
 
     def wallet_points(query):

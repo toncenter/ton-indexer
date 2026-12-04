@@ -23,4 +23,4 @@ objects, plus eight public regressions; clean and idempotent patch application
 also passed. The Linux release passed four native suites and the eight public
 regressions, then was deployed to Gramstat on 2026-11-12 after a bounded
 candidate-only NodeDB smoke. See
-[the runbook](../../docs/runbooks/rocksdb-secondary-merge-base.md).
+[the runbook](https://github.com/1IxI1/gramstat/blob/main/docs/runbooks/rocksdb-secondary-merge-base.md).

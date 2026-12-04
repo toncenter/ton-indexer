@@ -9,13 +9,9 @@ def check_validators(binary, clickhouse):
     def exported(option):
         return subprocess.check_output([binary, option], text=True)
 
-    docs = (Path(__file__).resolve().parents[3] / "docs/validator-clickhouse.md").read_text()
-
-    def query(marker):
-        return docs.split(f"<!-- {marker} -->", 1)[1].split("```sql\n", 1)[1].split("```", 1)[0].strip()
-
-    cycles = query("validator-cycles-clickhouse")
-    members = query("validator-members-clickhouse")
+    queries = Path(__file__).resolve().with_name("queries")
+    cycles = (queries / "validator-cycles.sql").read_text().strip()
+    members = (queries / "validator-members.sql").read_text().strip()
     tables = ["validator_events", "validator_elections", "validator_election_participants",
               "validator_cycles", "validator_cycle_members", "validator_complaints", "contract_methods"]
     checks = f"""

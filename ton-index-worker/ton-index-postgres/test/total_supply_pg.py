@@ -22,12 +22,12 @@ def main():
         return 77
     binary, initdb, pg_ctl, migrate = sys.argv[1:]
     psql = str(Path(initdb).with_name("psql"))
-    docs = (Path(__file__).resolve().parents[3] / "docs/gramstat.md").read_text()
-    accounts = docs.split("<!-- accounts-postgres -->", 1)[1].split("```sql\n", 1)[1].split("```", 1)[0]
-    deployments = docs.split("<!-- deployments-postgres -->", 1)[1].split("```sql\n", 1)[1].split("```", 1)[0]
-    jetton_daily = docs.split("<!-- jetton-daily-postgres -->", 1)[1].split("```sql\n", 1)[1].split("```", 1)[0]
-    nft_daily = docs.split("<!-- nft-daily-postgres -->", 1)[1].split("```sql\n", 1)[1].split("```", 1)[0]
-    nft_owner = docs.split("<!-- nft-owner-postgres -->", 1)[1].split("```sql\n", 1)[1].split("```", 1)[0]
+    queries = Path(__file__).resolve().with_name("queries")
+    accounts = (queries / "accounts.sql").read_text()
+    deployments = (queries / "deployments.sql").read_text()
+    jetton_daily = (queries / "jetton-daily.sql").read_text()
+    nft_daily = (queries / "nft-daily.sql").read_text()
+    nft_owner = (queries / "nft-owner.sql").read_text()
     with tempfile.TemporaryDirectory(prefix="gpg-") as directory:
         root = Path(directory)
         data = root / "data"

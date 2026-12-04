@@ -30,8 +30,8 @@ TON Indexer stack consists of following services:
 
 ## Gramstat analytics
 
-See [Gramstat storage and metrics](docs/gramstat.md). For supply-chart/API work,
-follow the [mainnet supply-chart contract](docs/gramstat-supply-chart.md): cumulative
+See [Gramstat storage and metrics](https://github.com/1IxI1/gramstat/blob/main/docs/indexer/storage.md). For supply-chart/API work,
+follow the [mainnet supply-chart contract](https://github.com/1IxI1/gramstat/blob/main/docs/metrics/supply.md): cumulative
 burn correction before MC **103190382**, raw stored balance from that block onward,
 and a burn-start marker at MC **30410593**.
 
