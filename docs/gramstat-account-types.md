@@ -41,8 +41,7 @@ master/collection is Mixed.
 
 ## Shared ABI registry and rules
 
-[`ton-index-go/index/acton/catalog`](../ton-index-go/index/acton/catalog/README.md)
-is shared with future main-API consumers. Preparation downloads the release in
+The [account-type ABI catalog](https://github.com/toncenter/ton-index-aggregator/tree/master/internal/gramstat/handlers/accounttypes/catalog) is built with the aggregator. Preparation downloads the release in
 `catalog.lock`, verifies SHA-256, and invokes the pinned `go tool tolk-abi-to-go`.
 Both downloaded JSON and native generated bindings are ignored by Git. The
 binary includes the catalog and does not download ABI data at runtime.

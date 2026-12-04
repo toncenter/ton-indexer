@@ -176,10 +176,7 @@ func parseJettonAmount(body models.BytesType, bounced bool, op uint32) (uint32, 
 	if err != nil {
 		return 0, nil, false
 	}
-	slice, err := c.BeginParse()
-	if err != nil {
-		return 0, nil, false
-	}
+	slice := c.BeginParse()
 
 	loadedOp, err := slice.LoadUInt(32)
 	if err != nil || uint32(loadedOp) != op {

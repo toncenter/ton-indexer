@@ -138,10 +138,7 @@ func changesWalletKey(bodyB64 string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	s, err := c.BeginParse()
-	if err != nil {
-		return false, err
-	}
+	s := c.BeginParse()
 	op, err := s.LoadUInt(32)
 	if err != nil || op != opChangeDNSRecord {
 		return false, err

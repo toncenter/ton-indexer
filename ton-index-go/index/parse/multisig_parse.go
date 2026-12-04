@@ -147,10 +147,7 @@ func ParseOrder(order string) (actions []models.OrderAction, err error) {
 		return nil, fmt.Errorf("failed to wrap hashmap: %w", err)
 	}
 
-	slice, err := dictCell.BeginParse()
-	if err != nil {
-		return nil, err
-	}
+	slice := dictCell.BeginParse()
 	dict, err := slice.LoadDict(8)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load dictionary: %w", err)
@@ -187,17 +184,11 @@ func parseOrderAction(kv cell.DictKV) (models.OrderAction, error) {
 		return models.OrderAction{}, fmt.Errorf("failed to load ref cell: %w", err)
 	}
 
-	orderSlice, err := r.BeginParse()
-	if err != nil {
-		return models.OrderAction{}, err
-	}
+	orderSlice := r.BeginParse()
 	orderType, err := orderSlice.PreloadUInt(32)
-	if err != nil {
-		return models.OrderAction{}, err
-	}
 	if orderType == 0xf1381e5b {
 		var orderAction orderSendMessageActionTlb
-		err = tlb.LoadFromCell(&orderAction, orderSlice)
+		err = tlb.LoadFromCell(&orderAction, r.BeginParse())
 		if err != nil {
 			return models.OrderAction{}, fmt.Errorf("failed to load order action from cell: %w", err)
 		}
@@ -233,7 +224,7 @@ func parseOrderAction(kv cell.DictKV) (models.OrderAction, error) {
 		}, nil
 	} else if orderType == 0x1d0cfbd3 {
 		var orderAction orderUpdateMultisigParamsActionTlb
-		err = tlb.LoadFromCell(&orderAction, orderSlice)
+		err = tlb.LoadFromCell(&orderAction, r.BeginParse())
 		if err != nil {
 			return models.OrderAction{}, fmt.Errorf("failed to load order action from cell: %w", err)
 		}
@@ -260,10 +251,7 @@ func parseMessageBody(bodyCell *cell.Cell) (models.ParsedBody, error) {
 		return &models.TonTransferMessage{}, nil
 	}
 
-	slice, err := bodyCell.BeginParse()
-	if err != nil {
-		return nil, err
-	}
+	slice := bodyCell.BeginParse()
 
 	// Check if there's enough data for opcode
 	if slice.BitsLeft() < 32 {
@@ -276,7 +264,8 @@ func parseMessageBody(bodyCell *cell.Cell) (models.ParsedBody, error) {
 		return parseSimpleMessage(slice)
 	}
 
-	// PreloadUInt leaves the slice at the beginning.
+	// Reset slice to parse from beginning
+	slice = bodyCell.BeginParse()
 
 	switch opcode {
 	case 0x0f8a7ea5: // JettonTransfer
@@ -339,11 +328,7 @@ func parseJettonTransferBodyTlb(slice *cell.Slice) (*models.JettonTransferBody, 
 	// Handle forward payload
 	if tlbStruct.ForwardPayload != nil {
 		jt.ForwardPayload = tlbStruct.ForwardPayload.ToBOC()
-		payload, err := tlbStruct.ForwardPayload.BeginParse()
-		if err != nil {
-			return nil, err
-		}
-		parseForwardPayload(payload, jt)
+		parseForwardPayload(tlbStruct.ForwardPayload.BeginParse(), jt)
 	}
 
 	return jt, nil
@@ -586,10 +571,7 @@ func parseJettonCallToBody(slice *cell.Slice) (*models.JettonCallToBody, error) 
 	}
 
 	// Determine action type by examining the action reference
-	actionSlice, err := tlbStruct.ActionRef.BeginParse()
-	if err != nil {
-		return nil, err
-	}
+	actionSlice := tlbStruct.ActionRef.BeginParse()
 	var actionType string
 
 	if actionSlice.BitsLeft() >= 32 {
@@ -665,11 +647,7 @@ func parseVestingInternalTransferBody(slice *cell.Slice) (*models.VestingInterna
 
 	// Parse the internal message
 	var msg tlb.Message
-	messageSlice, err := tlbStruct.MsgRef.BeginParse()
-	if err != nil {
-		return nil, err
-	}
-	err = tlb.LoadFromCell(&msg, messageSlice)
+	err = tlb.LoadFromCell(&msg, tlbStruct.MsgRef.BeginParse())
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse internal message: %w", err)
 	}
@@ -685,8 +663,8 @@ func parseVestingInternalTransferBody(slice *cell.Slice) (*models.VestingInterna
 		if intMsg.Body != nil {
 			messageBody = intMsg.Body.ToBOC()
 			// Try to parse comment
-			body, err := intMsg.Body.BeginParse()
-			if err == nil && body.BitsLeft() >= 32 {
+			body := intMsg.Body.BeginParse()
+			if body.BitsLeft() >= 32 {
 				opcode, err := body.LoadUInt(32)
 				if err == nil && opcode == 0 {
 					if commentStr, err := body.LoadStringSnake(); err == nil {

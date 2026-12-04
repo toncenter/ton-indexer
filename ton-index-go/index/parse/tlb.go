@@ -28,10 +28,7 @@ func ParseCommentFromPayload(payload string) (*string, bool, error) {
 		return nil, false, err
 	}
 
-	slice, err := payloadCell.BeginParse()
-	if err != nil {
-		return nil, false, err
-	}
+	slice := payloadCell.BeginParse()
 	sumType, err := slice.LoadUInt(32)
 	if err != nil {
 		return nil, false, nil
