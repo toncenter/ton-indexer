@@ -94,20 +94,28 @@ td::Result<TelemintContract::Result> TelemintContract::detect(
   auto auction_config_stack = auction_config_r.move_as_ok();
 
   if (auction_config_stack[0].type() != vm::StackEntry::Type::t_null) {
-    // Parse beneficiary_address (can be null)
     auto beneficiary_slice = auction_config_stack[0].as_slice();
-    if (beneficiary_slice->size() > 0) {
+    if (beneficiary_slice.not_null() && beneficiary_slice->size() > 0) {
       auto beneficiary_address = convert::to_std_address(beneficiary_slice);
       if (beneficiary_address.is_error()) {
         return beneficiary_address.move_as_error_prefix("beneficiary address parsing failed: ");
       }
       data.beneficiary_address = beneficiary_address.move_as_ok();
     }
-
+  }
+  if (auction_config_stack[1].type() != vm::StackEntry::Type::t_null) {
     data.initial_min_bid = auction_config_stack[1].as_int();
+  }
+  if (auction_config_stack[2].type() != vm::StackEntry::Type::t_null) {
     data.max_bid = auction_config_stack[2].as_int();
+  }
+  if (auction_config_stack[3].type() != vm::StackEntry::Type::t_null) {
     data.min_bid_step = auction_config_stack[3].as_int();
+  }
+  if (auction_config_stack[4].type() != vm::StackEntry::Type::t_null) {
     data.min_extend_time = auction_config_stack[4].as_int()->to_long();
+  }
+  if (auction_config_stack[5].type() != vm::StackEntry::Type::t_null) {
     data.duration = auction_config_stack[5].as_int()->to_long();
   }
 
