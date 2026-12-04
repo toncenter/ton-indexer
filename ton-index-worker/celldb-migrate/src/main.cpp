@@ -8,6 +8,7 @@
 #include "crypto/vm/cp0.h"
 #include "tddb/td/db/RocksDb.h"
 #include <iostream>
+#include <memory>
 #include "rocksdb/utilities/optimistic_transaction_db.h"
 #include "crypto/vm/db/DynamicBagOfCellsDb.h"
 #include "crypto/vm/db/CellStorage.h"
@@ -47,7 +48,6 @@ int main(int argc, char* argv[]) {
         std::_Exit(2);
     }
 
-    rocksdb::DB* db_raw;
     rocksdb::Options options;
     options.create_if_missing = false;
     rocksdb::BlockBasedTableOptions table_options;
@@ -59,11 +59,11 @@ int main(int argc, char* argv[]) {
     options.table_factory.reset(rocksdb::NewBlockBasedTableFactory(table_options));
 
 
-    rocksdb::Status status = rocksdb::DB::Open(options, db_root, &db_raw);
+    std::unique_ptr<rocksdb::DB> db;
+    rocksdb::Status status = rocksdb::DB::Open(options, db_root, &db);
     if (!status.ok()) {
         LOG(FATAL) << "failed to open src db: " << status.ToString();
     }
-    auto db = std::shared_ptr<rocksdb::DB>(db_raw);
     // rocksdb::CompactRangeOptions compact_options;
     // compact_options.max_subcompactions = 24;
     // compact_options.exclusive_manual_compaction = true; // Bypass automatic compactions

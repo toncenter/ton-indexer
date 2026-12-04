@@ -29,6 +29,21 @@ public:
 
   void start_up() override {
     timer_.resume();
+    // These are the outputs of this detector, including StakingEventProcessor.
+    // A retry starts from the same assembled block, even after a partial attempt.
+    block_->events_.clear();
+    block_->validator_elections_.clear();
+    block_->validator_cycles_.clear();
+    block_->validator_complaints_.clear();
+    block_->validator_round_results_.clear();
+    auto round_results = elector::collect_round_results(*block_);
+    if (round_results.is_error()) {
+      // A missed unfreeze cannot be recovered from later Elector states.
+      promise_.set_error(round_results.move_as_error());
+      stop();
+      return;
+    }
+    block_->validator_round_results_ = round_results.move_as_ok();
     StakingEventProcessor staking_processor(block_);
     for (const auto& block : block_->blocks_) {
       for (const auto& transaction : block.transactions) {

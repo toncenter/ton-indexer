@@ -13,6 +13,13 @@ Worker создаёт в hot range partitions, а после истечения 
 старые partitions целиком. Их удаление не передаётся в cold: PostgreSQL logical
 replication не реплицирует DDL. Поэтому cold продолжает хранить полную историю.
 
+Это относится и к `public.jetton_wallet_states` и `public.nft_item_states`:
+наблюдения `(account, mc_seqno)` пишутся на hot и реплицируются в cold.
+`public.validator_round_results` реплицируется, но остаётся обычной таблицей
+без TTL в обеих БД: исправление обновляет строку с тем же `election_id`.
+Для lifetime-запросов и daily materialized views использовать cold с полной
+историей. На standalone и cold не включать hot retention.
+
 Ниже `S` — последний masterchain seqno, который уже полностью загружен в cold.
 Если [процедура полной истории](full-history.md) закончилась на `NEW_S`, далее
 следует считать `S = NEW_S`.
@@ -84,7 +91,7 @@ schema migrations, extensions и DDL, поэтому при последующи
 
 ## 3. Скопировать validator snapshots из cold в hot
 
-Пять validator tables обновляются по мере live-индексации. Cold уже содержит их
+Шесть validator tables обновляются по мере live-индексации. Cold уже содержит их
 состояние на блоке `S`, поэтому до запуска worker это состояние нужно один раз
 скопировать в пустой hot:
 
@@ -105,6 +112,7 @@ pg_dump "$COLD_DSN" \
   -t public.validator_cycles \
   -t public.validator_cycle_members \
   -t public.validator_complaints \
+  -t public.validator_round_results \
   -f /tmp/validator_snapshots.dump
 
 pg_restore \
@@ -136,6 +144,8 @@ UNION ALL
 SELECT 'validator_cycle_members', count(*) FROM validator_cycle_members
 UNION ALL
 SELECT 'validator_complaints', count(*) FROM validator_complaints
+UNION ALL
+SELECT 'validator_round_results', count(*) FROM validator_round_results
 ORDER BY table_name;
 ```
 
@@ -191,6 +201,9 @@ FOR TABLE
   nominator_pool_events,
   nominator_pool_validator_events,
   validator_events,
+  jetton_wallet_states,
+  nft_item_states,
+  validator_round_results,
   validator_elections,
   validator_election_participants,
   validator_cycles,
@@ -229,10 +242,136 @@ WITH (
 );
 ```
 
-`copy_data = false` обязателен: cold уже содержит всю историю до `S`, а пять
+В этом сценарии нужен `copy_data = false`: cold уже содержит всю историю до `S`, а шесть
 validator tables уже одинаковы в hot и cold. Initial copy привёл бы к
 конфликтам primary key. Subscription передаёт только изменения, появившиеся в
 hot после создания logical slot.
+
+Для **пустого** subscriber, если hot содержит всю требуемую исходную историю,
+использовать `copy_data = true`, дождаться `srsubstate = 'r'` для всех таблиц
+в `pg_subscription_rel` и сверить данные до включения retention. Новый
+subscriber не может получить уже удалённые из hot диапазоны: их сначала
+восстанавливают из cold backup или индексируют из архива.
+
+### 4.4. Обновить существующую установку с 1.3.2 до 1.3.3
+
+1. Остановить writers (включая standby, replay и classifier), задачи refresh MV
+   и сервис `pg-hot-cold-logical-replication` в Compose. Оставить саму
+   subscription работающей до доставки последней транзакции. Записать LSN на
+   hot (`pg_current_wal_lsn()`), дождаться `confirmed_flush_lsn >=` этой позиции
+   на его logical slot, проверить apply worker и отсутствие новых ошибок
+   (раздел 8). Сохранить backup обеих БД, DDL, ACL и контрольные выборки всех
+   трёх таблиц. На время сверки установить hot retention в `0` на всех writers.
+2. Если какая-либо из **трёх** таблиц уже публикуется, при остановленных writers
+   убрать её из publication и обновить список на subscriber. Это также
+   исключает повторную доставку результатов раунда при ручной сверке. Записать
+   исходные настройки. Проверить также локальные зависимости. В частности,
+   обычное переименование **не** переключает materialized view на новый OID. Для
+   установленных `public.jetton_wallet_counts_daily` / `public.nft_item_counts_daily`
+   сохранить их DDL с indexes, owner и grants (`pg_dump --schema-only -t …`),
+   снять зависимые views в обратном порядке и только затем сами MV, без `CASCADE`.
+   Для нестандартных FK, triggers, RLS и column privileges также потребуется
+   явно перенести их на новый корень. Мигратор прерывает транзакцию при этих
+   зависимостях. Выполнять миграцию от owner исходных таблиц с соответствующими
+   default privileges; при несовпадении ACL сверить сохранённые grants и привести
+   default privileges в соответствие на время обслуживания, затем вернуть настройки.
+   Если ACL двух heaps различаются, в закрытом окне обслуживания временно
+   привести их к одним default privileges, затем восстановить индивидуальные
+   grants на корнях и исходных partitions из сохранённого DDL.
+3. Запустить `ton-index-postgres-migrate --pg "$DSN" --no-create-indexes` сначала
+   на cold, затем на hot. На standalone выполнить этот шаг один раз. `--rerun-last-migration`
+   не нужен для перехода с 1.3.2. Миграция включает DDL прежних вариантов 1.3.2:
+   отсутствующая таблица создаётся пустой. Уже записанные наблюдения не переписываются:
+   прежняя heap вместе с индексами становится одной range partition `[0, max(mc_seqno)+1)`,
+   пустая — DEFAULT. Планировать окно для exclusive lock и проверки границы по данным.
+   Восстановить DDL/права зависимых объектов на новых корнях и выполнить первый
+   `REFRESH MATERIALIZED VIEW` без `CONCURRENTLY`. Проверить PK, `nonzero`, partial
+   owner index и чтение с правами сервисов. Повторный мигратор не меняет уже
+   созданные partitions и не восстанавливает ранее пропущенные или удалённые строки.
+4. При остановленной записи перенести **все** hot-строки трёх таблиц в staging на
+   cold. Пример для `psql` (одна доверенная машина, `HOT_DSN`/`COLD_DSN`,
+   `PGPASSFILE`, закрытый рабочий каталог; не использовать dump только root
+   таблицы без её partitions):
+
+   ```bash
+   set -e
+   umask 077
+   for t in jetton_wallet_states nft_item_states validator_round_results; do
+     case "$t" in
+       jetton_wallet_states) cols=account,mc_seqno,gen_utime,last_tx_lt,existing,balance ;;
+       nft_item_states) cols=account,mc_seqno,gen_utime,last_tx_lt,existing,owner ;;
+       validator_round_results) cols=election_id,vset_hash,total_stake,bonuses,unfreeze_mc_seqno,unfreeze_utime,unfreeze_tx_lt,unfreeze_tx_hash ;;
+     esac
+     psql -X "$HOT_DSN" -v ON_ERROR_STOP=1 \
+       -c "\copy (SELECT $cols FROM public.$t) TO '$t.csv' CSV"
+     psql -X "$COLD_DSN" -v ON_ERROR_STOP=1 <<SQL
+   BEGIN;
+   CREATE TEMP TABLE incoming AS SELECT $cols FROM public.$t WITH NO DATA;
+   \copy incoming FROM '$t.csv' CSV
+   INSERT INTO public.$t ($cols) SELECT * FROM incoming ON CONFLICT DO NOTHING;
+   DO \$\$ BEGIN
+     IF EXISTS (SELECT * FROM incoming EXCEPT SELECT $cols FROM public.$t) THEN
+       RAISE EXCEPTION 'payload mismatch: $t';
+     END IF;
+   END \$\$;
+   COMMIT;
+   SQL
+   done
+   ```
+
+   Cold-only строки сохраняются. При различии значений по одному PK операция для
+   таблицы откатывается. Сверить с архивом, применить подтверждённую коррекцию и
+   повторить проверку; равенства `count` или `max(mc_seqno)` недостаточно. Таким
+   же способом скопировать `validator_round_results` обратно из проверенного cold
+   в hot (поменять DSN местами только для этой таблицы): следующий upsert раунда
+   на hot должен реплицироваться как UPDATE, если ключ уже есть в cold. Для
+   истории, отсутствующей с обеих сторон, нужен архивный backfill, согласованный
+   по покрытию MC; миграция её не вычисляет.
+5. На hot добавить **недостающие** корни в существующую publication (ниже имена
+   из раздела 4; в Compose — `ton_hot_to_cold_pub`, `ton_hot_to_cold_sub`,
+   роль `logical_repl`):
+
+   ```sql
+   ALTER PUBLICATION hot_to_cold_pub ADD TABLE public.jetton_wallet_states,
+     public.nft_item_states, public.validator_round_results;
+   ALTER PUBLICATION hot_to_cold_pub SET (publish_via_partition_root = true);
+   GRANT SELECT ON public.jetton_wallet_states, public.nft_item_states,
+     public.validator_round_results TO hot_to_cold_repl;
+   ```
+
+   На cold выполнить `ALTER SUBSCRIPTION hot_to_cold_sub REFRESH PUBLICATION WITH
+   (copy_data = false)` **после** сверки; для заранее заполненного cold без
+   subscription создать её согласно 4.3 после сверки **всего** набора таблиц.
+   Если в существующей subscription все вновь добавляемые таблицы пусты на
+   cold, вместо staging для них возможен `REFRESH ... WITH (copy_data = true)`
+   с последующей полной сверкой. Не смешивать этот вариант с предварительной
+   загрузкой тех же строк.
+6. Проверить `pg_publication_tables` на hot и `pg_subscription_rel` на cold:
+   все три root relations подписаны и готовы (`srsubstate = 'r'`). Вернуть
+   Compose-сервис и live worker с пока нулевым retention. Дождаться доставки
+   новых записей и исправлений (раздел 8), проверить поля, PK и отставание.
+   Только после подтверждения покрытия и доставки включить положительный
+   retention **на hot**. Старая объединённая partition удалится целиком, когда
+   даже её правая граница выйдет из окна; до этого hot временно хранит больше
+   данных. DEFAULT не удаляется: при поздних строках в DEFAULT менеджер
+   откажется создать пересекающийся диапазон. Для такого диапазона остановить
+   запись. Под exclusive lock на корне отсоединить DEFAULT: если все строки в
+   одном диапазоне, переименовать в `<table>_p_<from>_<to>` и выполнить
+   `ATTACH PARTITION ... FOR VALUES FROM ... TO ...`. Для нескольких диапазонов
+   загрузить их `INSERT ... SELECT` в отдельные **ещё не опубликованные**
+   таблицы с той же схемой, сверить исходные и новые строки, затем присоединить
+   по диапазонам. В той же транзакции вернуть пустую DEFAULT и проверить
+   routing; не выполнять DELETE или повторный INSERT через опубликованный корень.
+   Не проигрывать в hot ключи, оставшиеся только в cold: вместо UPDATE subscriber получил бы повторный
+   INSERT. Исторические исправления за hot window выполнять на cold отдельно.
+
+Compose периодически выполняет `SET TABLE` и `REFRESH`; правка одной publication
+вручную при запущенной старой версии сервиса не сохраняется. Обновлённый сервис
+отказывается делать initial copy в непустой cold и ждёт явной сверки/refresh для
+существующей subscription, в которой ещё нет новых корней.
+Обратной миграции в heap нет: не откатывать только `ton_db_version` и не
+запускать старый мигратор. Для отката нужен согласованный backup обеих БД и
+позиции репликации.
 
 ## 5. Настроить live worker на hot
 
@@ -446,7 +585,8 @@ JOIN pg_class parent ON parent.oid = pg_inherits.inhparent
 JOIN pg_class child ON child.oid = pg_inherits.inhrelid
 JOIN pg_namespace n ON n.oid = parent.relnamespace
 WHERE n.nspname = 'public'
-  AND parent.relname IN ('blocks', 'transactions', 'messages', 'traces')
+  AND parent.relname IN ('blocks', 'transactions', 'messages', 'traces',
+                         'jetton_wallet_states', 'nft_item_states')
 ORDER BY parent.relname, child.relname;
 ```
 
