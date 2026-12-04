@@ -1,5 +1,7 @@
 # Gramstat indexed-data aggregator
 
+> This document records the original implementation and verification. The writer now lives in [toncenter/ton-index-aggregator](https://github.com/toncenter/ton-index-aggregator); use its README for current build, deployment and scheduler instructions.
+
 `ton-index-go/cmd/gramstat-aggregate` is a Go CLI for independent analytics
 handlers. It reads indexed sources and publishes to ClickHouse `gramstat`.
 The `actions` handler reads PostgreSQL. [Validator handlers](gramstat-validators.md)
@@ -149,7 +151,7 @@ The [Stars distribution](gramstat-stars.md) stores both purchase counts and Star
 quantities per exact purchase size, payment asset and standard/prepaid product.
 It uses PostgreSQL only, with no external API calls.
 
-The embedded [daily.sql](../ton-index-go/internal/gramstat/handlers/actions/daily.sql)
+The embedded [daily.sql](https://github.com/toncenter/ton-index-aggregator/blob/master/internal/gramstat/handlers/actions/daily.sql)
 reads the source once and materializes only the required fields. Daily totals
 calculate the five distinct-address counts; DEX, pool and Stars breakdowns have
 separate additive aggregates over only their relevant rows. Unlike the former
@@ -296,7 +298,7 @@ the writer SELECT/INSERT on `gramstat.inflation_hourly`, and readers SELECT.
 `gramstat.chain_daily` holds compact daily flow totals and the last sampled supply
 snapshot from an explicitly audited bounded replay. Its DDL is included in
 `gramstat-aggregate --print-schema`. Preparation is currently manual, using
-[`deploy/prepare-chain.sql`](../ton-index-go/cmd/gramstat-aggregate/deploy/prepare-chain.sql)
+[`deploy/prepare-chain.sql`](https://github.com/toncenter/ton-index-aggregator/blob/master/internal/gramstat/handlers/chain/prepare-chain.sql)
 with writer credentials and parameters `raw`, `metrics`, `from`, `to`, `mc_from`,
 `mc_to`, `source`. UTC `to` is exclusive. The first and last day are conservatively
 partial because shard block timestamps can straddle the including-MC bounds.

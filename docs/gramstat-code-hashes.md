@@ -81,7 +81,7 @@ intervals through the existing scheduler and never overlap this handler.
 ## Storage and publication
 
 Writer-owned DDL:
-[`schema.sql`](../ton-index-go/internal/gramstat/handlers/codehashes/schema.sql).
+[`schema.sql`](https://github.com/toncenter/ton-index-aggregator/blob/master/internal/gramstat/handlers/codehashes/schema.sql).
 
 1. Finish collecting all prefixes before writing.
 2. Generate a fresh snapshot UUID.

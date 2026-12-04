@@ -61,7 +61,7 @@ An unparsable quantity does not remove the payment from the purchase count:
 Unknown sizes are `NULL`, never zero. They are grouped by payment asset, product
 and reason. No quantity is guessed from the TON/USDT payment amount. A raw `50`
 and `50.0` belong to the same bucket. The exact parser is in
-[daily.sql](../ton-index-go/internal/gramstat/handlers/actions/daily.sql).
+[daily.sql](https://github.com/toncenter/ton-index-aggregator/blob/master/internal/gramstat/handlers/actions/daily.sql).
 
 ## Payment-price filter (v2)
 

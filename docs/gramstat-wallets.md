@@ -101,7 +101,7 @@ Complete-day data takes precedence over the stream on historical reads.
 
 ### Activation version format upgrade
 
-Apply [`activation_migration.sql`](../ton-index-go/internal/gramstat/handlers/wallets/activation_migration.sql)
+Apply [`activation_migration.sql`](https://github.com/toncenter/ton-index-aggregator/blob/master/internal/gramstat/handlers/wallets/activation_migration.sql)
 administratively before replacing the writer. These are two added columns in
 existing aggregates, with no new tables. Older writers use positional inserts,
 so switch them to the upgraded binary when applying the migration.
@@ -295,7 +295,7 @@ automatic destructive cleanup is performed by the handler.
 
 ## Verification
 
-`go test ./internal/gramstat/handlers/wallets` runs the actual DDL, handler and
+From the aggregator checkout, `go test ./internal/gramstat/handlers/wallets` runs the actual DDL, handler and
 reader SQL with clickhouse-local when installed. It covers retry after partial
 preparation, raw duplicate events/messages, redeployment, prior non-wallet code,
 sends before deployment, bounced-only/incoming/external-out messages, exact union,

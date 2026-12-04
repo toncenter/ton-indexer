@@ -113,9 +113,9 @@ jobs:
       working-directory: ton-index-go
       run: sh index/acton/catalog/prepare.sh
 
-    - name: Test shared ABI catalog and Gramstat
+    - name: Test shared ABI catalog
       working-directory: ton-index-go
-      run: go test ./index/acton/... ./internal/gramstat/... ./cmd/gramstat-aggregate
+      run: go test ./index/acton/...
 
     - name: Configure CMake
       run: |

@@ -97,7 +97,7 @@ Schemas: [standard controller and immutable identity](https://github.com/ton-blo
 [Hipo loan storage](https://github.com/HipoFinance/contract/blob/85e7777861f20c3b4e1a0a564943375eaa72a76d/contracts/loan.fc).
 These are trusted historical RPC checks, not independently verified Merkle proofs.
 The observation table records original response digests and MC identities.
-`go run ./cmd/gramstat-stake-registry --capture capture.jsonl` rechecks every
+From the aggregator checkout, `go run ./cmd/gramstat-stake-registry --capture capture.jsonl` rechecks every
 captured state without writing anything; add `--publish` to import the verified
 observations using `GRAMSTAT_CH_*`. It generates no source files.
 
@@ -154,9 +154,7 @@ gramstat-aggregate --handlers validator_stake_locked --from 2026-11-09 --to 2026
 ```
 
 Apply `locked_schema.sql` and `affiliations_schema.sql` once, grant `SELECT, INSERT`
-on both tables to the aggregation role and `SELECT` to the API role. Run after `validators` and
-`validator_geo`. The independent `gramstat-stake-locked` service/timer uses
-the existing aggregate environment and lock; its binary is deployed separately.
+on both tables to the aggregation role and `SELECT` to the API role. The unified scheduler runs this handler after `validator_geo` and `validator_stake` when those handlers are selected.
 New standard controllers, Hipo loans and the two known wsTON proxies are checked
 automatically at their verified round's MC anchor. Successful observations are
 written synchronously to the observation table and reused on subsequent runs.

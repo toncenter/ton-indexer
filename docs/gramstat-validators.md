@@ -38,7 +38,7 @@ and interval overlaps are not filled by guessing the nearest cycle.
 as a transient external table to ClickHouse. Session-stats `validators.cycle_id`
 is not used as a unique key or as a prerequisite for IP coverage.
 
-The source query is [locations.sql](../ton-index-go/internal/gramstat/handlers/validators/locations.sql).
+The source query is [locations.sql](https://github.com/toncenter/ton-index-aggregator/blob/master/internal/gramstat/handlers/validators/locations.sql).
 For every member it selects observations within `[utime_since, cutoff)`, with
 `cutoff = min(utime_until, requested_as_of, indexed_MC_time, SS_latest_time + 1)`.
 The last `(created_timestamp, record_id)` wins. An `argMax(tuple(...))` keeps
@@ -157,6 +157,8 @@ query took 24.5 ms server time and the location query with diagnostics took
 measurements, not an SLA or proof of all historical coverage.
 
 ## Checks
+
+Run these Go checks from the [aggregator checkout](https://github.com/toncenter/ton-index-aggregator).
 
 ```bash
 GRAMSTAT_TEST_PG_DSN='host=localhost dbname=postgres user=...' \

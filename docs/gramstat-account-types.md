@@ -52,7 +52,7 @@ The initial catalog is `abis v0.1.3`, SHA-256
 All 299 entries and 346 hashes are retained. Unsupported codec roots still
 provide metadata; these codecs are not executed by this handler.
 
-[`account-type-rules.json`](../ton-index-go/internal/gramstat/handlers/accounttypes/account-type-rules.json)
+[`account-type-rules.json`](https://github.com/toncenter/ton-index-aggregator/blob/master/internal/gramstat/handlers/accounttypes/account-type-rules.json)
 assigns roles and paths to stable catalog IDs. Validation rejects missing rules,
 unknown IDs, duplicate assignments and conflicting classifications of shared
 code. The generic `cron.Cron` entry supplements the more specific STON.fi escrow
@@ -72,7 +72,7 @@ rules digest). Existing historical publications remain unchanged.
 ## Storage and atomic publication
 
 Writer-owned DDL:
-[`schema.sql`](../ton-index-go/internal/gramstat/handlers/accounttypes/schema.sql).
+[`schema.sql`](https://github.com/toncenter/ton-index-aggregator/blob/master/internal/gramstat/handlers/accounttypes/schema.sql).
 
 - `account_type_features`: 64 prefix maps of code-to-leaf assignments and method
   IDs, keyed by a fresh feature UUID. Only hashes with metadata or a known ABI
