@@ -154,7 +154,7 @@ private:
 
     enum class ConflictAction { None, DoNothing, DoUpdate };
     ConflictAction conflict_action_{ConflictAction::None};
-    std::initializer_list<std::string_view> conflict_columns_;
+    std::string conflict_target_;
     std::string update_condition_;
     // Columns included in the DO UPDATE SET clause. By default all inserted columns are
     // updated for backwards compatibility; callers can provide only mutable columns to
@@ -202,6 +202,20 @@ public:
                              std::initializer_list<std::string_view> update_columns,
                              std::string_view update_condition,
                              std::map<std::string_view, std::string_view> column_overrides = {}) {
+        setConflictUpdateTarget("(" + pqxx::separated_list(", ", conflict_columns) + ")",
+                                update_columns, update_condition, std::move(column_overrides));
+    }
+
+    void setConflictDoUpdateOnConstraint(std::string_view constraint,
+                                         std::initializer_list<std::string_view> update_columns,
+                                         std::string_view update_condition) {
+        setConflictUpdateTarget("ON CONSTRAINT " + txn_.quote_name(constraint), update_columns, update_condition, {});
+    }
+
+private:
+    void setConflictUpdateTarget(std::string conflict_target, std::initializer_list<std::string_view> update_columns,
+                                 std::string_view update_condition,
+                                 std::map<std::string_view, std::string_view> column_overrides) {
         if (with_copy_) {
             throw std::runtime_error("ON CONFLICT not supported with COPY mode");
         }
@@ -209,7 +223,7 @@ public:
             throw std::runtime_error("ON CONFLICT DO UPDATE requires at least one update column");
         }
         conflict_action_ = ConflictAction::DoUpdate;
-        conflict_columns_ = std::move(conflict_columns);
+        conflict_target_ = std::move(conflict_target);
         update_condition_ = std::move(update_condition);
         update_columns_.clear();
         update_columns_.reserve(update_columns.size());
@@ -223,21 +237,14 @@ public:
         buildConflictClause();
     }
 
-private:
     void buildConflictClause() {
       std::ostringstream conflict_stream;
 
       if (conflict_action_ != ConflictAction::None) {
           conflict_stream << " ON CONFLICT ";
 
-          if (conflict_columns_.size()) {
-              conflict_stream << "(";
-              auto it = conflict_columns_.begin();
-              conflict_stream << *it++;
-              for(; it != conflict_columns_.end(); ++it) {
-                  conflict_stream << ", " << *it;
-              }
-              conflict_stream << ") ";
+          if (!conflict_target_.empty()) {
+              conflict_stream << conflict_target_ << " ";
           }
 
           if (conflict_action_ == ConflictAction::DoNothing) {
@@ -346,13 +353,13 @@ public:
 };
 
 inline void configure_block_aggregates_upsert(PopulateTableStream& stream) {
-    // Replays fill the aggregates without rewriting the block's other fields.
-    stream.setConflictDoUpdate({"workchain", "shard", "seqno", "mc_block_seqno"},
-                               {"transaction_fees", "import_fees", "created", "burned", "global_balance", "out_msg_queue_size"},
-                               "blocks.transaction_fees IS DISTINCT FROM EXCLUDED.transaction_fees OR "
-                               "blocks.import_fees IS DISTINCT FROM EXCLUDED.import_fees OR "
-                               "blocks.created IS DISTINCT FROM EXCLUDED.created OR "
-                               "blocks.burned IS DISTINCT FROM EXCLUDED.burned OR "
-                               "blocks.global_balance IS DISTINCT FROM EXCLUDED.global_balance OR "
-                               "blocks.out_msg_queue_size IS DISTINCT FROM EXCLUDED.out_msg_queue_size");
+    // Both schemas use blocks_pkey; only the newer PK includes mc_block_seqno.
+    stream.setConflictDoUpdateOnConstraint("blocks_pkey",
+        {"transaction_fees", "import_fees", "created", "burned", "global_balance", "out_msg_queue_size"},
+        "blocks.transaction_fees IS DISTINCT FROM EXCLUDED.transaction_fees OR "
+        "blocks.import_fees IS DISTINCT FROM EXCLUDED.import_fees OR "
+        "blocks.created IS DISTINCT FROM EXCLUDED.created OR "
+        "blocks.burned IS DISTINCT FROM EXCLUDED.burned OR "
+        "blocks.global_balance IS DISTINCT FROM EXCLUDED.global_balance OR "
+        "blocks.out_msg_queue_size IS DISTINCT FROM EXCLUDED.out_msg_queue_size");
 }
