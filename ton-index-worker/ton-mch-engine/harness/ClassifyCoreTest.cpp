@@ -891,6 +891,63 @@ void test_tier2_telemint_lookup_for_trace_reference_without_transaction() {
   check("schema/tier2_telemint/matcher_accepted", result.failure_reason.empty());
 }
 
+// An aborted FixedSaleCancel bounce must stay a standalone call_contract, not fold into the cancel.
+void test_fixed_sale_cancel_bounce_not_absorbed() {
+  TraceContext ctx;
+  Transaction *seller = add_transaction(ctx, "seller", 1, kOwner, "", kOwner, 0xAC80EA4Du, 0, false);
+  Transaction *sale = add_transaction(ctx, "sale", 3, kAuction, kOwner, kAuction, 0x474D0003u, 2800000, true);
+  Transaction *bounce = add_transaction(ctx, "bounce", 5, kOwner, kAuction, kOwner, 0xFFFFFFFFu, 2612932, false);
+  bounce->messages.front()->bounce = false;
+  bounce->messages.front()->bounced = true;
+  link_child(seller, sale);
+  link_child(sale, bounce);
+  finish_trace(ctx, "fixed-sale-cancel-bounce");
+
+  const auto &matchers = gen_matchers_ir();
+  const auto setup = prepare_classify(matchers);
+  TieredLookupSource source(nullptr, [](const std::string &kind, const std::vector<Value> &) -> Value {
+    if (kind == "nft_fixed_sale") {
+      return Value::make_dict(Value::Fields{
+          {"seller", Value::make_account_raw(kOwner)},
+          {"nft", Value::make_account_raw(kNft)},
+          {"fee_bps", Value::make_int64(500)},
+          {"fee_address", Value::make_account_raw(kMarketplace)},
+      });
+    }
+    if (kind == "nft_item") {
+      return Value::make_dict(Value::Fields{
+          {"address", Value::make_account_raw(kNft)},
+          {"collection_address", Value::make_account_raw(kCollection)},
+          {"index", Value::make_int64(42)},
+      });
+    }
+    return Value{};
+  });
+  ClassifyResult result = classify_trace(ctx, matchers, setup, source);
+
+  const ActionRow *cancel_row = nullptr;
+  const ActionRow *bounce_row = nullptr;
+  for (const ActionRow &row : result.action_rows) {
+    if (row.block->btype == "nft_fixed_sale_cancel") cancel_row = &row;
+    if (row.block->btype == "call_contract" && row.block->opcode && *row.block->opcode == 0xFFFFFFFFu) {
+      bounce_row = &row;
+    }
+  }
+  check("fixed_sale_cancel_bounce/cancel_present", cancel_row != nullptr);
+  check("fixed_sale_cancel_bounce/bounce_present", bounce_row != nullptr);
+  if (cancel_row != nullptr) {
+    Action cancel;
+    check("fixed_sale_cancel_bounce/build_cancel", build_action(*cancel_row, cancel));
+    check("fixed_sale_cancel_bounce/cancel_failed", !cancel.success);
+    check("fixed_sale_cancel_bounce/cancel_end_lt", cancel.end_lt == 3);
+    check("fixed_sale_cancel_bounce/cancel_tx_count", cancel.tx_hashes.size() == 2);
+  }
+  if (bounce_row != nullptr) {
+    check("fixed_sale_cancel_bounce/bounce_top_level",
+          bounce_row->parent_action_id.empty() && bounce_row->ancestor_type.empty());
+  }
+}
+
 // Startup is fatal on a skipped matcher, so the compiled-in table must have none:
 // a skip means a host name the engine does not provide.
 void test_engine_prep_has_no_skips() {
@@ -923,6 +980,7 @@ int run_classify_core_test() {
   test_schema_tick_tock();
   test_tier2_uncovered_workchain_miss_preserves_trace();
   test_tier2_telemint_lookup_for_trace_reference_without_transaction();
+  test_fixed_sale_cancel_bounce_not_absorbed();
   test_engine_prep_has_no_skips();
   std::printf("CLASSIFY-CORE-TEST %s\n", g_fail == 0 ? "ALL PASS" : "FAILURES");
   return g_fail == 0 ? 0 : 1;

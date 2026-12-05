@@ -38,6 +38,7 @@ matcher nft_fixed_sale_create {
 
 matcher nft_fixed_sale_update {
     produces nft_fixed_sale_update
+    include_bounces false
 
     op FixedSaleChangePrice @update as FixedSaleChangePrice where (.source != null)
 
@@ -92,6 +93,7 @@ matcher nft_fixed_sale_purchase {
 
 matcher nft_fixed_sale_cancel {
     produces nft_fixed_sale_cancel
+    include_bounces false
 
     op FixedSaleCancel @cancel where (.source != null)
       -> maybe btype nft_transfer @back where (.prev_owner == cancel.data.destination and .new_owner == cancel.data.source)

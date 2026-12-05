@@ -7,6 +7,7 @@ opcode NftOfferCancel        = 0x474D0200
 
 matcher nft_offer_create {
     produces nft_offer_create
+    include_bounces false
 
     btype ton_transfer @deploy
 
@@ -53,6 +54,7 @@ matcher nft_offer_cancel {
 
 matcher nft_offer_cancel_without_fee {
     produces nft_offer_cancel
+    include_bounces false
 
     op NftOfferCancelByBuyer @cancel
       -> maybe btype ton_transfer @refund where (.destination == cancel.data.source)
