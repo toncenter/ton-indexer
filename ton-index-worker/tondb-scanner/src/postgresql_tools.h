@@ -355,11 +355,12 @@ public:
 inline void configure_block_aggregates_upsert(PopulateTableStream& stream) {
     // Both schemas use blocks_pkey; only the newer PK includes mc_block_seqno.
     stream.setConflictDoUpdateOnConstraint("blocks_pkey",
-        {"transaction_fees", "import_fees", "created", "burned", "global_balance", "out_msg_queue_size"},
+        {"transaction_fees", "import_fees", "created", "burned", "global_balance", "out_msg_queue_size", "validator_round_error"},
         "blocks.transaction_fees IS DISTINCT FROM EXCLUDED.transaction_fees OR "
         "blocks.import_fees IS DISTINCT FROM EXCLUDED.import_fees OR "
         "blocks.created IS DISTINCT FROM EXCLUDED.created OR "
         "blocks.burned IS DISTINCT FROM EXCLUDED.burned OR "
         "blocks.global_balance IS DISTINCT FROM EXCLUDED.global_balance OR "
-        "blocks.out_msg_queue_size IS DISTINCT FROM EXCLUDED.out_msg_queue_size");
+        "blocks.out_msg_queue_size IS DISTINCT FROM EXCLUDED.out_msg_queue_size OR "
+        "blocks.validator_round_error IS DISTINCT FROM EXCLUDED.validator_round_error");
 }

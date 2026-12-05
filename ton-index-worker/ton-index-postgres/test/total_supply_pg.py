@@ -92,10 +92,12 @@ def main():
             assert sql("SELECT relkind FROM pg_class WHERE oid='jetton_wallet_states'::regclass") == "r"
             assert sql("SELECT patch FROM ton_db_version") == "2"
             sql("DROP MATERIALIZED VIEW nft_item_counts_daily;")
+            sql("DROP TABLE gramstat.account_deltas; DROP TABLE gramstat.deployments;")
             for extra in ([], ["--rerun-last-migration"]):
-                sql("DROP TABLE gramstat.account_deltas; DROP TABLE gramstat.deployments;")
+                sql("ALTER TABLE blocks DROP COLUMN validator_round_error")
                 run(migrate, "--pg", connection, "--no-create-indexes", *extra)
-                assert sql("SELECT major || '.' || minor || '.' || patch FROM ton_db_version") == "1.3.3"
+                assert sql("SELECT major || '.' || minor || '.' || patch FROM ton_db_version") == "1.3.4"
+                assert sql("SELECT count(validator_round_error) FROM blocks") == "0"
                 assert sql("SELECT count(*) FROM gramstat.account_deltas") == "0"
                 assert sql("SELECT to_regclass('gramstat.total_supply') IS NULL") == "t"
                 assert sql("SELECT count(*) FROM information_schema.columns WHERE table_schema='public' "
@@ -151,7 +153,7 @@ def main():
             assert points.splitlines() == [daily[0], "2026-09-02\t4\t2\t0", "2026-09-03\t5\t2\t0", *daily[3:]], points
             assert sql("SELECT count(*) FROM nft_item_states WHERE existing AND owner IS NULL") == "1"
             print("PostgreSQL NFT owner history, replay and documented optional daily view: OK")
-            print("PostgreSQL partition retention, 1.3.2 heap upgrade and 1.3.3 rerun: OK")
+            print("PostgreSQL partition retention, 1.3.2 heap upgrade and 1.3.4 rerun: OK")
         finally:
             run(pg_ctl, "-D", str(data), "-m", "immediate", "-w", "stop")
     return 0

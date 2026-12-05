@@ -108,7 +108,8 @@ void InsertManagerClickhouse::start_up() {
                     << "created Nullable(Decimal(38, 0)), "
                     << "burned Nullable(Decimal(38, 0)), "
                     << "global_balance Nullable(Decimal(38, 0)), "
-                    << "out_msg_queue_size Nullable(UInt64)"
+                    << "out_msg_queue_size Nullable(UInt64), "
+                    << "validator_round_error Nullable(String)"
                     << ") ENGINE ReplacingMergeTree PRIMARY KEY(workchain, shard, seqno) ORDER BY (workchain, shard, seqno);\n";
             client.Execute(builder.as_cslice().str());
             // Existing rows remain NULL until explicitly replayed with --force.
@@ -118,7 +119,8 @@ void InsertManagerClickhouse::start_up() {
                            "ADD COLUMN IF NOT EXISTS created Nullable(Decimal(38, 0)), "
                            "ADD COLUMN IF NOT EXISTS burned Nullable(Decimal(38, 0)), "
                            "ADD COLUMN IF NOT EXISTS global_balance Nullable(Decimal(38, 0)), "
-                           "ADD COLUMN IF NOT EXISTS out_msg_queue_size Nullable(UInt64)");
+                           "ADD COLUMN IF NOT EXISTS out_msg_queue_size Nullable(UInt64), "
+                           "ADD COLUMN IF NOT EXISTS validator_round_error Nullable(String)");
             LOG(INFO) << "Table blocks created";
         }
         {
@@ -733,6 +735,7 @@ void InsertBatchClickhouse::insert_blocks(clickhouse::Client &client){
     auto global_balance_col = std::make_shared<ColumnDecimal>(38, 0);
     auto global_balance_nulls = std::make_shared<ColumnUInt8>();
     auto out_msg_queue_size_col = std::make_shared<ColumnNullableT<ColumnUInt64>>();
+    auto validator_round_error_col = std::make_shared<ColumnNullableT<ColumnString>>();
 
     for(const auto& task_ : insert_tasks_) {
         for(const auto& blk_ :task_.parsed_block_->blocks_) {
@@ -803,6 +806,7 @@ void InsertBatchClickhouse::insert_blocks(clickhouse::Client &client){
             global_balance_col->Append(blk_.global_balance.is_null() ? "0" : blk_.global_balance->to_dec_string());
             global_balance_nulls->Append(blk_.global_balance.is_null());
             out_msg_queue_size_col->Append(blk_.out_msg_queue_size);
+            validator_round_error_col->Append(blk_.validator_round_error);
         }
     }
     block.AppendColumn("workchain", workchain_col);
@@ -841,6 +845,7 @@ void InsertBatchClickhouse::insert_blocks(clickhouse::Client &client){
     block.AppendColumn("burned", std::make_shared<ColumnNullable>(burned_col, aggregate_nulls));
     block.AppendColumn("global_balance", std::make_shared<ColumnNullable>(global_balance_col, global_balance_nulls));
     block.AppendColumn("out_msg_queue_size", out_msg_queue_size_col);
+    block.AppendColumn("validator_round_error", validator_round_error_col);
 
     client.Insert("blocks", block);
 }

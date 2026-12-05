@@ -3344,7 +3344,7 @@ void InsertBatchPostgres::insert_blocks(pqxx::work &txn, bool with_copy) {
     "global_id", "version", "after_merge", "before_split", "after_split", "want_merge", "want_split", "key_block",
     "vert_seqno_incr", "flags", "gen_utime", "start_lt", "end_lt", "validator_list_hash_short", "gen_catchain_seqno",
     "min_ref_mc_seqno", "prev_key_block_seqno", "vert_seqno", "master_ref_seqno", "rand_seed", "created_by", "tx_count", "prev_blocks",
-    "transaction_fees", "import_fees", "created", "burned", "global_balance", "out_msg_queue_size"
+    "transaction_fees", "import_fees", "created", "burned", "global_balance", "out_msg_queue_size", "validator_round_error"
   };
   PopulateTableStream stream(txn, "blocks", columns, 1000, with_copy);
   if (!with_copy) {
@@ -3389,7 +3389,8 @@ void InsertBatchPostgres::insert_blocks(pqxx::work &txn, bool with_copy) {
         block.created,
         block.burned,
         block.global_balance,
-        block.out_msg_queue_size
+        block.out_msg_queue_size,
+        block.validator_round_error
       );
       stream.insert_row(std::move(tuple));
     }

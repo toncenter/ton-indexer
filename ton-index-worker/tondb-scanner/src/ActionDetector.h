@@ -37,15 +37,20 @@ public:
     block_->validator_complaints_.clear();
     block_->validator_round_results_.clear();
     auto round_results = elector::collect_round_results(*block_);
-    if (round_results.is_error()) {
-      // A missed unfreeze cannot be recovered from later Elector states.
-      promise_.set_error(round_results.move_as_error());
-      stop();
-      return;
+    std::optional<std::string> round_error;
+    if (round_results.is_ok()) {
+      block_->validator_round_results_ = round_results.move_as_ok();
+    } else {
+      round_error = round_results.error().message().str();
     }
-    block_->validator_round_results_ = round_results.move_as_ok();
     StakingEventProcessor staking_processor(block_);
-    for (const auto& block : block_->blocks_) {
+    for (auto& block : block_->blocks_) {
+      if (block.workchain == ton::masterchainId) {
+        block.validator_round_error = round_error;
+        if (round_error) {
+          LOG(WARNING) << "Elector round results need replay for MC " << block.seqno << ": " << *round_error;
+        }
+      }
       for (const auto& transaction : block.transactions) {
         staking_processor.process_transaction(transaction);
         process_tx(transaction);

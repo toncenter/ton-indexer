@@ -1691,6 +1691,20 @@ $convert$;
   LOG(INFO) << "Migration to version 1.3.3 completed successfully.";
 }
 
+void run_1_3_4_migrations(const std::string& connection_string, bool dry_run) {
+  const auto query = "ALTER TABLE public.blocks ADD COLUMN IF NOT EXISTS validator_round_error text;\n" +
+                     set_version_query({1, 3, 4});
+  if (dry_run) {
+    std::cout << query << std::endl;
+    return;
+  }
+  pqxx::connection c(connection_string);
+  pqxx::work txn(c);
+  txn.exec(query).no_rows();
+  txn.commit();
+  LOG(INFO) << "Migration to version 1.3.4 completed successfully.";
+}
+
 void create_indexes(std::string connection_string, bool dry_run) {
   try {
     pqxx::connection c(connection_string);
@@ -1918,9 +1932,13 @@ int main(int argc, char *argv[]) {
       run_1_3_1_migrations(pg_connection_string, dry_run);
       current_version = Version{1, 3, 1};
     }
-    if (rerun_last_migration || migration_needed(current_version, Version{1, 3, 3})) {
+    if (migration_needed(current_version, Version{1, 3, 3})) {
       run_1_3_3_migrations(pg_connection_string, dry_run);
       current_version = Version{1, 3, 3};
+    }
+    if (rerun_last_migration || migration_needed(current_version, Version{1, 3, 4})) {
+      run_1_3_4_migrations(pg_connection_string, dry_run);
+      current_version = Version{1, 3, 4};
     }
 
     // In future, more migrations will be added here

@@ -286,6 +286,8 @@ struct Block {
 
   std::vector<Transaction> transactions;
   std::vector<BlockReference> prev_blocks;
+  // Only set on a masterchain block whose Elector results need replay.
+  std::optional<std::string> validator_round_error;
 };
 
 struct MasterchainBlockShard {
