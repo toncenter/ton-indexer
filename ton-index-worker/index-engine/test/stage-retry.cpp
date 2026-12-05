@@ -43,8 +43,15 @@ class FlakyInsert final : public InsertManagerInterface {
               td::Promise<InsertResult> inserted) override {
     CHECK(seqno == 2 || seqno == 3);  // MC 1 is prewarm
     CHECK(results_.blocks[seqno].lock() == block);
-    CHECK(block->traces_.size() == 1);
-    CHECK(block->traces_.front().trace_id == block->blocks_.front().transactions.front().hash);
+    const auto& mc = block->blocks_.front();
+    if (seqno == 3) {
+      CHECK(block->validator_round_results_.empty() && block->events_.size() == 1);
+      CHECK(std::get<schema::ValidatorEvent>(block->events_.front()).event_type == "recover_requested");
+      CHECK(block->traces_.size() == 2);
+    } else {
+      CHECK(block->traces_.size() == 1);
+      CHECK(block->traces_.front().trace_id == mc.transactions.front().hash);
+    }
     CHECK(block->jetton_wallet_states_ && block->nft_item_states_ && block->account_deltas_ && block->deployments_);
     queued.set_value(QueueState{});
     auto attempt = ++results_.attempts[seqno];
@@ -109,6 +116,23 @@ class IndexSchedulerRetryTest final : public IndexScheduler {
         tx.orig_status = schema::AccountStatus::active;
         tx.account_state_hash_before = results_.reader->root->get_hash().bits();
         parsed->cell_db_reader_ = results_.reader;
+      }
+      if (seqno == 3) {
+        // The tick needs historical Elector cells that are unavailable for MC 3.
+        // The separate stake recovery action in the same block must still be inserted.
+        tx.account = block::StdAddress(-1, td::Bits256::zero());
+        schema::TrComputePhase_vm compute{};
+        compute.success = true;
+        tx.description.emplace<schema::TransactionDescr_tick_tock>().compute_ph = compute;
+        auto recover = tx;
+        recover.hash = td::sha256_bits256("recover");
+        recover.account_state_hash_before = tx.account_state_hash_after;
+        recover.lt = tx.lt + 1;
+        recover.description.emplace<schema::TransactionDescr_ord>().compute_ph = compute;
+        auto& msg = recover.in_msg.emplace();
+        msg.source = "0:" + td::Bits256::ones().to_hex();
+        msg.body = vm::CellBuilder().store_long(0x47657424, 32).store_long(1, 64).finalize();
+        mc.transactions.push_back(std::move(recover));
       }
       results_.blocks[seqno] = parsed;
       processing_seqnos_.insert(seqno);

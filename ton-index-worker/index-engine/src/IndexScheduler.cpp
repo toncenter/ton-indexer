@@ -557,7 +557,8 @@ void IndexScheduler::detect_actions(std::uint32_t mc_seqno) {
     start_seqno_otel_stage(mc_seqno, "detect_actions");
     auto promise = detector_promise(mc_seqno, &IndexScheduler::detect_actions,
                                     &IndexScheduler::seqno_actions_processed, "index_postgres.action_error");
-    td::actor::create_actor<ActionDetector>("ActionDetector", assembled_seqnos_.at(mc_seqno).block, std::move(promise)).release();
+    td::actor::create_actor<ActionDetector>("ActionDetector", mc_seqno, assembled_seqnos_.at(mc_seqno).block,
+                                            std::move(promise)).release();
 }
 
 void IndexScheduler::seqno_actions_processed(std::uint32_t mc_seqno) {
