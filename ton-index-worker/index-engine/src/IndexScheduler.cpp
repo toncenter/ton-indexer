@@ -10,7 +10,6 @@
 #include "td/utils/Time.h"
 #include "td/utils/base64.h"
 #include "td/utils/filesystem.h"
-#include "td/utils/port/Stat.h"
 #include "ton/ton-tl.hpp"
 #include <chrono>
 #include <exception>
@@ -705,45 +704,20 @@ void IndexScheduler::classify_seqno(std::uint32_t mc_seqno) try {
     auto parsed_block = assembled_seqnos_.at(mc_seqno).block;
     std::vector<mch::ClassifyInput> jobs;
     start_seqno_otel_stage(mc_seqno, "classify");
-    auto memory = td::mem_stat();
-    if (memory.is_error()) {
-        abort_classification(mc_seqno, memory.move_as_error());
-        return;
-    }
-    if (memory.ok().resident_size_ > run_->policy.rss_budget_bytes) {
-        const auto &c = payload_buffer_->counters();
-        if (run_->mode == mch::RunMode::task) {
-            LOG(ERROR) << "Classification RSS budget exceeded seqno=" << mc_seqno
-                       << " rss=" << memory.ok().resident_size_ << " budget=" << run_->policy.rss_budget_bytes
-                       << " entries=" << c.entries << " buffered_txs=" << c.buffered_txs
-                       << " buffered_memo=" << c.buffered_memo_accounts
-                       << " peak_entries=" << c.peak_entries << " admitted=" << c.admitted
-                       << " capped=" << c.capped << " evicted=" << c.evicted << " broken=" << c.broken
-                       << " incomplete=" << c.incomplete << " missing_root=" << c.missing_root;
-            abort_classification(mc_seqno, td::Status::Error("Classification RSS budget exceeded"));
-            return;
-        }
-        const auto before = c.buffered_txs;
-        if (before == 0) {
-            if (rss_over_budget_blocks_++ % 100 == 0) {
-                LOG(ERROR) << "RSS budget exceeded with an empty payload buffer seqno=" << mc_seqno
-                           << " rss=" << memory.ok().resident_size_
-                           << " budget=" << run_->policy.rss_budget_bytes
-                           << "; eviction cannot help, memory is held elsewhere";
-            }
-        } else {
-            const auto evicted = payload_buffer_->evict(before / 2 + 1);
-            LOG(ERROR) << "Classification RSS budget exceeded seqno=" << mc_seqno
-                       << " rss=" << memory.ok().resident_size_ << " budget=" << run_->policy.rss_budget_bytes
-                       << " entries=" << c.entries << " buffered_txs=" << c.buffered_txs
-                       << " buffered_memo=" << c.buffered_memo_accounts
-                       << " peak_entries=" << c.peak_entries << " admitted=" << c.admitted
-                       << " capped=" << c.capped << " evicted=" << c.evicted << " broken=" << c.broken
-                       << " incomplete=" << c.incomplete << " missing_root=" << c.missing_root
-                       << "; evicted=" << evicted << " buffered_txs " << before << " -> " << c.buffered_txs;
-        }
-    }
     auto inputs = payload_buffer_->add_block(mc_seqno, *parsed_block);
+    const auto &c = payload_buffer_->counters();
+    if (c.buffered_txs > run_->policy.max_buffered_txs) {
+        const auto before = c.buffered_txs;
+        const auto evicted = payload_buffer_->evict(before / 2);
+        LOG(ERROR) << "Classification payload buffer cap exceeded seqno=" << mc_seqno
+                   << " cap=" << run_->policy.max_buffered_txs
+                   << " entries=" << c.entries << " buffered_txs=" << c.buffered_txs
+                   << " buffered_memo=" << c.buffered_memo_accounts
+                   << " peak_entries=" << c.peak_entries << " admitted=" << c.admitted
+                   << " capped=" << c.capped << " evicted=" << c.evicted << " broken=" << c.broken
+                   << " incomplete=" << c.incomplete << " missing_root=" << c.missing_root
+                   << "; evicted=" << evicted << " buffered_txs " << before << " -> " << c.buffered_txs;
+    }
     const bool skip_classify = run_->mode == mch::RunMode::live && !should_insert_seqno(mc_seqno);
     for (auto &input : inputs) {
         if (skip_classify || input.trace.mc_seqno_end < run_->classify_from ||

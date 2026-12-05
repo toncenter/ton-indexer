@@ -37,7 +37,8 @@ struct EmuTxRef {
 
 // Fully owned, read-only full trace.
 struct EmuTraceView {
-  std::string trace_id;  // base64(ext_in_msg_hash_norm) == the Redis trace key
+  std::string trace_id;  // base64(ext_in_msg_hash_norm), or base64(ext_in_msg_hash) when has_external_hash_norm is false
+  bool has_external_hash_norm{true};
   bool tx_limit_exceeded{false};
   // Pre-order nodes; to_tree reconstructs edges by message hash.
   std::vector<EmuTxRef> nodes;

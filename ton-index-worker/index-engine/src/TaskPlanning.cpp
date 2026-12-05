@@ -32,7 +32,8 @@ std::vector<TaskRun> group_consecutive(std::vector<ClaimedTask> tasks) {
       return (!r.trace_filter && task.end >= r.from && task.end <= r.to) || r.trace_filter == task.trace_id;
     });
     if (run == runs.end()) {
-      runs.push_back({task.start, task.end, task.trace_id, {task}});
+      // Only the completion seqno needs a DB partition; warmup reads earlier blocks from the node.
+      runs.push_back({task.end, task.end, task.trace_id, {task}});
     } else {
       run->tasks.push_back(task);
     }

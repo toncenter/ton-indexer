@@ -64,13 +64,15 @@ const std::vector<ActionField> &optional_fields() {
   return fields;
 }
 
-// Number of unconditional keys below. ancestor_type and optional fields are
-// counted separately; fields unused by the Go consumer are not serialized.
-constexpr std::uint32_t kFixedKeys = 12;
+// Number of unconditional keys below. trace_external_hash_norm, ancestor_type,
+// and optional fields are counted separately; fields unused by Go are omitted.
+constexpr std::uint32_t kFixedKeys = 11;
 
-void pack_action(Packer &pk, const Action &a, const std::string &trace_key, std::int64_t finality) {
+void pack_action(Packer &pk, const Action &a, const std::string &trace_key,
+                 bool include_external_hash_norm, std::int64_t finality) {
   const std::vector<ActionField> &opt = optional_fields();
-  std::uint32_t n = kFixedKeys + (a.ancestor_type.empty() ? 0 : 1);
+  std::uint32_t n = kFixedKeys + (include_external_hash_norm ? 1 : 0) +
+                    (a.ancestor_type.empty() ? 0 : 1);
   for (const ActionField &f : opt) {
     if (!omitted(a.*f.member)) {
       n++;
@@ -108,8 +110,10 @@ void pack_action(Packer &pk, const Action &a, const std::string &trace_key, std:
   pack_key(pk, "finality");
   pk.pack(finality);
   // Go surfaces this value when it differs from trace_external_hash.
-  pack_key(pk, "trace_external_hash_norm");
-  pack_text(pk, trace_key);
+  if (include_external_hash_norm) {
+    pack_key(pk, "trace_external_hash_norm");
+    pack_text(pk, trace_key);
+  }
   // ancestor_type is present only for child rows.
   if (!a.ancestor_type.empty()) {
     pack_key(pk, "ancestor_type");
@@ -141,7 +145,7 @@ std::string serialize_redis_actions(const std::vector<Action> &actions, const Em
   Packer pk(&buf);
   pk.pack_array(static_cast<std::uint32_t>(actions.size()));
   for (const Action &a : actions) {
-    pack_action(pk, a, view.trace_id, finality);
+    pack_action(pk, a, view.trace_id, view.has_external_hash_norm, finality);
   }
   return std::string(buf.data(), buf.size());
 }

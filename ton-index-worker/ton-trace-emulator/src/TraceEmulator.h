@@ -128,11 +128,11 @@ struct TraceNode {
 };
 
 struct Trace {
-    td::Bits256 root_tx_hash;
-    td::Bits256 ext_in_msg_hash;
-    td::Bits256 ext_in_msg_hash_norm;
+    td::Bits256 root_tx_hash{td::Bits256::zero()};
+    td::Bits256 ext_in_msg_hash{td::Bits256::zero()};
+    td::Bits256 ext_in_msg_hash_norm{td::Bits256::zero()};
     std::unique_ptr<TraceNode> root;
-    td::Bits256 rand_seed;
+    td::Bits256 rand_seed{td::Bits256::zero()};
     bool tx_limit_exceeded{false};
 
     // Keeps the block's lazy cell store alive while the trace holds interior

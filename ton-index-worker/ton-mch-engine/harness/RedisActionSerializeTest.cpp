@@ -146,6 +146,15 @@ void test_fixed_envelope() {
   check("fixed/payload_binary", at(*row, "payload") != nullptr &&
                                    at(*row, "payload")->type == msgpack::type::BIN);
   check("fixed/exact_key_count", row->via.map.size == 12);
+
+  EmuTraceView internal_view = make_view({EmuFinality::emulated});
+  internal_view.has_external_hash_norm = false;
+  Decoded internal_decoded(serialize_redis_actions({action}, internal_view));
+  const auto *internal_row = first_row(internal_decoded);
+  check("fixed/internal_omits_ext_norm",
+        internal_decoded.ok() && internal_row != nullptr &&
+            at(*internal_row, "trace_external_hash_norm") == nullptr &&
+            internal_row->via.map.size == 11);
 }
 
 void test_columns_and_payload() {

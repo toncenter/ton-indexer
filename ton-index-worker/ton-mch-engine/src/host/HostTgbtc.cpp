@@ -236,7 +236,7 @@ td::Result<Value> parse_tgbtc_dkg_completed_event(const td::Ref<vm::Cell> &body)
 }
 
 // Merge every ContractDeploy in the consumed set's children into the
-// produced block (after wrapper-merge).
+// produced block without overwriting its root linkage or initiator.
 void tgbtc_deploy_absorb(Block *produced, const ShaperMatch &m) {
   std::vector<Block *> deploys;
   for (Block *b : m.consumed) {
@@ -247,7 +247,11 @@ void tgbtc_deploy_absorb(Block *produced, const ShaperMatch &m) {
     }
   }
   if (!deploys.empty()) {
+    Block *prev = produced->previous_block;
+    const EventNode *init = produced->initiating_event_node;
     produced->merge_blocks(deploys);
+    produced->previous_block = prev;
+    produced->initiating_event_node = init;
   }
 }
 

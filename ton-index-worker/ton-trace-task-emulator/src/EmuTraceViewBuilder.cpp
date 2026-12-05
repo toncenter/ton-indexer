@@ -3,7 +3,13 @@
 
 td::Result<mch::EmuTraceView> build_emu_trace_view(const Trace& trace) {
   mch::EmuTraceView view;
-  view.trace_id = td::base64_encode(trace.ext_in_msg_hash_norm.as_slice());
+  // Internal-message roots have no normalized ext-in hash; fall back to the root message hash.
+  if (trace.ext_in_msg_hash_norm.is_zero()) {
+    view.trace_id = td::base64_encode(trace.ext_in_msg_hash.as_slice());
+    view.has_external_hash_norm = false;
+  } else {
+    view.trace_id = td::base64_encode(trace.ext_in_msg_hash_norm.as_slice());
+  }
   view.tx_limit_exceeded = trace.tx_limit_exceeded;
   view.interfaces = std::make_shared<const mch::TieredLookupSource::InterfaceMap>(mch::make_interface_map(trace));
   view.shard_states = trace.shard_states;

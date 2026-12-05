@@ -26,7 +26,7 @@ services:
   api:
     additional_args: -bind ":4100" -pg postgresql://{{ pg_readonly_user }}:{{ pg_readonly_password }}@localhost:5432/{{ pg_database }}?application_name={{ service_name }} -pg-master postgresql://{{ pg_master_user }}:{{ pg_master_password }}@{{ pg_master_host }}/{{ pg_database }}?application_name={{ service_name }}  
   index_postgres:
-    additional_args: --working-dir /var/ton-index/ --db /var/ton-work/db --from 29000000 --enable-classifier --mch-workers 4 --mch-trace-cap 8000 --mch-slow-job-threshold 5 --mch-rss-budget-gb 16
+    additional_args: --working-dir /var/ton-index/ --db /var/ton-work/db --from 29000000 --enable-classifier --mch-workers 4 --mch-trace-cap 8000 --mch-slow-job-threshold 5
   index_clickhouse:
     additional_args: --working-dir /var/ton-index-clickhouse/ --db /var/ton-work/db --from 29000000
   metadata_fetcher:

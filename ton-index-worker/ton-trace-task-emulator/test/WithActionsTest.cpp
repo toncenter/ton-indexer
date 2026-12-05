@@ -186,6 +186,7 @@ const msgpack::object* field(const msgpack::object& map, const std::string& name
 
 void test_view_builder() {
   Trace trace;
+  trace.ext_in_msg_hash.as_slice().fill(0x11);
   trace.root = make_node(1);
   trace.root->children.push_back(make_node(2));
   trace.root->children.push_back(make_node(3));
@@ -194,11 +195,24 @@ void test_view_builder() {
   if (view_r.is_error()) return;
 
   auto view = view_r.move_as_ok();
+  check(!view.has_external_hash_norm, "internal root omits normalized ext hash");
+  check(view.trace_id == td::base64_encode(trace.ext_in_msg_hash.as_slice()),
+        "internal root falls back to ext_in_msg_hash");
   check(view.nodes.size() == 3, "view node count");
   for (const auto& node : view.nodes) {
     check(node.tx_boc && !node.tx_boc->empty(), "node tx_boc non-empty");
     check(node.mc_seqno == 7, "node mc_seqno");
     check(node.finality == mch::EmuFinality::emulated, "node finality");
+  }
+
+  trace.ext_in_msg_hash_norm.as_slice().fill(0x22);
+  auto ext_view_r = build_emu_trace_view(trace);
+  check(ext_view_r.is_ok(), "external root view builds");
+  if (ext_view_r.is_ok()) {
+    auto ext_view = ext_view_r.move_as_ok();
+    check(ext_view.has_external_hash_norm, "external root keeps normalized ext hash");
+    check(ext_view.trace_id == td::base64_encode(trace.ext_in_msg_hash_norm.as_slice()),
+          "external root uses ext_in_msg_hash_norm");
   }
 }
 

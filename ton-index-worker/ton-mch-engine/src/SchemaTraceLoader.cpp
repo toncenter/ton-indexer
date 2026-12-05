@@ -105,7 +105,7 @@ void map_message(Message *m, const schema::Message &s, const std::string &owner_
   m->bounced = s.bounced.value_or(false);
   // Reuse the already-serialized body_boc; no cell re-serialization.
   MsgContent c;
-  c.hash = b256(s.hash);
+  c.hash = s.body.not_null() ? b256(s.body->get_hash().bits()) : std::string{};
   c.body = s.body_boc;
   m->content = c;
   if (s.init_state_boc && s.init_state.not_null()) {

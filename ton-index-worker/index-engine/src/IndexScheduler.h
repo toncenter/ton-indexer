@@ -69,7 +69,6 @@ private:
   std::vector<td::Bits256> warmup_pending_ids_;
   std::uint64_t restore_failures_{0};
   std::uint64_t worker_errors_{0};
-  std::uint64_t rss_over_budget_blocks_{0};
   std::optional<mch::TracePayloadBuffer> payload_buffer_;
   std::map<mch::TraceOutcome, std::uint64_t> classify_outcomes_;
   mch::ClassifyStats classify_stats_;

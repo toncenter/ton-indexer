@@ -25,8 +25,8 @@ struct ClassifyPolicy {
   // Per-job wall-clock warning threshold; slow jobs retain their outcome and rows.
   // Wall-clock cutoffs would make replay nondeterministic.
   double slow_job_threshold_s = 5.0;
-  // Process RSS budget; live evicts pending trace payloads, task aborts (default: 16 GiB).
-  std::uint64_t rss_budget_bytes = std::uint64_t{16} << 30;
+  // Pending payload buffer cap; exceeding it evicts half the buffered transactions.
+  std::size_t max_buffered_txs = 1'000'000;
   // Task mode: most seqnos claimed by one worker in one claim transaction.
   std::uint32_t run_max_seqnos = 256;
   // Task mode: refuse completion seqnos above the finalized frontier.

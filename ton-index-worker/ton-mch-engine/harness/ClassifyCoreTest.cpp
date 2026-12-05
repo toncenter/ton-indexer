@@ -10,6 +10,7 @@
 #include "HostRegistry.h"
 #include "MsgParse.h"
 #include "RedisActionSerialize.h"
+#include "SchemaTraceLoader.h"
 #include "SchemaTxTest.h"
 #include "TieredLookupSource.h"
 #include "IrTables.h"
@@ -680,6 +681,32 @@ void test_out_messages_no_body_hash() {
         !r.faulted && r.value.t == VType::List && r.value.items && r.value.items->size() == 1);
   const Value *bh = r.value.items->front().field("body_hash");
   check("builtin/out_messages/no_body/hash_null", bh != nullptr && rt_is_null(*bh));
+
+  // SchemaTraceLoader must store the body cell hash (not the envelope message hash) for out_messages().body_hash.
+  schema::Transaction stx = schema_tx(2);
+  schema::Message sout;
+  sout.hash.as_slice().fill(0xAB);
+  sout.body = vm::CellBuilder().store_long(0x12345678, 32).finalize();
+  sout.body_boc = td::base64_encode(vm::std_boc_serialize(sout.body).move_as_ok().as_slice());
+  stx.out_msgs.push_back(sout);
+  auto loaded = schema_to_trace("schema-body-hash", {stx});
+  check("schema/out_messages/load_ok", loaded.is_ok());
+  if (loaded.is_ok()) {
+    const Trace &loaded_trace = loaded.ok();
+    EventNode snode;
+    snode.tx = loaded_trace.transactions.front().get();
+    snode.msg = snode.tx->messages.front().get();
+    Block sblock;
+    sblock.event_nodes.push_back(&snode);
+    EvalResult sr = rt_builtin_out_messages(Value::make_block(&sblock));
+    const Value *sbh = (!sr.faulted && sr.value.t == VType::List && sr.value.items && sr.value.items->size() == 1)
+                           ? sr.value.items->front().field("body_hash")
+                           : nullptr;
+    const auto expected = sout.body->get_hash().as_slice().str();
+    check("schema/out_messages/body_hash_matches_body_cell",
+          sbh != nullptr && sbh->t == VType::Bytes && sbh->str == expected &&
+              sbh->str != sout.hash.as_slice().str());
+  }
 }
 
 

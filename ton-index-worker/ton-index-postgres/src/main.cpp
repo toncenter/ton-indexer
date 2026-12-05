@@ -516,7 +516,6 @@ int main(int argc, char *argv[]) {
   mch_uint_option("mch-workers", "Classification workers (default: 4)", [&](std::uint64_t v) { mch_policy.workers = static_cast<std::uint32_t>(v); });
   mch_uint_option("mch-trace-cap", "Per-trace transaction cap (default: 8000)", [&](std::uint64_t v) { mch_policy.trace_cap = v; });
   mch_uint_option("mch-slow-job-threshold", "Seconds after which a classification is logged as slow (default: 5)", [&](std::uint64_t v) { mch_policy.slow_job_threshold_s = static_cast<double>(v); });
-  mch_uint_option("mch-rss-budget-gb", "Process RSS budget in GiB; live evicts pending trace payloads, task aborts (default: 16)", [&](std::uint64_t v) { mch_policy.rss_budget_bytes = v << 30; });
 
   p.add_option('\0', "mch-task-mode", "Replay and replace explicit classifier tasks", [&]() {
     mch_task_mode = true;
@@ -617,9 +616,8 @@ int main(int argc, char *argv[]) {
     LOG(ERROR) << "Task mode requires --db; --from, --to and --force are unsupported";
     return 2;
   }
-  if ((enable_classifier || mch_task_mode) && (!mch_policy.workers ||
-      !mch_policy.trace_cap || !mch_policy.rss_budget_bytes)) {
-    LOG(ERROR) << "Classification workers, trace cap and RSS budget must be positive";
+  if ((enable_classifier || mch_task_mode) && (!mch_policy.workers || !mch_policy.trace_cap)) {
+    LOG(ERROR) << "Classification workers and trace cap must be positive";
     return 2;
   }
   if (kvrocks_config.enabled) {
@@ -729,7 +727,7 @@ int main(int argc, char *argv[]) {
     LOG(INFO) << "In-process classification enabled: workers=" << mch_policy.workers
               << " trace_cap=" << mch_policy.trace_cap
               << " slow_job_threshold_s=" << mch_policy.slow_job_threshold_s
-              << " rss_budget_bytes=" << mch_policy.rss_budget_bytes;
+              << " max_buffered_txs=" << mch_policy.max_buffered_txs;
   }
   if (mch_task_mode) {
     scheduler.run_in_context([&] {
