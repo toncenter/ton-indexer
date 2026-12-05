@@ -489,16 +489,27 @@ EvalResult stonfi_v2_swap_data(BuildEnv &env, const std::vector<Value> &args) {
     }
   }
 
-  // per-hop pool wallet -> asset map.
-  std::map<std::string, Value> pool_map;
+  // Query every hop wallet upfront so the collecting pass gathers all keys in one round.
+  std::vector<std::optional<std::string>> step_keys;
+  std::vector<Value> step_wallets;
+  step_keys.reserve(steps.size());
+  step_wallets.reserve(steps.size());
   for (const Step &st : steps) {
     auto key = acc_str(st.token_wallet1);
-    if (!key) {
+    Value jw = key ? env.lookups->get("jetton_wallet", std::vector<Value>{Value::make_str(*key)})
+                   : Value::null();
+    step_keys.push_back(std::move(key));
+    step_wallets.push_back(std::move(jw));
+  }
+
+  // per-hop pool wallet -> asset map.
+  std::map<std::string, Value> pool_map;
+  for (std::size_t i = 0; i < steps.size(); ++i) {
+    if (!step_keys[i]) {
       return rt_fault("stonfi_v2: step wallet addr_none");
     }
-    Value jw = env.lookups->get("jetton_wallet", std::vector<Value>{Value::make_str(*key)});
-    if (!jw.is_null()) {
-      pool_map[*key] = asset_from_wallet_jetton(jw);
+    if (!step_wallets[i].is_null()) {
+      pool_map[*step_keys[i]] = asset_from_wallet_jetton(step_wallets[i]);
     } else {
       break;  // unobserved broken-block case: stop filling the map
     }

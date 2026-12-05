@@ -2,6 +2,7 @@
 #include "ClassifyCoreTest.h"
 
 #include "BlockTree.h"
+#include "BuildDriver.h"
 #include "CelldbTier2Lookup.h"
 #include "ClassifyCore.h"
 #include "ExprRuntime.h"
@@ -999,6 +1000,236 @@ void test_fixed_sale_cancel_bounce_not_absorbed() {
   }
 }
 
+// Multi-hop DEX routes (>=8 distinct keys) must collect all lookups in one round, not hit LookupNotConverged.
+void test_dex_long_route_lookup_converges() {
+  constexpr int kHops = 9;
+  auto hex_addr = [](std::uint8_t id) {
+    char buf[4];
+    std::snprintf(buf, sizeof(buf), "%02X", static_cast<unsigned>(id));
+    return "0:" + std::string(62, '0') + buf;
+  };
+  auto store_addr = [](vm::CellBuilder &cb, std::uint8_t id) {
+    cb.store_long_bool(2, 2);
+    cb.store_long_bool(0, 1);
+    cb.store_long_bool(0, 8);
+    cb.store_zeroes_bool(248);
+    cb.store_long_bool(id, 8);
+  };
+  auto boc_b64 = [](const td::Ref<vm::Cell> &cell) {
+    return td::base64_encode(vm::std_boc_serialize(cell).move_as_ok());
+  };
+
+  std::vector<std::unique_ptr<Message>> msgs;
+  std::vector<std::unique_ptr<EventNode>> nodes;
+  std::vector<std::unique_ptr<Block>> blocks;
+  auto make_call = [&](std::uint32_t opcode, std::int64_t lt, const td::Ref<vm::Cell> &body) -> Block * {
+    auto msg = std::make_unique<Message>();
+    msg->opcode = static_cast<std::int64_t>(static_cast<std::int32_t>(opcode));
+    msg->content = MsgContent{"", boc_b64(body)};
+    auto node = std::make_unique<EventNode>();
+    node->msg = msg.get();
+    auto blk = std::make_unique<Block>();
+    blk->btype = "call_contract";
+    blk->opcode = opcode;
+    blk->min_lt = lt;
+    blk->event_nodes.push_back(node.get());
+    Block *ptr = blk.get();
+    msgs.push_back(std::move(msg));
+    nodes.push_back(std::move(node));
+    blocks.push_back(std::move(blk));
+    return ptr;
+  };
+
+  // 1. DeDust failed 9-pool SwapStep chain.
+  td::Ref<vm::Cell> next_step;
+  for (int i = kHops - 1; i >= 1; --i) {
+    vm::CellBuilder cb;
+    store_addr(cb, static_cast<std::uint8_t>(0x10 + i));
+    cb.store_long_bool(0, 1);
+    cb.store_long_bool(0, 4);
+    cb.store_long_bool(next_step.not_null() ? 1 : 0, 1);
+    if (next_step.not_null()) cb.store_ref_bool(next_step);
+    next_step = cb.finalize();
+  }
+  vm::CellBuilder swap_req_cb;
+  swap_req_cb.store_long_bool(0xea06185du, 32);
+  swap_req_cb.store_long_bool(0, 64);
+  swap_req_cb.store_long_bool(0, 4);
+  store_addr(swap_req_cb, 0x10);
+  swap_req_cb.store_long_bool(0, 1);
+  swap_req_cb.store_long_bool(0, 4);
+  swap_req_cb.store_long_bool(1, 1);
+  swap_req_cb.store_ref_bool(next_step);
+
+  vm::CellBuilder payout_cb;
+  payout_cb.store_long_bool(0xad4eb6f5u, 32);
+  payout_cb.store_long_bool(0, 64);
+  payout_cb.store_ref_bool(vm::CellBuilder().finalize());
+  payout_cb.store_long_bool(0, 4);
+
+  Block *dedust_ext = make_call(0x61ee542du, 1, vm::CellBuilder().finalize());
+  Block *dedust_req = make_call(0xea06185du, 0, swap_req_cb.finalize());
+  Block *dedust_payout = make_call(0xad4eb6f5u, 2, payout_cb.finalize());
+  Value dedust_consumed = Value::make_list({Value::make_block(dedust_ext), Value::make_block(dedust_payout)});
+
+  auto run_dedust = [&](int drop_pool_idx, Value &out_val, int &passes, bool &threw) {
+    TieredLookupSource src(nullptr, [&, drop_pool_idx](const std::string &kind, const std::vector<Value> &args) -> Value {
+      if (kind != "dedust_pool" || args.empty()) return Value::null();
+      for (int i = 0; i < kHops; ++i) {
+        if (args[0].str != hex_addr(static_cast<std::uint8_t>(0x10 + i))) continue;
+        if (i == drop_pool_idx) return Value::null();
+        Value a0 = i == 0
+            ? Value::make_dict({{"is_ton", Value::make_bool(true)}, {"address", Value::null()}})
+            : Value::make_dict({{"is_ton", Value::make_bool(false)},
+                                {"address", Value::make_str(hex_addr(static_cast<std::uint8_t>(0x20 + i)))}});
+        Value a1 = Value::make_dict({{"is_ton", Value::make_bool(false)},
+                                     {"address", Value::make_str(hex_addr(static_cast<std::uint8_t>(0x21 + i)))}});
+        return Value::make_dict({{"assets", Value::make_list({std::move(a0), std::move(a1)})}});
+      }
+      return Value::null();
+    });
+    const auto &dedust_fn = host_fns().at("dedust_swap_legs").fn;
+    try {
+      return run_two_phase(
+          [&](BuildEnv &env) -> BuildOutcome {
+            ++passes;
+            EvalResult r = dedust_fn(env, {dedust_consumed, Value::null(), Value::make_block(dedust_req), Value::make_bool(true)});
+            if (r.faulted) return BuildOutcome::rejected(r.message);
+            out_val = std::move(r.value);
+            return BuildOutcome::accepted();
+          },
+          dedust_ext, {}, dedust_consumed, {"dedust_pool"}, src, true);
+    } catch (const LookupNotConverged &) {
+      threw = true;
+      return BuildOutcome::rejected("LookupNotConverged");
+    }
+  };
+
+  int dedust_passes = 0, miss_passes = 0;
+  bool dedust_threw = false, miss_threw = false;
+  Value dedust_out, miss_out;
+  BuildOutcome dedust_res = run_dedust(-1, dedust_out, dedust_passes, dedust_threw);
+  const Value *dedust_dst = dedust_out.field("fallback_destination_asset");
+  check("dex_long_route/dedust_9_hops_converges",
+        !dedust_threw && !dedust_res.is_rejected && dedust_passes == 3 &&
+        dedust_dst != nullptr && dedust_dst->t == VType::Asset &&
+        dedust_dst->str == hex_addr(0x20 + kHops));
+  BuildOutcome miss_res = run_dedust(1, miss_out, miss_passes, miss_threw);
+  check("dex_long_route/dedust_genuine_miss_rejects_cleanly",
+        !miss_threw && miss_res.is_rejected && miss_passes == 3 &&
+        miss_res.reject_reason.find("dedust_pool missing for " + hex_addr(0x11)) != std::string::npos);
+
+  // 2. STON.fi v2 9-hop swap route.
+  auto make_jt = [&](std::int64_t lt, std::uint8_t asset_id, std::uint8_t base_id, bool has_internal) {
+    auto b = std::make_unique<Block>();
+    b->btype = "jetton_transfer";
+    b->min_lt = lt;
+    b->data = Value::make_dict({
+        {"has_internal_transfer", Value::make_bool(has_internal)},
+        {"asset", Value::make_asset_jetton(hex_addr(asset_id))},
+        {"amount", Value::make_amount(td::make_refint(100))},
+        {"sender", Value::make_account_raw(hex_addr(base_id))},
+        {"sender_wallet", Value::make_account_raw(hex_addr(base_id + 1))},
+        {"receiver", Value::make_account_raw(hex_addr(base_id + 2))},
+        {"receiver_wallet", Value::make_account_raw(hex_addr(base_id + 3))},
+    });
+    return b;
+  };
+  auto in_jt = make_jt(1, 0x40, 0x50, true);
+  auto out_jt = make_jt(100, 0x40 + kHops, 0x54, true);
+
+  std::vector<Value> stonfi_consumed_items;
+  Block *first_swap = nullptr;
+  Block *last_pay = nullptr;
+  for (int i = 0; i < kHops; ++i) {
+    const std::uint8_t w = static_cast<std::uint8_t>(0x31 + i);
+    vm::CellBuilder sb;
+    sb.store_long_bool(0, 4);
+    sb.store_long_bool(0, 2);
+    sb.store_long_bool(0, 4);
+    sb.store_long_bool(0, 1);
+    vm::CellBuilder dex;
+    dex.store_long_bool(0, 32);
+    store_addr(dex, w);
+    dex.store_long_bool(0, 2);
+    dex.store_long_bool(0, 2);
+    dex.store_long_bool(0, 64);
+    dex.store_ref_bool(sb.finalize());
+    vm::CellBuilder sw;
+    sw.store_long_bool(0x6664de2au, 32);
+    sw.store_long_bool(0, 64);
+    sw.store_long_bool(0, 2);
+    sw.store_long_bool(0, 4);
+    sw.store_long_bool(0, 4);
+    sw.store_ref_bool(dex.finalize());
+
+    vm::CellBuilder info;
+    info.store_long_bool(0, 4);
+    info.store_long_bool(1, 4);
+    info.store_long_bool(100, 8);
+    store_addr(info, w);
+    info.store_long_bool(0, 4);
+    info.store_long_bool(0, 2);
+    vm::CellBuilder pt;
+    pt.store_long_bool(0x657b54f5u, 32);
+    pt.store_long_bool(0, 64);
+    pt.store_long_bool(0, 2);
+    pt.store_long_bool(0, 2);
+    pt.store_long_bool(0, 2);
+    pt.store_long_bool(0xc64370e5u, 32);
+    pt.store_long_bool(0, 1);
+    pt.store_ref_bool(info.finalize());
+
+    Block *sw_blk = make_call(0x6664de2au, 10 + i * 2, sw.finalize());
+    Block *pt_blk = make_call(0x657b54f5u, 11 + i * 2, pt.finalize());
+    sw_blk->next_blocks.push_back(pt_blk);
+    if (i == 0) {
+      sw_blk->previous_block = in_jt.get();
+      first_swap = sw_blk;
+    }
+    last_pay = pt_blk;
+    stonfi_consumed_items.push_back(Value::make_block(sw_blk));
+    stonfi_consumed_items.push_back(Value::make_block(pt_blk));
+  }
+  out_jt->previous_block = last_pay;
+  stonfi_consumed_items.push_back(Value::make_block(out_jt.get()));
+  Value stonfi_consumed = Value::make_list(std::move(stonfi_consumed_items));
+
+  TieredLookupSource stonfi_src(nullptr, [&](const std::string &kind, const std::vector<Value> &args) -> Value {
+    if (kind != "jetton_wallet" || args.empty()) return Value::null();
+    for (int i = 0; i < kHops; ++i) {
+      if (args[0].str == hex_addr(static_cast<std::uint8_t>(0x31 + i))) {
+        return Value::make_dict({{"jetton", Value::make_str(hex_addr(static_cast<std::uint8_t>(0x41 + i)))}});
+      }
+    }
+    return Value::null();
+  });
+
+  const auto &stonfi_fn = host_fns().at("stonfi_v2_swap_data").fn;
+  int stonfi_passes = 0;
+  Value stonfi_out;
+  bool stonfi_threw = false;
+  BuildOutcome stonfi_res;
+  try {
+    stonfi_res = run_two_phase(
+        [&](BuildEnv &env) -> BuildOutcome {
+          ++stonfi_passes;
+          EvalResult r = stonfi_fn(env, {stonfi_consumed});
+          if (r.faulted) return BuildOutcome::rejected(r.message);
+          stonfi_out = std::move(r.value);
+          return BuildOutcome::accepted();
+        },
+        first_swap, {}, stonfi_consumed, {"jetton_wallet"}, stonfi_src, true);
+  } catch (const LookupNotConverged &) {
+    stonfi_threw = true;
+  }
+  const Value *peer_swaps = stonfi_out.field("peer_swaps");
+  check("dex_long_route/stonfi_v2_9_hops_converges",
+        !stonfi_threw && !stonfi_res.is_rejected && stonfi_passes == 3 &&
+        peer_swaps != nullptr && peer_swaps->t == VType::List &&
+        peer_swaps->items != nullptr && peer_swaps->items->size() == kHops);
+}
+
 // Startup is fatal on a skipped matcher, so the compiled-in table must have none:
 // a skip means a host name the engine does not provide.
 void test_engine_prep_has_no_skips() {
@@ -1032,6 +1263,7 @@ int run_classify_core_test() {
   test_tier2_uncovered_workchain_miss_preserves_trace();
   test_tier2_telemint_lookup_for_trace_reference_without_transaction();
   test_fixed_sale_cancel_bounce_not_absorbed();
+  test_dex_long_route_lookup_converges();
   test_engine_prep_has_no_skips();
   std::printf("CLASSIFY-CORE-TEST %s\n", g_fail == 0 ? "ALL PASS" : "FAILURES");
   return g_fail == 0 ? 0 : 1;

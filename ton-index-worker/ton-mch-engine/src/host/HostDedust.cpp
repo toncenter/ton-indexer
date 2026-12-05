@@ -34,11 +34,17 @@ constexpr std::uint32_t kDedustPayout = 0x474f86cf;
 // Walk the fallback step list to the requested destination asset.
 EvalResult dedust_seq_destination(BuildEnv &env, const std::vector<std::string> &steps,
                                   const Value &seed) {
-  Value prev = seed;
+  // Query all route pools upfront so the collecting pass gathers every key in one round.
+  std::vector<Value> pools;
+  pools.reserve(steps.size());
   for (const std::string &step : steps) {
-    Value pool = env.lookups->get("dedust_pool", std::vector<Value>{Value::make_str(step)});
+    pools.push_back(env.lookups->get("dedust_pool", std::vector<Value>{Value::make_str(step)}));
+  }
+  Value prev = seed;
+  for (std::size_t i = 0; i < steps.size(); ++i) {
+    const Value &pool = pools[i];
     if (pool.is_null()) {
-      return rt_fault("dedust_pool missing for " + step);
+      return rt_fault("dedust_pool missing for " + steps[i]);
     }
     const Value *assets = pool.field("assets");
     if (assets == nullptr || assets->t != VType::List) {
