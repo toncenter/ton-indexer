@@ -4,7 +4,7 @@
 
 #include "TieredLookupSource.h"  // Value, schema::*, AllShardStates via IndexData.h
 
-#include "smc-interfaces/FetchAccountFromShard.h"  // AllShardStates, lookup_account
+#include "smc-interfaces/FetchAccountFromShard.h"  // AllShardStates, try_lookup_account
 #include "smc-interfaces/NftSaleV4.h"
 #include "smc-interfaces/Telemint.h"
 

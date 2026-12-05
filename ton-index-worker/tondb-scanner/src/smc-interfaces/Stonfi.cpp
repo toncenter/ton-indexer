@@ -20,10 +20,10 @@ td::Result<block::StdAddress> wallet_master(const block::StdAddress& wallet, con
     return td::Status::Error(PSLICE() << "Pool wallet: " << account_result.error().message());
   }
   auto account = account_result.move_as_ok();
-  if (!account || account->code.is_null() || account->data.is_null()) {
+  if (account.code.is_null() || account.data.is_null()) {
     return td::Status::Error("Pool wallet not active");
   }
-  auto wallet_data = JettonWalletDetectorR::detect(wallet, account->code, account->data, shard_states, config);
+  auto wallet_data = JettonWalletDetectorR::detect(wallet, account.code, account.data, shard_states, config);
   if (wallet_data.is_error()) {
     return td::Status::Error(PSLICE() << "Pool wallet: " << wallet_data.error().message());
   }
@@ -166,10 +166,10 @@ td::Status StonfiPoolDetector::verify_identity(const block::StdAddress& address,
     return td::Status::Error("Router is not an official STON.fi router");
   }
   TRY_RESULT(router, lookup_account(shard_states, data.router));
-  if (!router || router->code.is_null() || router->data.is_null()) {
+  if (router.code.is_null() || router.data.is_null()) {
     return td::Status::Error("Router account not found");
   }
-  TRY_RESULT(derived, execute_smc_method<1>(data.router, router->code, router->data, config, "get_pool_address",
+  TRY_RESULT(derived, execute_smc_method<1>(data.router, router.code, router.data, config, "get_pool_address",
                                             {vm::StackEntry(data.wallet_0), vm::StackEntry(data.wallet_1)},
                                             {T::t_slice}));
   TRY_RESULT(derived_address, convert::to_std_address(derived[0].as_slice()));

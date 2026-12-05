@@ -449,10 +449,10 @@ services:
         PUBLICATION=ton_hot_to_cold_pub
         SUBSCRIPTION=ton_hot_to_cold_sub
         SUBSCRIPTION_SLOT=ton_hot_to_cold
-        TABLES="blocks shard_state transactions messages jetton_transfers jetton_burns nft_transfers traces actions action_accounts nominator_pool_events nominator_pool_validator_events validator_events"
-        TABLES_CSV="blocks, shard_state, transactions, messages, jetton_transfers, jetton_burns, nft_transfers, traces, actions, action_accounts, nominator_pool_events, nominator_pool_validator_events, validator_events"
-        TABLES_VALUES="('blocks'),('shard_state'),('transactions'),('messages'),('jetton_transfers'),('jetton_burns'),('nft_transfers'),('traces'),('actions'),('action_accounts'),('nominator_pool_events'),('nominator_pool_validator_events'),('validator_events')"
-        REQUIRED_TABLES=13
+        HISTORY_TABLES=(jetton_wallet_states nft_item_states validator_round_results)
+        TABLES=(blocks shard_state transactions messages jetton_transfers jetton_burns nft_transfers traces actions action_accounts nominator_pool_events nominator_pool_validator_events validator_events "$${HISTORY_TABLES[@]}")
+        TABLES_CSV="$$(IFS=,; echo "$${TABLES[*]}")"
+        REQUIRED_TABLES=$${#TABLES[@]}
 
         psql_hot() {
           PGPASSWORD="$${POSTGRES_SUPERUSER_PASSWORD}" psql -v ON_ERROR_STOP=1 \
@@ -477,11 +477,9 @@ services:
 
         existing_table_count() {
           local side="$$1"
-          if [ "$${side}" = "hot" ]; then
-            psql_hot -Atc "SELECT count(*) FROM (VALUES $${TABLES_VALUES}) AS t(name) WHERE to_regclass('public.' || name) IS NOT NULL;"
-          else
-            psql_cold -Atc "SELECT count(*) FROM (VALUES $${TABLES_VALUES}) AS t(name) WHERE to_regclass('public.' || name) IS NOT NULL;"
-          fi
+          psql_$$side -Atc "SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace
+            AND relname = ANY(string_to_array('$${TABLES_CSV}', ','))
+            AND (relname NOT IN ('jetton_wallet_states', 'nft_item_states') OR relkind = 'p');"
         }
 
         wait_for_schemas() {
@@ -519,6 +517,29 @@ services:
           fi
         }
 
+        check_initial_data() {
+          local sub tracked table populated
+          sub="$$(psql_cold -Atc "SELECT oid FROM pg_subscription WHERE subname = '$${SUBSCRIPTION}'
+            AND subdbid = (SELECT oid FROM pg_database WHERE datname = current_database());")" || return 1
+          if [ -n "$$sub" ]; then
+            tracked="$$(psql_cold -Atc "SELECT count(*) FROM pg_subscription_rel
+              WHERE srsubid = $$sub AND srrelid IN ('public.jetton_wallet_states'::regclass,
+                'public.nft_item_states'::regclass, 'public.validator_round_results'::regclass);")" || return 1
+            if [ "$$tracked" != "$${#HISTORY_TABLES[@]}" ]; then
+              echo "Existing subscription requires history reconciliation before REFRESH; see hot-cold.md (1.3.3)."
+              return 1
+            fi
+          else
+            for table in "$${TABLES[@]}"; do
+              populated="$$(psql_cold -Atc "SELECT EXISTS (SELECT FROM public.$$table LIMIT 1);")" || return 1
+              if [ "$$populated" = "t" ]; then
+                echo "Initial copy into nonempty cold table $$table refused; see hot-cold.md."
+                return 1
+              fi
+            done
+          fi
+        }
+
         configure_hot_publication() {
           psql_hot -v repl_password="$${LOGICAL_REPLICATION_PASSWORD}" <<SQL
         SELECT format('CREATE ROLE $${REPLICATION_USER} WITH LOGIN REPLICATION PASSWORD %L', :'repl_password')
@@ -537,7 +558,8 @@ services:
         }
 
         configure_cold_subscription() {
-          subscription_exists="$$(psql_cold -Atc "SELECT 1 FROM pg_subscription WHERE subname = '$${SUBSCRIPTION}';")"
+          subscription_exists="$$(psql_cold -Atc "SELECT 1 FROM pg_subscription WHERE subname = '$${SUBSCRIPTION}'
+            AND subdbid = (SELECT oid FROM pg_database WHERE datname = current_database());")"
           if [ "$${subscription_exists}" = "1" ]; then
             psql_cold <<SQL
         ALTER SUBSCRIPTION $${SUBSCRIPTION} ENABLE;
@@ -561,6 +583,10 @@ services:
 
           configure_hot_slots_guard || true
           wait_for_schemas
+          if ! check_initial_data; then
+            sleep 30
+            continue
+          fi
           configure_hot_publication
           configure_cold_subscription
 

@@ -19,6 +19,7 @@
 #include "ReplayRun.h"
 #include "TracePayloadBuffer.h"
 #include "ClassifyWorker.h"
+#include "smc-interfaces/ParentAccountCache.h"
 
 using Detector = InterfacesDetector<JettonWalletDetectorR, JettonMasterDetectorR,
                                       NftItemDetectorR, NftCollectionDetectorR,
@@ -27,10 +28,19 @@ using Detector = InterfacesDetector<JettonWalletDetectorR, JettonMasterDetectorR
                                       NominatorPoolContract, TelemintContract>;
 
 class IndexScheduler: public td::actor::Actor {
+  friend class IndexSchedulerRetryTest;
 private:
   std::deque<std::uint32_t> queued_seqnos_;
   std::set<std::uint32_t> processing_seqnos_;
-  std::set<std::uint32_t> inserting_seqnos_;
+  // TraceAssembler has consumed these blocks. Keep the stage input until the
+  // final insert acknowledgment (or an intentional archive skip).
+  struct AssembledSeqno {
+    ParsedBlockPtr block;
+    std::shared_ptr<const ParentAccountView> parent_view;
+    unsigned retry_delay_seconds{1};
+    bool retrying_insert{false};
+  };
+  std::unordered_map<std::uint32_t, AssembledSeqno> assembled_seqnos_;
   std::set<std::uint32_t> indexed_seqnos_;
   std::unordered_set<std::uint32_t> skip_insert_seqnos_;
 
@@ -44,6 +54,8 @@ private:
   td::Promise<mch::RunReport> run_done_;
   mch::RunReport run_report_;
   std::map<std::uint32_t, mch::BlockClassification> block_results_;
+  std::uint32_t next_classify_seqno_{0};
+  std::set<std::uint32_t> ready_to_classify_;
   std::uint64_t suppressed_{0};
   std::uint64_t jobs_dispatched_{0};
   std::uint64_t jobs_done_{0};
@@ -61,6 +73,7 @@ private:
   std::optional<mch::TracePayloadBuffer> payload_buffer_;
   std::map<mch::TraceOutcome, std::uint64_t> classify_outcomes_;
   mch::ClassifyStats classify_stats_;
+  std::shared_ptr<ParentAccountCache> parents_ = std::make_shared<ParentAccountCache>();
   std::shared_ptr<td::Destructor> watcher_;
 
   std::string working_dir_;
@@ -77,6 +90,7 @@ private:
   std::int32_t read_from_seqno_{0};
   std::int32_t to_seqno_{0};
   bool force_index_{false};
+  bool collect_gramstat_{false};
   std::uint32_t prewarm_count_{50};
   bool is_in_sync_{false};
   std::uint32_t last_indexed_block_utime_{0};
@@ -113,13 +127,14 @@ public:
       td::actor::ActorId<ParseManager> parse_manager, std::string working_dir, std::int32_t from_seqno = 0, std::int32_t to_seqno = 0, bool force_index = false,
       std::uint32_t max_active_tasks = 32, QueueState max_queue = QueueState{30000, 30000, 500000, 500000}, std::int32_t stats_timeout = 10,
       std::shared_ptr<td::Destructor> watcher = nullptr, std::uint32_t prewarm_count = 50, std::string db_event_fifo_path = {},
+      bool collect_gramstat = false,
       std::optional<mch::ReplayRun> run = std::nullopt, std::shared_ptr<const mch::MchEnginePrep> prep = nullptr,
       td::Promise<mch::RunReport> run_done = {})
     : db_scanner_(db_scanner), insert_manager_(insert_manager), parse_manager_(parse_manager),
       run_(std::move(run)), prep_(std::move(prep)), run_done_(std::move(run_done)), working_dir_(std::move(working_dir)),
-      from_seqno_(from_seqno), to_seqno_(to_seqno), force_index_(force_index), max_active_tasks_(max_active_tasks),
-      prewarm_count_(prewarm_count), max_queue_(std::move(max_queue)), stats_timeout_(stats_timeout), watcher_(watcher),
-      db_event_fifo_path_(std::move(db_event_fifo_path)) {
+      from_seqno_(from_seqno), to_seqno_(to_seqno), force_index_(force_index), collect_gramstat_(collect_gramstat),
+      max_active_tasks_(max_active_tasks), prewarm_count_(prewarm_count), max_queue_(std::move(max_queue)),
+      stats_timeout_(stats_timeout), watcher_(watcher), db_event_fifo_path_(std::move(db_event_fifo_path)) {
         CHECK((!run_ || !is_bounded_archive_range()) && "ReplayRun and bounded archive mode are mutually exclusive");
         CHECK(static_cast<bool>(run_) == static_cast<bool>(prep_));
         if (run_) {
@@ -147,13 +162,24 @@ private:
   void reschedule_seqno(std::uint32_t mc_seqno, bool silent = false);
   void seqno_fetched(std::uint32_t mc_seqno, schema::MasterchainBlockDataState block_data_state);
   void seqno_parsed(std::uint32_t mc_seqno, ParsedBlockPtr parsed_block);
-  void seqno_interfaces_processed(std::uint32_t mc_seqno, ParsedBlockPtr parsed_block);
   void seqno_traces_assembled(std::uint32_t mc_seqno, ParsedBlockPtr parsed_block);
+  using AssembledStage = void (IndexScheduler::*)(std::uint32_t);
+  td::Promise<ParsedBlockPtr> detector_promise(std::uint32_t mc_seqno, AssembledStage stage,
+                                              AssembledStage next, const char* error_type);
+  void detect_interfaces(std::uint32_t mc_seqno);
+  void collect_token_history(std::uint32_t mc_seqno);
+  void drain_classify_queue();
+  void classify_seqno(std::uint32_t mc_seqno);
   void seqno_trace_classified(std::uint32_t mc_seqno, schema::Trace original, td::Result<mch::TraceClassificationResult> result,
                               td::Promise<td::Unit> promise);
-  void seqno_classified(std::uint32_t mc_seqno, ParsedBlockPtr parsed_block, td::Result<td::Unit> result);
+  void seqno_classified(std::uint32_t mc_seqno, td::Result<td::Unit> result);
   void abort_classification(std::uint32_t mc_seqno, td::Status error);
-  void seqno_actions_processed(std::uint32_t mc_seqno, ParsedBlockPtr parsed_block);
+  void detect_actions(std::uint32_t mc_seqno);
+  void seqno_actions_processed(std::uint32_t mc_seqno);
+  void collect_gramstat(std::uint32_t mc_seqno);
+  void insert_seqno(std::uint32_t mc_seqno);
+  void stage_failed(std::uint32_t mc_seqno, AssembledStage stage, std::string error_type, td::Status error);
+  void retry_stage(std::uint32_t mc_seqno, AssembledStage stage);
   void seqno_queued_to_insert(std::uint32_t mc_seqno, QueueState status);
   void set_seqno_otel_attribute(std::uint32_t mc_seqno, const std::string& key,
                                 const OtelStageSpan::AttributeValue& value, bool include_stage = true);

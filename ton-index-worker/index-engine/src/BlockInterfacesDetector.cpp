@@ -1,49 +1,19 @@
 #include "BlockInterfacesDetector.h"
 #include <td/actor/MultiPromise.h>
 #include "Statistics.h"
+#include "AccountStateHistory.h"
+#include "smc-interfaces/AccountLookupContext.h"
 
 // class methods
 void BlockInterfaceProcessor::start_up() {
   timer_.resume();
-  const bool dex_snapshots = dex_snapshots_enabled();
-  std::unordered_map<block::StdAddress, schema::AccountState>
-      account_states_to_detect;
-  std::unordered_map<block::StdAddress, const schema::AccountState *> latest_states;
-  for (const auto &account_state : block_->account_states_) {
-    interfaces_.try_emplace(account_state.account);
-    if (dex_snapshots) {
-      auto &latest = latest_states[account_state.account];
-      if (latest == nullptr || account_state.last_trans_lt > latest->last_trans_lt) {
-        latest = &account_state;
-      }
-    }
-    if (!account_state.code_hash || !account_state.data_hash) {
-      continue;
-    }
-    auto existing = account_states_to_detect.find(account_state.account);
-    if (existing == account_states_to_detect.end() ||
-        account_state.last_trans_lt > existing->second.last_trans_lt) {
-      account_states_to_detect[account_state.account] = account_state;
-
-      // check if need to parse contract methods
-      if (account_state.code.not_null()) {
-        auto code_hash = account_state.code_hash.value();
-        if (contract_methods_.find(code_hash) == contract_methods_.end()) {
-          auto methods_result = parse_contract_methods(account_state.code);
-          if (methods_result.is_ok()) {
-            for (auto method_id : methods_result.move_as_ok()) {
-              contract_methods_.emplace(code_hash, method_id);
-            }
-          }
-        }
-      }
-    }
-  }
+  const auto account_states_to_detect = account_history::final_states(*block_);
 
   std::vector<td::Ref<vm::Cell>> shard_states;
   for (const auto &shard_state : block_->mc_block_.shard_blocks_) {
     shard_states.push_back(shard_state.block_state);
   }
+  auto lookup = std::make_shared<AccountLookupContext>(shard_states, parents_, parent_view_, block_->cell_db_reader_);
 
   auto P = td::PromiseCreator::lambda(
       [&, SelfId = actor_id(this)](td::Result<td::Unit> res) mutable {
@@ -55,41 +25,52 @@ void BlockInterfaceProcessor::start_up() {
   auto ig = mp.init_guard();
   ig.add_promise(std::move(P));
 
-  // A known pool whose new state has no pool code ends here; one whose pool code fails detection ends in
-  // process_address_interfaces.
-  for (const auto &[address, account_state] : latest_states) {
-    const bool has_code = account_state->code_hash.has_value() && account_state->code.not_null();
-    if (has_code && dex_constants::is_pool_code_hash(account_state->code_hash.value().to_hex())) {
+  for (const auto &[_, state] : account_states_to_detect) {
+    const auto& account_state = *state;
+    if (dex_snapshots_enabled() && (!account_state.code_hash || account_state.code.is_null() ||
+        !dex_constants::is_pool_code_hash(account_state.code_hash->to_hex()))) {
+      if (auto gone = make_dex_pool_removal(account_state.account, account_state.code_hash.value_or(td::Bits256::zero()),
+                                            account_state.last_trans_lt)) {
+        dex_pool_snapshots_.push_back(std::move(*gone));
+        dex_removed_.insert(account_state.account);
+      }
+    }
+    // Select the final state BEFORE filtering: a later destruction/freeze must
+    // supersede an earlier active state from another shard block in this MC.
+    interfaces_[account_state.account] = {};
+    if (!account_state.code_hash || !account_state.data_hash ||
+        account_state.code.is_null() || account_state.data.is_null()) {
       continue;
     }
-    auto gone = make_dex_pool_removal(address,
-                              account_state->code_hash.value_or(td::Bits256::zero()), account_state->last_trans_lt);
-    if (gone) {
-      dex_pool_snapshots_.push_back(std::move(*gone));
-      dex_removed_.insert(address);
+    auto code_hash = account_state.code_hash.value();
+    if (contract_methods_.find(code_hash) == contract_methods_.end()) {
+      auto methods_result = parse_contract_methods(account_state.code, block_->mc_block_.config_.get());
+      if (methods_result.is_ok()) {
+        for (auto method_id : methods_result.move_as_ok()) {
+          contract_methods_.emplace(code_hash, method_id);
+        }
+      }
     }
-  }
-  for (const auto &[_, account_state] : account_states_to_detect) {
-    if (account_state.code.is_null()) {
-      continue;
-    }
-    td::actor::create_actor<FullDetector>("InterfacesDetector", account_state.account, account_state.code, account_state.data, shard_states, block_->mc_block_.config_, 
-                td::PromiseCreator::lambda([SelfId = actor_id(this), account_state, promise = ig.get_promise()](td::Result<std::vector<typename FullDetector::DetectedInterface>> interfaces) mutable {
+    auto token_detection = std::make_shared<TokenDetectionStatus>();
+    td::actor::create_actor<FullDetector>("InterfacesDetector", account_state.account, account_state.code, account_state.data, shard_states, block_->mc_block_.config_,
+                td::PromiseCreator::lambda([SelfId = actor_id(this), account_state, token_detection, promise = ig.get_promise()](td::Result<std::vector<typename FullDetector::DetectedInterface>> interfaces) mutable {
                     if (interfaces.is_error()) {
                         promise.set_error(interfaces.move_as_error());
                         return;
                     }
                     auto detected_interfaces = interfaces.move_as_ok();
                     td::actor::send_closure(SelfId, &BlockInterfaceProcessor::process_address_interfaces, account_state.account, std::move(detected_interfaces), 
-                                            account_state.code_hash.value(), account_state.data_hash.value(), account_state.last_trans_lt, account_state.timestamp, std::move(promise));
-            })).release();
+                                            account_state.code_hash.value(), account_state.data_hash.value(), account_state.last_trans_lt,
+                                            account_state.timestamp, *token_detection, std::move(promise));
+            }), token_detection, DetectionOptions{true, lookup}).release();
   }
 }
 void BlockInterfaceProcessor::process_address_interfaces(
     block::StdAddress address,
     std::vector<FullDetector::DetectedInterface> interfaces,
     td::Bits256 code_hash, td::Bits256 data_hash, uint64_t last_trans_lt,
-    uint32_t last_trans_now, td::Promise<td::Unit> promise) {
+    uint32_t last_trans_now, TokenDetectionStatus token_detection, td::Promise<td::Unit> promise) {
+  token_detection_[address] = token_detection;
   const bool dex_snapshots = dex_snapshots_enabled();
   bool pool_detected = false;
   for (auto &interface : interfaces) {
@@ -365,6 +346,7 @@ void BlockInterfaceProcessor::finish(td::Result<td::Unit> status) {
     promise_.set_error(status.move_as_error_prefix("Failed to detect interfaces: "));
   } else {
     block_->account_interfaces_ = std::move(interfaces_);
+    block_->token_detection_ = std::move(token_detection_);
     block_->contract_methods_ = std::move(contract_methods_);
     block_->dex_pool_snapshots_ = std::move(dex_pool_snapshots_);
     promise_.set_result(std::move(block_));

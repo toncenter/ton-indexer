@@ -43,7 +43,7 @@ CelldbTier2Lookup::CelldbTier2Lookup(const AllShardStates *shard_states,
     , config_(std::move(config))
     // Capture the states pointer so the source survives moving this object.
     , account_source_([states = shard_states](const block::StdAddress &a) {
-      return lookup_account(*states, a);
+      return try_lookup_account(*states, a);
     })
     , telemint_detector_(std::move(telemint_detector)) {
 }

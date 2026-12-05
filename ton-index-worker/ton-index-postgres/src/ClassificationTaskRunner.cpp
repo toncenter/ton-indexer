@@ -213,7 +213,7 @@ void ClassificationTaskRunner::oldest_received(td::Result<ton::BlockSeqno> oldes
     scheduler_ = td::actor::create_actor<IndexScheduler>(
         "taskrun-" + std::to_string(run.from) + "-" + std::to_string(run.to), scanner_,
         td::actor::ActorId<InsertManagerInterface>{}, parser_, run_dir_, 0, 0, false, 32,
-        QueueState{30000, 30000, 500000, 500000}, 10, nullptr, 0, std::string{},
+        QueueState{30000, 30000, 500000, 500000}, 10, nullptr, 0, std::string{}, false,
         std::optional<mch::ReplayRun>{std::move(plan.run)}, prep_, std::move(promise));
     ++runs_;
     td::actor::send_closure(scheduler_, &IndexScheduler::run);

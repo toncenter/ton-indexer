@@ -22,6 +22,7 @@ namespace {
 struct TableSpec {
   std::string_view name;
   std::string_view partition_key;
+  bool align_range_end = false;
 };
 
 struct PartitionRange {
@@ -37,7 +38,7 @@ struct PartitionToDrop {
 constexpr int partition_manager_lock_namespace = 0x544f4e;  // "TON"
 constexpr int partition_manager_lock_id = 0x50415254;        // "PART"
 
-constexpr std::array<TableSpec, 13> create_order{{
+constexpr std::array<TableSpec, 15> create_order{{
     {"blocks", "mc_block_seqno"},
     {"shard_state", "mc_seqno"},
     {"transactions", "mc_block_seqno"},
@@ -48,12 +49,14 @@ constexpr std::array<TableSpec, 13> create_order{{
     {"nominator_pool_events", "mc_seqno"},
     {"nominator_pool_validator_events", "mc_seqno"},
     {"validator_events", "mc_seqno"},
+    {"jetton_wallet_states", "mc_seqno", true},
+    {"nft_item_states", "mc_seqno", true},
     {"traces", "mc_seqno_end"},
     {"actions", "trace_mc_seqno_end"},
     {"action_accounts", "trace_mc_seqno_end"},
 }};
 
-constexpr std::array<TableSpec, 13> drop_order{{
+constexpr std::array<TableSpec, 15> drop_order{{
     {"blocks", "mc_block_seqno"},
     {"shard_state", "mc_seqno"},
     {"transactions", "mc_block_seqno"},
@@ -64,6 +67,8 @@ constexpr std::array<TableSpec, 13> drop_order{{
     {"nominator_pool_events", "mc_seqno"},
     {"nominator_pool_validator_events", "mc_seqno"},
     {"validator_events", "mc_seqno"},
+    {"jetton_wallet_states", "mc_seqno"},
+    {"nft_item_states", "mc_seqno"},
     {"traces", "mc_seqno_end"},
     {"actions", "trace_mc_seqno_end"},
     {"action_accounts", "trace_mc_seqno_end"},
@@ -268,7 +273,9 @@ void PartitionManagerPostgres::ensure_partitions(pqxx::connection& c, std::uint3
       if (std::numeric_limits<std::uint64_t>::max() - start < partition_size) {
         break;
       }
-      const auto end = start + partition_size;
+      // A converted 1.3.2 heap ends at max(mc_seqno)+1, possibly mid-window.
+      // Fill the rest of that window, even if the next full one already exists.
+      const auto end = start + partition_size - (table.align_range_end ? start % partition_size : 0);
       const auto name = partition_name(table.name, start, end);
       if (existing.count(name) != 0) {
         start = end;

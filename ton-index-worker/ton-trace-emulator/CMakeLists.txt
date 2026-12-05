@@ -67,6 +67,7 @@ target_link_libraries(
         tondb-scanner
         ton-observability
         overlay
+        quic
         emulator_static
 )
 target_compile_features(ton-trace-emulator-core PRIVATE cxx_std_20)

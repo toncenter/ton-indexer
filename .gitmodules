@@ -1,6 +1,6 @@
 [submodule "external/ton"]
 	path = ton-index-worker/external/ton
-	url = https://github.com/dungeon-master-666/ton
+	url = https://github.com/dungeon-master-666/ton.git
 	branch = ton-indexer
 [submodule "external/libpqxx"]
 	path = ton-index-worker/external/libpqxx
