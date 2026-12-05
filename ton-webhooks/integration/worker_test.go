@@ -316,6 +316,9 @@ func TestWorkerHTTPThenCrashReplaysPendingWithoutSource(t *testing.T) {
 	if !bytes.Equal(stored, first.Body) {
 		t.Fatal("HTTP bytes differ from committed pending")
 	}
+	// The outcome of the first request is unknown, so its reservation stays
+	// open and the next worker waits for it. Let those 15 seconds pass.
+	f.exec(t, "update delivery_log set reserved_until=clock_timestamp()-interval '1 second' where subscription_id=$1::uuid and completed_at is null", created.ID)
 	reader.offline.Store(true)
 	opens := reader.opens.Load()
 	w = &worker.Worker{Store: f.s, Reader: reader, Sender: sender, Network: domain.Mainnet, ID: "after-crash", Enabled: func() bool { return true }}

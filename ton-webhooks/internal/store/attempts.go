@@ -38,7 +38,7 @@ func (s *Postgres) ReserveAttempt(ctx context.Context, g Guard, deliveryID strin
 		return out, ErrStale
 	}
 	var due bool
-	err = tx.QueryRow(ctx, `select (p.next_attempt_at is null or p.next_attempt_at<=clock_timestamp()) and not exists(select 1 from subscription_tests t where t.subscription_id=p.subscription_id and t.reserved_until>clock_timestamp()) and not exists(select 1 from delivery_log l where l.subscription_id=p.subscription_id and l.webhook_id=p.webhook_id and l.lease_token=$2 and l.completed_at is null and l.reserved_until>clock_timestamp()) from pending_batches p where p.subscription_id=$1::uuid`, r.ID, g.LeaseToken).Scan(&due)
+	err = tx.QueryRow(ctx, `select (p.next_attempt_at is null or p.next_attempt_at<=clock_timestamp()) and not exists(select 1 from subscription_tests t where t.subscription_id=p.subscription_id and t.reserved_until>clock_timestamp()) and not exists(select 1 from delivery_log l where l.subscription_id=p.subscription_id and l.webhook_id=p.webhook_id and l.completed_at is null and l.reserved_until>clock_timestamp()) from pending_batches p where p.subscription_id=$1::uuid`, r.ID).Scan(&due)
 	if err != nil {
 		return out, err
 	}

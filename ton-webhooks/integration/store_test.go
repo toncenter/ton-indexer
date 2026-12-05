@@ -437,6 +437,12 @@ func TestStoreLeaseFencingAndRetryBytes(t *testing.T) {
 		t.Fatal(claims)
 	}
 	newer := claims[0].Guard
+	// The request of the previous holder may still be on the wire: the new
+	// holder waits for that attempt instead of sending a concurrent copy.
+	if _, err = f.s.ReserveAttempt(f.ctx, newer, p.DeliveryID); !errors.Is(err, store.ErrNotDue) {
+		t.Fatal("reserved over an open attempt of the previous lease", err)
+	}
+	// Its late result is only logged, and that ends the wait.
 	if err = f.s.ApplyResult(f.ctx, g, first.ID, store.Result{StatusCode: 200}); !errors.Is(err, store.ErrStale) {
 		t.Fatal(err)
 	}
@@ -670,6 +676,36 @@ func TestStoreFailureCycleAndRetention(t *testing.T) {
 	storeOK(t, f.pool.QueryRow(f.ctx, "select response_excerpt from delivery_log where id=$1::bigint", 1).Scan(&excerpt))
 	if len(excerpt) > 512 || strings.ContainsRune(excerpt, 0) {
 		t.Fatal("unsafe excerpt")
+	}
+}
+
+func TestStoreRetentionLeavesLeasedSubscriptionToItsWorker(t *testing.T) {
+	f := newServiceFixture(t)
+	c := f.create(t, "leased")
+	f.active(t, c)
+	idle := f.create(t, "idle")
+	_, err := f.s.Resume(f.ctx, ref(idle))
+	storeOK(t, err)
+	f.exec(t, "update leases set worker_id=null,lease_until=null where subscription_id=$1::uuid", idle.ID)
+	sweep := func() {
+		t.Helper()
+		_, err := f.s.CheckRetention(f.ctx, domain.Mainnet, 1000000, 1000001, 0, "")
+		storeOK(t, err)
+	}
+	// The saved cursor of both is behind the hot boundary. The worker of the
+	// leased one may have scanned further in memory; nobody reads the other.
+	sweep()
+	if f.get(t, c).Status != "active" || f.get(t, idle).Status != "expired" {
+		t.Fatal("retention with a live lease", f.get(t, c).Status, f.get(t, idle).Status)
+	}
+	f.exec(t, "update leases set lease_until=clock_timestamp()-interval '1 second' where subscription_id=$1::uuid", c.ID)
+	sweep()
+	after := f.get(t, c)
+	if after.Status != "expired" || after.StatusReason != "history_unavailable" {
+		t.Fatal("expired lease kept the subscription", after)
+	}
+	if f.count(t, "select count(*) from outbox where kind='status_changed' and payload->>'status'='expired'") != 2 {
+		t.Fatal("expiry lost outbox")
 	}
 }
 
@@ -921,7 +957,9 @@ func TestStoreAtomicACKRollbackAndRestart(t *testing.T) {
 	// Re-open the Store with no in-memory state after a lost HTTP/ACK outcome.
 	restarted, err := store.New(f.pool, f.key)
 	storeOK(t, err)
+	// The lease outlives the reservation of the lost attempt: both have ended.
 	f.exec(t, "update leases set lease_until=clock_timestamp()-interval '1 second' where subscription_id=$1::uuid", c.ID)
+	f.exec(t, "update delivery_log set reserved_until=clock_timestamp()-interval '1 second' where subscription_id=$1::uuid and completed_at is null", c.ID)
 	claims, err := restarted.ClaimNetwork(f.ctx, "restart", 1, time.Minute, domain.Mainnet, "")
 	storeOK(t, err)
 	if len(claims) != 1 {

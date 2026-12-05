@@ -11,6 +11,9 @@ import (
 // CheckRetention visits bounded ID windows, including paused and suspended
 // subscriptions. A skipped lock is retried on the next sweep. State is read in
 // a fresh statement after owner/subscription/lease locks, as with worker CAS.
+// A subscription with a live lease is not expired here: its worker may have
+// scanned empty blocks past the saved cursor and not saved them yet. The
+// worker itself expires it when the next block it reads has left hot storage.
 func (s *Postgres) CheckRetention(ctx context.Context, network domain.Network, earliest, head int32, warningBlocks int, after string) (string, error) {
 	if earliest < 0 || head < earliest || warningBlocks < 0 || network != domain.Mainnet && network != domain.Testnet {
 		return "", ErrInvalid
@@ -38,12 +41,13 @@ func (s *Postgres) CheckRetention(ctx context.Context, network domain.Network, e
 	}
 	_, err = tx.Exec(ctx, `with positions as materialized (
  select s.id,s.owner,p.subscription_id is not null as prepared,
+ exists(select 1 from leases l where l.subscription_id=s.id and l.lease_until>clock_timestamp()) as leased,
  (coalesce(p.to_cursor,d.cursor)->>'mc_seqno')::bigint + case when (coalesce(p.to_cursor,d.cursor)->>'block_complete')::boolean then 1 else 0 end as next_mc
  from subscriptions s join delivery_state d on d.subscription_id=s.id left join pending_batches p on p.subscription_id=s.id
  where s.id=any($1::uuid[]) and s.status<>'expired'
  ), expired as (
  update subscriptions s set status='expired',status_reason='history_unavailable',status_changed_at=clock_timestamp(),updated_at=clock_timestamp()
- from positions p where s.id=p.id and not p.prepared and p.next_mc<$2 returning s.id,s.owner
+ from positions p where s.id=p.id and not p.prepared and not p.leased and p.next_mc<$2 returning s.id,s.owner
  ), diagnostics as (
  update delivery_state d set blocked_reason=null,last_error='{"code":"history_unavailable"}'::jsonb,updated_at=clock_timestamp()
  from expired e where d.subscription_id=e.id

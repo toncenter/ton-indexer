@@ -89,6 +89,11 @@ func openSnapshot(ctx context.Context, pool *pgxpool.Pool, network domain.Networ
 		s.bounds.KvrocksHeadMCSeqno = &head
 		s.bounds.HeadMCSeqno = min(s.bounds.HeadMCSeqno, head)
 	}
+	// Kvrocks restored from a backup or filled again can be behind the hot
+	// boundary. Nothing of the hot range is readable until it catches up.
+	if s.bounds.HeadMCSeqno < s.bounds.MinAvailableMCSeqno {
+		return fail(fmt.Errorf("%w: head %d is behind the hot boundary %d", strict.ErrSourceNotReady, s.bounds.HeadMCSeqno, s.bounds.MinAvailableMCSeqno))
+	}
 	return s, nil
 }
 

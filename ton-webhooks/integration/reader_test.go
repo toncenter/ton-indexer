@@ -559,6 +559,15 @@ func TestReaderPinnedKvrocks(t *testing.T) {
 	if p.Status != source.NotReady || p.ScannedThrough != complete(99) {
 		t.Fatal("accepted watermark rollback for empty filter", p)
 	}
+	// The watermark is now behind the hot boundary: nothing is readable.
+	behind := &source.TransactionsReader{Pool: f.pool, Network: domain.Mainnet, KVPool: kvPool(t, url)}
+	session, err := behind.Open(f.ctx, domain.Mainnet, domain.Transactions, source.Limits{MaxRows: 10, MaxDuration: 5 * time.Second})
+	if err == nil {
+		_ = session.Close(f.ctx)
+	}
+	if !errors.Is(err, strict.ErrSourceNotReady) {
+		t.Fatal("accepted a head behind the hot boundary", err)
+	}
 	if err := kv.Del(f.ctx, strict.FinalizedWatermarkKey).Err(); err != nil {
 		t.Fatal(err)
 	}

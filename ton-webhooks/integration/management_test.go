@@ -338,6 +338,12 @@ func TestRetentionAndCleanup(t *testing.T) {
 	storeOK(t, f.s.ApplyResult(f.ctx, g, a.ID, store.Result{StatusCode: 200}))
 	_, err = f.s.CheckRetention(f.ctx, domain.Mainnet, 200, 201, 10, "")
 	storeOK(t, err)
+	if f.get(t, prepared).Status != "active" {
+		t.Fatal("the sweep expired a subscription that a worker holds")
+	}
+	storeOK(t, f.s.Release(f.ctx, g))
+	_, err = f.s.CheckRetention(f.ctx, domain.Mainnet, 200, 201, 10, "")
+	storeOK(t, err)
 	if f.get(t, prepared).Status != "expired" {
 		t.Fatal("next range did not expire after ACK")
 	}
