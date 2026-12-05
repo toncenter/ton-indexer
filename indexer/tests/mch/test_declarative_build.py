@@ -110,6 +110,32 @@ def test_r016_build_statements_without_out(stmts):
     assert "R016_BUILD_NO_OUT" in codes
 
 
+@pytest.mark.parametrize(
+    "stmts",
+    [
+        "out { v: 1 }\nout { v: 2 }",
+        "produces switch {\n  when 1 == 1 => A out { v: 1 }\n  else => B out { v: 2 }\n}\nout { v: 3 }",
+    ],
+)
+def test_r017_multiple_outputs_rejected(stmts):
+    src = _switch_src(stmts) if "produces switch" in stmts else _diag_src(stmts)
+    reg = _switch_registries() if "produces switch" in stmts else _registries()
+    assert "R017_MULTIPLE_OUT" in _codes(src, reg)
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        "opcode TooWide = 0x100000000\nmatcher m { produces A\n op TooWide @x\n out { v: 1 } }\n",
+        "matcher m { produces A\n op 0x100000000 @x\n out { v: 1 } }\n",
+    ],
+)
+def test_p002_opcode_out_of_range(src):
+    with pytest.raises(CompileError) as exc:
+        parse(list(tokenize(src, "t.mch")), "t.mch")
+    assert "P002_OPCODE_OUT_OF_RANGE" in [d.code for d in exc.value.bag.items]
+
+
 def test_declarative_matcher_resolves_clean():
     # Control: the declarative form itself carries no errors.
     src = _diag_src(

@@ -123,8 +123,8 @@ def test_children_block_rule_body_root_rejected():
 
 
 def test_or_inside_recursive_rule_compiles():
-    """`rule r = or { op A @a ; maybe $r }` lowers without error."""
-    src = """
+    """`rule r = or { op A @a ; maybe $r }` rejects bare self-ref; trailing self-ref in children set compiles without `any`."""
+    bad_src = """
     opcode A = 0x1
 
     rule r = or { op A @a ; maybe $r }
@@ -137,5 +137,25 @@ def test_or_inside_recursive_rule_compiles():
     }
     """
     reg = _registries_with({"A": 0x1}, "MB")
-    compiled = compile_text(src, "test.mch", reg)
+    assert "C001_RECURSION_SHAPE_UNSUPPORTED" in _error_codes(bad_src, reg)
+
+    good_src = """
+    opcode A = 0x1
+    opcode B = 0x2
+    opcode C = 0x3
+
+    rule r = or {
+        op A @a -> { op B @b -> maybe $r }
+        op C @c
+    }
+
+    matcher m {
+        produces MB
+
+        op A @anchor -> $r
+        out { v: 1 }
+    }
+    """
+    reg2 = _registries_with({"A": 0x1, "B": 0x2, "C": 0x3}, "MB")
+    compiled = compile_text(good_src, "test.mch", reg2)
     assert compiled and compiled[0].name == "m"

@@ -41,15 +41,25 @@ bool recoverable_skip(TraceOutcome outcome) {
 }
 
 std::pair<std::uint64_t, std::uint64_t> insert_capped(
-    pqxx::dbtransaction &txn, const schema::Trace &trace, const ActionRowContext &ctx) {
-  // Concurrent batches may commit out of order; reject until every transaction in the trace is visible.
-  const auto [visible_txs, success] = txn.query1<std::int64_t, std::optional<bool>>(
-      "SELECT count(*)::bigint, bool_and(NOT coalesce(aborted, false)) "
-      "FROM transactions WHERE trace_id = $1::tonhash "
-      "AND mc_block_seqno BETWEEN $2::integer AND $3::integer",
-      pqxx::params{ctx.trace_id, trace.mc_seqno_start, trace.mc_seqno_end});
-  if (trace.nodes_ > 0 && visible_txs < trace.nodes_) {
-    throw std::runtime_error("incomplete_capped_transactions");
+    pqxx::dbtransaction &txn, const TraceClassificationResult &result, const ActionRowContext &ctx) {
+  const auto &trace = result.trace;
+  const bool use_summary = result.capped_summary &&
+      (trace.nodes_ <= 0 ||
+       result.capped_summary->tx_count == static_cast<std::size_t>(trace.nodes_));
+  std::optional<bool> success;
+  if (use_summary) {
+    success = result.capped_summary->success;
+  } else {
+    // Concurrent batches may commit out of order; reject until every transaction in the trace is visible.
+    std::int64_t visible_txs = 0;
+    std::tie(visible_txs, success) = txn.query1<std::int64_t, std::optional<bool>>(
+        "SELECT count(*)::bigint, bool_and(NOT coalesce(aborted, false)) "
+        "FROM transactions WHERE trace_id = $1::tonhash "
+        "AND mc_block_seqno BETWEEN $2::integer AND $3::integer",
+        pqxx::params{ctx.trace_id, trace.mc_seqno_start, trace.mc_seqno_end});
+    if (trace.nodes_ > 0 && visible_txs < trace.nodes_) {
+      throw std::runtime_error("incomplete_capped_transactions");
+    }
   }
   const auto rows = txn.exec(
       "INSERT INTO actions (trace_id, action_id, type, start_lt, end_lt, start_utime, end_utime, "
@@ -62,15 +72,27 @@ std::pair<std::uint64_t, std::uint64_t> insert_capped(
       pqxx::params{ctx.trace_id, trace.start_lt, ctx.trace_end_lt, trace.start_utime,
                    ctx.trace_end_utime, ctx.trace_mc_seqno_end, ctx.trace_external_hash,
                    ctx.trace_external_hash_norm, success}).affected_rows();
-  const auto accounts = txn.exec(
-      "INSERT INTO action_accounts(action_id, trace_id, account, trace_end_lt, action_end_lt, "
-      "trace_end_utime, trace_mc_seqno_end, action_end_utime) "
-      "SELECT DISTINCT $1::tonhash, $1::tonhash, account, $2::bigint, $3::bigint, $4::integer, $5::integer, "
-      "$6::bigint FROM transactions WHERE trace_id = $1::tonhash "
-      "AND mc_block_seqno BETWEEN $7::integer AND $8::integer "
-      "ON CONFLICT DO NOTHING",
-      pqxx::params{ctx.trace_id, ctx.trace_end_lt, ctx.trace_end_lt, ctx.trace_end_utime,
-                   ctx.trace_mc_seqno_end, ctx.trace_end_utime, trace.mc_seqno_start, trace.mc_seqno_end}).affected_rows();
+  std::uint64_t accounts = 0;
+  if (use_summary) {
+    if (!result.capped_summary->accounts.empty()) {
+      Action acc_row;
+      acc_row.action_id = ctx.trace_id;
+      acc_row.end_lt = ctx.trace_end_lt;
+      acc_row.end_utime = ctx.trace_end_utime;
+      acc_row.accounts = result.capped_summary->accounts;
+      accounts = txn.exec(kInsertAccounts, pqxx::params{action_account_rows_json(acc_row, ctx)}).affected_rows();
+    }
+  } else {
+    accounts = txn.exec(
+        "INSERT INTO action_accounts(action_id, trace_id, account, trace_end_lt, action_end_lt, "
+        "trace_end_utime, trace_mc_seqno_end, action_end_utime) "
+        "SELECT DISTINCT $1::tonhash, $1::tonhash, account, $2::bigint, $3::bigint, $4::integer, $5::integer, "
+        "$6::bigint FROM transactions WHERE trace_id = $1::tonhash "
+        "AND mc_block_seqno BETWEEN $7::integer AND $8::integer "
+        "ON CONFLICT DO NOTHING",
+        pqxx::params{ctx.trace_id, ctx.trace_end_lt, ctx.trace_end_lt, ctx.trace_end_utime,
+                     ctx.trace_mc_seqno_end, ctx.trace_end_utime, trace.mc_seqno_start, trace.mc_seqno_end}).affected_rows();
+  }
   return {rows, accounts};
 }
 
@@ -99,7 +121,7 @@ bool insert_trace(pqxx::dbtransaction &txn, const TraceClassificationResult &tra
   const auto ctx = row_context(trace.trace);
   try {
     pqxx::subtransaction sub(txn, "trace");
-    const auto [rows, accounts] = capped ? insert_capped(sub, trace.trace, ctx)
+    const auto [rows, accounts] = capped ? insert_capped(sub, trace, ctx)
         : trace.rows.empty() ? insert_rows(sub, {trace.rescue}, ctx) : insert_rows(sub, trace.rows, ctx);
     if (capped && accounts == 0 &&
         sub.exec("SELECT 1 FROM action_accounts WHERE trace_id = $1 AND trace_mc_seqno_end = $2 LIMIT 1",

@@ -414,7 +414,7 @@ void IndexScheduler::start_from_seqno(ton::BlockSeqno seqno, bool reset_trace_as
     if (reset_trace_assembler) {
         td::actor::send_closure(trace_assembler_, &TraceAssembler::reset_state);
         if (run_) {
-            payload_buffer_.emplace(run_->policy);
+            payload_buffer_.emplace(run_->policy, run_->mode == mch::RunMode::task);
             classify_outcomes_.clear();
             block_results_.clear();
             ready_to_classify_.clear();
@@ -728,7 +728,9 @@ void IndexScheduler::classify_seqno(std::uint32_t mc_seqno) try {
         }
         if (input.skipped) {
             ++classify_outcomes_[*input.skipped];
-            block_results_[mc_seqno].traces.push_back({std::move(input.trace), *input.skipped, {}, ""});
+            mch::TraceClassificationResult skipped{std::move(input.trace), *input.skipped, {}, ""};
+            skipped.capped_summary = std::move(input.capped_summary);
+            block_results_[mc_seqno].traces.push_back(std::move(skipped));
         } else {
             jobs.push_back(std::move(input));
         }

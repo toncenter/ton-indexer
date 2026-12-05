@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <exception>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -103,6 +104,13 @@ struct ClassifyStats {
   std::string format() const;
 };
 
+// Aggregates kept when task-mode replay discards a capped trace's transactions.
+struct CappedTraceSummary {
+  std::size_t tx_count{0};
+  bool success{true};
+  std::vector<std::string> accounts;
+};
+
 struct TraceClassificationResult {
   schema::Trace trace;
   TraceOutcome outcome;
@@ -114,6 +122,7 @@ struct TraceClassificationResult {
   Action rescue;
   ClassifyStats stats;
   std::size_t skipped_payload_actions{0};
+  std::optional<CappedTraceSummary> capped_summary;
 };
 
 struct BlockClassification {

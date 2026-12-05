@@ -19,8 +19,6 @@ import json
 import sys
 from pathlib import Path
 
-from pytoniq_core import begin_cell
-
 from indexer.events.mch import ast_
 from indexer.events.mch.ir_emit import _emit_expr
 from indexer.events.mch.lexer import tokenize
@@ -30,24 +28,16 @@ RAW = "0:" + "ab" * 32          # has hex letters -> exercises case-insensitive 
 RAW2 = "0:" + "cd" * 32
 _SOME_BYTES = b"\x01\x02\x03hello"
 _SOME_BYTES_B64 = base64.b64encode(_SOME_BYTES).decode()
-# A small cell; b64(Cell) must BOC-encode it first.
-_CELL = begin_cell().store_uint(0xDEADBEEF, 32).store_uint(7, 8).end_cell()
-_CELL_BOC_B64 = base64.b64encode(_CELL.to_boc()).decode()
+# Precomputed standard BOCs (keep this build-time script free of pytoniq_core).
+_CELL_BOC_B64 = "te6ccgEBAQEABwAACt6tvu8H"  # uint32(0xDEADBEEF) + uint8(7)
 _CELL_BYTES_B64 = base64.b64encode(b"\xDE\xAD\xBE\xEF\x07").decode()
-_EMPTY_CELL = begin_cell().end_cell()
-_EMPTY_CELL_BOC_B64 = base64.b64encode(_EMPTY_CELL.to_boc()).decode()
-_REF_ONLY_CELL = begin_cell().store_ref(_EMPTY_CELL).end_cell()
-_REF_ONLY_CELL_BOC_B64 = base64.b64encode(_REF_ONLY_CELL.to_boc()).decode()
-_BIT_ONLY_CELL = begin_cell().store_uint(1, 1).end_cell()
-_BIT_ONLY_CELL_BOC_B64 = base64.b64encode(_BIT_ONLY_CELL.to_boc()).decode()
-_HASH_CELL = begin_cell().store_bytes(bytes.fromhex("ab" * 32)).end_cell()
-_HASH_CELL_BOC_B64 = base64.b64encode(_HASH_CELL.to_boc()).decode()
-_SHORT_HASH_CELL = begin_cell().store_uint(0, 255).end_cell()
-_SHORT_HASH_CELL_BOC_B64 = base64.b64encode(_SHORT_HASH_CELL.to_boc()).decode()
-_REF_HASH_CELL = begin_cell().store_bytes(bytes.fromhex("ab" * 32)).store_ref(_EMPTY_CELL).end_cell()
-_REF_HASH_CELL_BOC_B64 = base64.b64encode(_REF_HASH_CELL.to_boc()).decode()
-_ALIGNED_REF_CELL = begin_cell().store_uint(0xAB, 8).store_ref(_EMPTY_CELL).end_cell()
-_ALIGNED_REF_CELL_BOC_B64 = base64.b64encode(_ALIGNED_REF_CELL.to_boc()).decode()
+_EMPTY_CELL_BOC_B64 = "te6ccgEBAQEAAgAAAA=="  # empty cell
+_REF_ONLY_CELL_BOC_B64 = "te6ccgEBAgEABQABAAEAAA=="  # 0 bits, 1 ref -> empty cell
+_BIT_ONLY_CELL_BOC_B64 = "te6ccgEBAQEAAwAAAcA="  # 1 bit (1)
+_HASH_CELL_BOC_B64 = "te6ccgEBAQEAIgAAQKurq6urq6urq6urq6urq6urq6urq6urq6urq6urq6ur"  # 32 bytes of 0xAB
+_SHORT_HASH_CELL_BOC_B64 = "te6ccgEBAQEAIgAAPwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB"  # 255 zero bits
+_REF_HASH_CELL_BOC_B64 = "te6ccgEBAgEAJQABQKurq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urAQAA"  # 32 bytes 0xAB + 1 ref
+_ALIGNED_REF_CELL_BOC_B64 = "te6ccgEBAgEABgABAqsBAAA="  # uint8(0xAB) + 1 ref
 _JETTON_RAW = "-1:" + "AB" * 32
 
 
@@ -251,6 +241,8 @@ _V: list[tuple] = [
     ("asset_eq_str_jetton_miss", "a == b", {"a": {"$asset_jetton": RAW}, "b": RAW2}, False),
     ("asset_eq_same_kind", "a == b", {"a": {"$asset_ton": True}, "b": {"$asset_ton": True}}, True),
     ("asset_eq_diff_kind", "a == b", {"a": {"$asset_ton": True}, "b": {"$asset_jetton": RAW}}, False),
+    ("list_eq_nested_null", "a == b", {"a": {"$list": [1, None]}, "b": {"$list": [1, None]}}, True),
+    ("record_eq_nested_null", "a == b", {"a": {"k": None}, "b": {"k": None}}, True),
     ("lt_true", "a < b", {"a": 3, "b": 4}, True),
     ("le_eq", "a <= b", {"a": 4, "b": 4}, True),
     ("gt_false", "a > b", {"a": 3, "b": 4}, False),

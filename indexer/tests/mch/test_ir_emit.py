@@ -195,6 +195,20 @@ def test_dedust_swap_recursive_step_exit():
     assert exit_node["kind"] == "contract"
     assert exit_node["opcode"] == 0xAD4EB6F5
 
+    # DeDust V2 strips `maybe $dv2_hop` inside children sets instead of lowering it to `any`.
+    dv2 = next(m for m in artifact["matchers"] if m["name"] == "dedust_v2_swap")
+    dv2_root = nodes[dv2["root"]]
+    dv2_or = nodes[dv2_root["children"][1]]
+    dv2_rec = nodes[dv2_or["branches"][0]]
+    assert dv2_rec["kind"] == "recursive"
+    dv2_step = nodes[dv2_rec["step"]]
+    assert dv2_step["kind"] == "or"
+    for branch_id in dv2_step["branches"]:
+        hop = nodes[branch_id]
+        ev, = (nodes[i] for i in hop["children"])
+        assert ev["opcode"] == 0x78E79BA4
+        assert "child" not in ev
+
 
 def test_recursive_relation_child_preserves_frontier_step_ir():
     src = """

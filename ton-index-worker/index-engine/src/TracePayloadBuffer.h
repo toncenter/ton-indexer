@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <unordered_map>
 #include <vector>
 
@@ -17,13 +18,15 @@ struct ClassifyInput {
   std::vector<schema::Transaction> txs;
   TieredLookupSource::InterfaceMap interfaces;
   std::optional<TraceOutcome> skipped;
+  std::optional<CappedTraceSummary> capped_summary;
 };
 
 // Buffers transactions and interface data until a trace becomes terminal, then
 // emits one ClassifyInput. Eviction and snapshot seeds leave sticky skip outcomes.
 class TracePayloadBuffer {
  public:
-  explicit TracePayloadBuffer(const ClassifyPolicy &policy) : policy_(policy) {}
+  explicit TracePayloadBuffer(const ClassifyPolicy &policy, bool track_capped_summary = false)
+      : policy_(policy), track_capped_summary_(track_capped_summary) {}
 
   // Feed assembled blocks in masterchain order; drain terminal traces.
   std::vector<ClassifyInput> add_block(std::uint32_t mc_seqno, const ParsedBlock &block);
@@ -50,9 +53,12 @@ class TracePayloadBuffer {
     std::size_t event_nodes{0};
     TieredLookupSource::InterfaceMap memo;
     std::optional<TraceOutcome> sticky;
+    std::optional<CappedTraceSummary> capped_summary;
+    std::set<std::string> capped_accounts;
   };
 
   ClassifyPolicy policy_;
+  bool track_capped_summary_{false};
   std::unordered_map<td::Bits256, Entry> entries_;
   Counters counters_{};
 };

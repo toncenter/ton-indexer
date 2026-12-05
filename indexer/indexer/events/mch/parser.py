@@ -183,6 +183,13 @@ def _parse_opcode_decl(s: _ParserState) -> ast_.OpcodeDecl:
             value_tok.span,
         )
         raise CompileError(s.bag)
+    if value < 0 or value > 0xFFFFFFFF:
+        s.bag.error(
+            "P002_OPCODE_OUT_OF_RANGE",
+            f"opcode literal {value_tok.text!r} does not fit in uint32",
+            value_tok.span,
+        )
+        raise CompileError(s.bag)
     return ast_.OpcodeDecl(name=name_tok.text, value=value, span=_join(start, value_tok.span))
 
 
@@ -473,7 +480,17 @@ def _parse_op_head(s: _ParserState, start: Span) -> ast_.OpHead:
         s.bag.error("P001_UNEXPECTED_TOKEN", "expected identifier or numeric literal after 'op'", ref.span)
         raise CompileError(s.bag)
     s.i += 1
-    value = ref.text if ref.kind is TokenKind.IDENT else int(ref.text, 16 if ref.kind is TokenKind.HEX else 10)
+    if ref.kind is TokenKind.IDENT:
+        value: str | int = ref.text
+    else:
+        value = int(ref.text, 16 if ref.kind is TokenKind.HEX else 10)
+        if value < 0 or value > 0xFFFFFFFF:
+            s.bag.error(
+                "P002_OPCODE_OUT_OF_RANGE",
+                f"opcode literal {ref.text!r} does not fit in uint32",
+                ref.span,
+            )
+            raise CompileError(s.bag)
     return ast_.OpHead(ref=value, span=_join(start, ref.span))
 
 

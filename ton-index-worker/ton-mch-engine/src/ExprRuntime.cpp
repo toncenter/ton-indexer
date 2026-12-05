@@ -117,8 +117,11 @@ bool account_eq_str(const Value &acc, const std::string &s) {
 // Language `==` semantics differ from the harness comparator `structural_equal`.
 bool container_eq(const Value &l, const Value &r);
 
-// Structural `==` on two non-null values.
+// Structural `==` on two values (including null at any nesting depth).
 bool raw_eq(const Value &l, const Value &r) {
+  if (rt_is_null(l) || rt_is_null(r)) {
+    return rt_is_null(l) && rt_is_null(r);
+  }
   if (amount_none(l) || amount_none(r)) {
     // Amount-none == Amount-none; != anything else.
     return amount_none(l) && amount_none(r);
@@ -190,12 +193,7 @@ bool container_eq(const Value &l, const Value &r) {
 }
 
 EvalResult eq_result(const Value &l, const Value &r, bool want_eq) {
-  bool eq;
-  if (rt_is_null(l) || rt_is_null(r)) {
-    eq = rt_is_null(l) && rt_is_null(r);
-  } else {
-    eq = raw_eq(l, r);
-  }
+  bool eq = raw_eq(l, r);
   return rt_ok(Value::make_bool(want_eq ? eq : !eq));
 }
 

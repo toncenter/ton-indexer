@@ -1,8 +1,10 @@
 #include "TracePayloadBuffer.h"
 #include "Classify.h"
+#include "convert-utils.h"
 
 #include <algorithm>
 #include <utility>
+#include <variant>
 
 namespace mch {
 namespace {
@@ -13,6 +15,22 @@ void free_payload(TracePayloadBuffer::Counters &counters, auto &entry) {
   entry.txs.shrink_to_fit();
   entry.event_nodes = 0;
   TieredLookupSource::InterfaceMap{}.swap(entry.memo);
+}
+
+bool tx_aborted(const schema::Transaction &tx) {
+  return std::visit([](const auto &descr) -> bool {
+    if constexpr (requires { descr.aborted; }) {
+      return descr.aborted;
+    }
+    return false;
+  }, tx.description);
+}
+
+void record_capped_tx(CappedTraceSummary &summary, std::set<std::string> &accounts,
+                      const schema::Transaction &tx) {
+  ++summary.tx_count;
+  if (tx_aborted(tx)) summary.success = false;
+  accounts.insert(canonicalize_or_passthrough(convert::to_raw_address(tx.account)));
 }
 
 // One EventNode for the transaction plus one for each destination-less ext-out message.
@@ -32,11 +50,21 @@ std::vector<ClassifyInput> TracePayloadBuffer::add_block(std::uint32_t mc_seqno,
       counters_.entries = entries_.size();
       counters_.peak_entries = std::max(counters_.peak_entries, counters_.entries);
       if (entry.sticky) {
+        if (entry.capped_summary) {
+          record_capped_tx(*entry.capped_summary, entry.capped_accounts, tx);
+        }
         continue;
       }
       const std::size_t added_nodes = tx_event_nodes(tx);
       if (entry.txs.size() >= policy_.trace_cap ||
           added_nodes > policy_.event_node_cap - entry.event_nodes) {
+        if (track_capped_summary_) {
+          auto &summary = entry.capped_summary.emplace();
+          for (const auto &prev_tx : entry.txs) {
+            record_capped_tx(summary, entry.capped_accounts, prev_tx);
+          }
+          record_capped_tx(summary, entry.capped_accounts, tx);
+        }
         entry.sticky = TraceOutcome::skipped_capped;
         ++counters_.capped;
         free_payload(counters_, entry);
@@ -67,6 +95,11 @@ std::vector<ClassifyInput> TracePayloadBuffer::add_block(std::uint32_t mc_seqno,
       ++counters_.missing_root;
     } else if (it->second.sticky) {
       input.skipped = *it->second.sticky;
+      if (it->second.capped_summary) {
+        it->second.capped_summary->accounts.assign(it->second.capped_accounts.begin(),
+                                                   it->second.capped_accounts.end());
+        input.capped_summary = std::move(it->second.capped_summary);
+      }
     } else if (std::none_of(it->second.txs.begin(), it->second.txs.end(), [&](const auto &tx) {
                  return tx.hash == trace.trace_id;
                })) {
@@ -99,6 +132,8 @@ std::vector<ClassifyInput> TracePayloadBuffer::add_block(std::uint32_t mc_seqno,
 void TracePayloadBuffer::seed(const td::Bits256 &trace_id, TraceOutcome outcome) {
   auto &entry = entries_[trace_id];
   free_payload(counters_, entry);
+  entry.capped_summary.reset();
+  entry.capped_accounts.clear();
   entry.sticky = outcome;
   counters_.entries = entries_.size();
   counters_.peak_entries = std::max(counters_.peak_entries, counters_.entries);

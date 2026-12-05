@@ -525,11 +525,15 @@ def _lower_atom(p: ast_.PatternExpr, ctx: CompileCtx) -> LNode:
             ref = LNode(kind="cyclic_ref")
             cyclic_pending[p.name].append(ref)
             return ref
-        # Self-reference inside the body of a recursive rule we're already lowering:
-        # the frontier recursion node handles the repetition, so we represent the
-        # self-ref as a permissive sentinel.
+        # Any self-reference left after trailing-tail stripping is unsupported;
+        # lowering it to `any` would silently consume unrelated blocks.
         if p.name in ctx.lowering_recursive:
-            return LNode(kind="any")
+            ctx.bag.error(
+                "C001_RECURSION_SHAPE_UNSUPPORTED",
+                f"rule {p.name!r}: recursive self-reference must be a trailing `maybe ${p.name}` on a child edge",
+                p.span,
+            )
+            raise CompileError(ctx.bag)
         rec_class = ctx.resolved.rule_recursion.get(p.name)
         if rec_class is RecursionClass.DIRECT_RECURSIVE:
             if isinstance(target.pattern, ast_.Alternative) and target.pattern.exclusive:
@@ -782,41 +786,46 @@ def _is_maybe_self_ref(p: ast_.PatternExpr, rule_name: str) -> bool:
 
 
 def _strip_trailing_self_ref(branch: ast_.PatternExpr, rule_name: str) -> ast_.PatternExpr | None:
-    """Strip trailing `maybe $rule_name` from a step branch.
+    """Strip trailing `maybe $rule_name` from a step branch, including children sets.
 
-    Returns the stripped pattern, or None if the branch is just `maybe $rule_name`
-    alone (the branch carries no actual content and should be discarded).
+    Returns the stripped pattern, or None if the branch reduces to empty.
     """
     if _is_maybe_self_ref(branch, rule_name):
         return None
 
-    def strip_relation_child(node: ast_.Node) -> ast_.Node:
-        relations = node.relations
-        if (
-            relations is None
-            or relations.children_all is None
-            or not _is_maybe_self_ref(relations.children_all, rule_name)
-        ):
-            return node
-        return replace(node, relations=replace(relations, children_all=None))
+    if isinstance(branch, ast_.ChildrenBlock):
+        kept = [s for item in branch.items if (s := _strip_trailing_self_ref(item, rule_name)) is not None]
+        if not kept:
+            return None
+        return replace(branch, items=tuple(kept))
 
     if isinstance(branch, ast_.Node):
-        return strip_relation_child(branch)
+        relations = branch.relations
+        if relations is None:
+            return branch
+        new_all = relations.children_all
+        if new_all is not None:
+            new_all = _strip_trailing_self_ref(new_all, rule_name)
+        new_first = relations.children_first
+        if new_first is not None:
+            kept = [s for item in new_first if (s := _strip_trailing_self_ref(item, rule_name)) is not None]
+            new_first = tuple(kept) if kept else None
+        if new_all is relations.children_all and new_first is relations.children_first:
+            return branch
+        if new_all is None and new_first is None and relations.parent is None:
+            return replace(branch, relations=None)
+        return replace(branch, relations=replace(relations, children_all=new_all, children_first=new_first))
+
     if isinstance(branch, ast_.Sequence):
         if branch.tail:
             last_edge, last_atom = branch.tail[-1]
-            if _is_maybe_self_ref(last_atom, rule_name):
-                new_tail = branch.tail[:-1]
-                if not new_tail:
-                    return branch.head
-                return replace(branch, tail=new_tail)
-            if isinstance(last_atom, ast_.Node):
-                stripped = strip_relation_child(last_atom)
+            if last_edge is ast_.Edge.CHILD:
+                stripped = _strip_trailing_self_ref(last_atom, rule_name)
+                if stripped is None:
+                    new_tail = branch.tail[:-1]
+                    return branch.head if not new_tail else replace(branch, tail=new_tail)
                 if stripped is not last_atom:
-                    return replace(
-                        branch,
-                        tail=(*branch.tail[:-1], (last_edge, stripped)),
-                    )
+                    return replace(branch, tail=(*branch.tail[:-1], (last_edge, stripped)))
     return branch
 
 
@@ -959,20 +968,12 @@ def _lower_recursive_rule(name: str, ctx: CompileCtx) -> LNode:
             stripped_step_branches.append(s)
 
     if not stripped_step_branches:
-        # Fallback: stripping discarded every step branch (e.g. a rule shape like
-        # `op A -> ( maybe $self | op B )` where _split_recursion_branches sees
-        # only the Alternative branches and the `maybe $self` is the entire step).
-        # Preserve v0 behavior by keeping the original branches; the permissive
-        # sentinel will fire on the self-ref. The recursion will be bounded by
-        # the engine's per-iteration block exhaustion rather than the strip.
-        if not step_branches:
-            ctx.bag.error(
-                "C001_RECURSION_SHAPE_UNSUPPORTED",
-                f"rule {name!r}: no non-recursive step branch found",
-                target.span,
-            )
-            raise CompileError(ctx.bag)
-        stripped_step_branches = list(step_branches)
+        ctx.bag.error(
+            "C001_RECURSION_SHAPE_UNSUPPORTED",
+            f"rule {name!r}: no non-recursive step branch found",
+            target.span,
+        )
+        raise CompileError(ctx.bag)
 
     ctx.lowering_recursive.add(name)
     try:

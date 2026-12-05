@@ -743,14 +743,19 @@ def _check_build_stmts(
       it may sit anywhere among the statements, evaluation stays source-order.
     - Matchers must have an `out` or `produces switch` (R016).
     """
-    has_out = any(isinstance(s, ast_.OutStmt) for s in m.build_stmts)
-    has_switch = any(isinstance(s, ast_.SwitchStmt) for s in m.build_stmts)
-    if not (has_out or has_switch):
+    outputs = [s for s in m.build_stmts if isinstance(s, (ast_.OutStmt, ast_.SwitchStmt))]
+    if not outputs:
         bag.error(
             "R016_BUILD_NO_OUT",
             f"matcher {m.name!r} has no `out` block or "
             f"`produces switch`; nothing to produce",
             m.span,
+        )
+    elif len(outputs) > 1:
+        bag.error(
+            "R017_MULTIPLE_OUT",
+            f"matcher {m.name!r} has multiple output statements (`out` / `produces switch`)",
+            outputs[1].span,
         )
 
     # Well-known env names (`consumed`, `anchor`) are always bound by the
