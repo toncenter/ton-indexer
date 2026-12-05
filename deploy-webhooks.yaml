@@ -1,0 +1,275 @@
+---
+- name: Build ton-webhooks from the checked out commit
+  hosts: builder
+  gather_facts: true
+  any_errors_fatal: true
+  vars_files: [ansible/webhooks/defaults.yml]
+  tasks:
+    - ansible.builtin.import_tasks: ansible/webhooks/tasks/toolchain.yml
+    - name: Read deployment revision
+      delegate_to: localhost
+      ansible.builtin.command:
+        argv: [git, rev-parse, HEAD]
+        chdir: "{{ playbook_dir }}"
+      register: checkout
+      changed_when: false
+    - name: Record revision for all plays
+      ansible.builtin.set_fact:
+        webhooks_revision: "{{ checkout.stdout | trim }}"
+    - name: Archive only the two required Go modules
+      delegate_to: localhost
+      ansible.builtin.command:
+        argv: [git, archive, "--output={{ webhooks_artifacts }}/source.tar", HEAD, ton-webhooks, ton-index-go]
+        chdir: "{{ playbook_dir }}"
+    - name: Create isolated build workspace
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: webhooks
+      register: workspace
+    - block:
+        - name: Copy source archive to builder
+          ansible.builtin.unarchive:
+            src: "{{ webhooks_artifacts }}/source.tar"
+            dest: "{{ workspace.path }}"
+        - name: Build pure Go service
+          ansible.builtin.command:
+            argv: ["{{ webhooks_go_root }}/go/bin/go", build, -trimpath, -buildvcs=false, -o, "{{ workspace.path }}/ton-webhooks.bin", .]
+            chdir: "{{ workspace.path }}/ton-webhooks"
+          environment:
+            CGO_ENABLED: '0'
+            GOTOOLCHAIN: local
+          async: 900
+          poll: 10
+        - name: Collect service artifact
+          ansible.builtin.fetch:
+            src: "{{ workspace.path }}/ton-webhooks.bin"
+            dest: "{{ webhooks_artifacts }}/ton-webhooks"
+            flat: true
+      always:
+        - name: Remove build workspace
+          ansible.builtin.file:
+            path: "{{ workspace.path }}"
+            state: absent
+
+- name: Prepare runtime and drain existing services
+  hosts: "{{ stack_name }}__webhooks"
+  become: true
+  gather_facts: true
+  any_errors_fatal: true
+  vars_files: [ansible/webhooks/defaults.yml]
+  vars:
+    webhooks_revision: "{{ hostvars[groups['builder'][0]].webhooks_revision }}"
+  tasks:
+    - name: Validate topology and private listeners
+      ansible.builtin.assert:
+        that:
+          - webhooks_network in ['mainnet', 'testnet']
+          - groups[stack_name ~ '__webhooks_migrations'] | length == 1
+          - webhooks_bind_ip in ansible_facts.all_ipv4_addresses
+          - webhooks_bind_ip is match('^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)')
+          - webhooks_service_pg_hosts != webhooks_source_pg_hosts or webhooks_service_pg.database != webhooks_source_pg.database
+          - webhooks_service_pg_hosts is sequence and webhooks_service_pg_hosts is not string and webhooks_service_pg_hosts | length > 0
+          - webhooks_source_pg_hosts is sequence and webhooks_source_pg_hosts is not string and webhooks_source_pg_hosts | length > 0
+          - webhooks_service_pg_hosts | select('match', '^[A-Za-z0-9_.-]+$') | list | length == webhooks_service_pg_hosts | length
+          - webhooks_source_pg_hosts | select('match', '^[A-Za-z0-9_.-]+$') | list | length == webhooks_source_pg_hosts | length
+          - (webhooks_kv.sentinels | default([]) | length > 0) == (webhooks_kv.sentinel_master | default('') | length > 0)
+          - webhooks_service_pg.sslmode | default('verify-full') in ['require', 'verify-ca', 'verify-full']
+          - webhooks_source_pg.sslmode | default('verify-full') in ['require', 'verify-ca', 'verify-full']
+          - webhooks_service_pg.sslmode | default('verify-full') == 'require' or webhooks_service_pg.certificate | default('') is search('BEGIN CERTIFICATE')
+          - webhooks_source_pg.sslmode | default('verify-full') == 'require' or webhooks_source_pg.certificate | default('') is search('BEGIN CERTIFICATE')
+          - webhooks_migration.mode in ['peer', 'dsn']
+          - webhooks_egress_proxy_url is match('^http://[^/ ]+:[0-9]+$')
+    - name: Require all prepared secrets
+      ansible.builtin.assert:
+        that:
+          - webhooks_service_password | length > 0
+          - webhooks_source_password | length > 0
+          - webhooks_kvrocks_password | length > 0
+          - webhooks_encryption_key is match('^[A-Za-z0-9+/]{43}=$')
+          - webhooks_migration.mode != 'dsn' or webhooks_migration_dsn | default('') | length > 0
+      no_log: true
+    - name: Check previous encryption key
+      ansible.builtin.stat:
+        path: "{{ webhooks_config }}/credentials/encryption-key"
+      register: old_key
+    - name: Read previous encryption key
+      ansible.builtin.slurp:
+        src: "{{ webhooks_config }}/credentials/encryption-key"
+      register: old_key_content
+      when: old_key.stat.exists
+      no_log: true
+    - name: Refuse accidental encryption key replacement
+      ansible.builtin.assert:
+        that: (old_key_content.content | b64decode | trim) == webhooks_encryption_key
+        fail_msg: Encryption key replacement requires an explicit data migration; restore the original key.
+      when: old_key.stat.exists
+      no_log: true
+    - name: Create network-specific runtime user
+      ansible.builtin.user:
+        name: "{{ webhooks_user }}"
+        system: true
+        create_home: false
+        shell: /usr/sbin/nologin
+    - name: Create release and configuration directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: '0755'
+      loop: ["{{ webhooks_root }}/releases/{{ webhooks_revision }}", "{{ webhooks_config }}"]
+    - name: Create root-only credentials directory
+      ansible.builtin.file:
+        path: "{{ webhooks_config }}/credentials"
+        state: directory
+        mode: '0700'
+        owner: root
+        group: root
+    - name: Install trusted PostgreSQL certificates
+      ansible.builtin.copy:
+        content: "{{ item.postgres.certificate }}"
+        dest: "{{ webhooks_config }}/{{ item.name }}-postgres-root.crt"
+        mode: '0644'
+      loop:
+        - name: service
+          postgres: "{{ webhooks_service_pg }}"
+        - name: source
+          postgres: "{{ webhooks_source_pg }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when: item.postgres.sslmode | default('verify-full') != 'require'
+    - name: Install runtime credentials
+      ansible.builtin.copy:
+        content: "{{ item.value }}\n"
+        dest: "{{ webhooks_config }}/credentials/{{ item.key }}"
+        mode: '0600'
+        owner: root
+        group: root
+      loop:
+        - key: service-dsn
+          value: "postgres://{{ webhooks_service_pg.user | urlencode }}:{{ webhooks_service_password | urlencode | replace('/', '%2F') }}@{{ webhooks_service_pg_hosts | map('regex_replace', '$', ':' ~ (webhooks_service_pg.port | default(5432))) | join(',') }}/{{ webhooks_service_pg.database | urlencode }}?sslmode={{ webhooks_service_pg.sslmode | default('verify-full') }}&target_session_attrs=primary&connect_timeout=5{{ ('&sslrootcert=' ~ ((webhooks_config ~ '/service-postgres-root.crt') | urlencode | replace('/', '%2F'))) if webhooks_service_pg.sslmode | default('verify-full') != 'require' else '' }}"
+        - key: source-dsn
+          value: "postgres://{{ webhooks_source_pg.user | urlencode }}:{{ webhooks_source_password | urlencode | replace('/', '%2F') }}@{{ webhooks_source_pg_hosts | map('regex_replace', '$', ':' ~ (webhooks_source_pg.port | default(5432))) | join(',') }}/{{ webhooks_source_pg.database | urlencode }}?sslmode={{ webhooks_source_pg.sslmode | default('verify-full') }}&target_session_attrs=primary&connect_timeout=5{{ ('&sslrootcert=' ~ ((webhooks_config ~ '/source-postgres-root.crt') | urlencode | replace('/', '%2F'))) if webhooks_source_pg.sslmode | default('verify-full') != 'require' else '' }}"
+        - key: kvrocks-url
+          value: "redis://:{{ webhooks_kvrocks_password | urlencode | replace('/', '%2F') }}@{{ webhooks_kv.host }}:{{ webhooks_kv.port | default(6668) }}/{{ webhooks_kv.database | default(0) }}"
+        - key: encryption-key
+          value: "{{ webhooks_encryption_key }}"
+      no_log: true
+      diff: false
+    - name: Install versioned service binary
+      ansible.builtin.copy:
+        src: "{{ webhooks_artifacts }}/ton-webhooks"
+        dest: "{{ webhooks_root }}/releases/{{ webhooks_revision }}/ton-webhooks"
+        mode: '0755'
+    - name: Write non-secret role settings
+      ansible.builtin.template:
+        src: ansible/webhooks/templates/webhooks.env.j2
+        dest: "{{ webhooks_config }}/{{ item }}.env"
+        mode: '0644'
+      loop: [api, worker]
+    - name: Install service units
+      ansible.builtin.template:
+        src: ansible/webhooks/templates/webhooks.service.j2
+        dest: "{{ systemd_service_path }}/{{ webhooks_service }}_{{ item }}.service"
+        mode: '0644'
+      loop: [api, worker]
+    - name: Validate units with the installed systemd version
+      ansible.builtin.command:
+        argv: [systemd-analyze, verify, "{{ systemd_service_path }}/{{ webhooks_service }}_api.service", "{{ systemd_service_path }}/{{ webhooks_service }}_worker.service"]
+      changed_when: false
+    - name: Drain services before migration (up to 60 seconds)
+      ansible.builtin.systemd_service:
+        name: "{{ webhooks_service }}_{{ item }}"
+        daemon_reload: true
+        state: stopped
+      loop: [api, worker]
+
+- name: Migrate only the service database
+  hosts: "{{ stack_name }}__webhooks_migrations"
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  vars_files: [ansible/webhooks/defaults.yml]
+  tasks:
+    - name: Allocate migration executable path
+      ansible.builtin.tempfile:
+        state: file
+        path: /var/tmp
+        suffix: ton-webhooks-migrate
+      register: migration_binary
+    - block:
+        - name: Copy migration executable
+          ansible.builtin.copy:
+            src: "{{ webhooks_artifacts }}/ton-webhooks"
+            dest: "{{ migration_binary.path }}"
+            mode: '0755'
+        - name: Apply migrations using local peer authentication
+          ansible.builtin.command:
+            argv: [runuser, -u, "{{ webhooks_migration.os_user | default('postgres') }}", --, "{{ migration_binary.path }}", migrate]
+          environment:
+            WEBHOOKS_SERVICE_DSN: "postgres:///{{ webhooks_service_pg.database | urlencode }}?host={{ webhooks_migration.socket_dir | default('/var/run/postgresql') | urlencode | replace('/', '%2F') }}&port={{ webhooks_migration.port | default(webhooks_service_pg.port | default(5432)) }}&user={{ webhooks_migration.user | default('postgres') | urlencode }}"
+          when: webhooks_migration.mode == 'peer'
+        - name: Write temporary migration credential
+          ansible.builtin.copy:
+            content: "{{ webhooks_effective_migration_dsn }}"
+            dest: "{{ migration_binary.path }}.dsn"
+            mode: '0600'
+          when: webhooks_migration.mode == 'dsn'
+          no_log: true
+          diff: false
+        - name: Apply migrations using the supplied administrative DSN
+          ansible.builtin.command:
+            argv: ["{{ migration_binary.path }}", migrate]
+          environment:
+            WEBHOOKS_SERVICE_DSN_FILE: "{{ migration_binary.path }}.dsn"
+          when: webhooks_migration.mode == 'dsn'
+          no_log: true
+      always:
+        - name: Remove temporary migration files
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop: ["{{ migration_binary.path }}", "{{ migration_binary.path }}.dsn"]
+
+- name: Start the migrated release
+  hosts: "{{ stack_name }}__webhooks"
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  vars_files: [ansible/webhooks/defaults.yml]
+  tasks:
+    - name: Select new release
+      ansible.builtin.file:
+        src: "{{ webhooks_root }}/releases/{{ hostvars[groups['builder'][0]].webhooks_revision }}"
+        dest: "{{ webhooks_root }}/current"
+        state: link
+    - name: Start API and worker
+      ansible.builtin.systemd_service:
+        name: "{{ webhooks_service }}_{{ item }}"
+        enabled: true
+        state: started
+      loop: [api, worker]
+    - name: Check both roles are ready
+      ansible.builtin.uri:
+        url: "http://{{ item }}/readyz"
+        return_content: false
+      loop: ["{{ webhooks_bind_ip }}:{{ webhooks_api_port }}", "127.0.0.1:{{ webhooks_worker_health_port }}"]
+      register: ready
+      until: ready.status | default(0) == 200
+      retries: 15
+      delay: 2
+    - name: Check both metrics listeners
+      ansible.builtin.uri:
+        url: "http://{{ webhooks_bind_ip }}:{{ item }}/metrics"
+        return_content: false
+      loop: ["{{ webhooks_api_metrics_port }}", "{{ webhooks_worker_metrics_port }}"]
+    - name: Remove unused PostgreSQL trust files after successful startup
+      ansible.builtin.file:
+        path: "{{ webhooks_config }}/{{ item.name }}-postgres-root.crt"
+        state: absent
+      loop:
+        - name: service
+          postgres: "{{ webhooks_service_pg }}"
+        - name: source
+          postgres: "{{ webhooks_source_pg }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when: item.postgres.sslmode | default('verify-full') == 'require'

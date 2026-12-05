@@ -1,0 +1,12 @@
+# Overlay for integration/compose.yml: execute the newly built runtime binary,
+# independent of whether the cached test-tools image has an endpoint entrypoint.
+services:
+  api:
+    image: ${WEBHOOKS_E2E_IMAGE:-ton-webhooks-e2e-current:local}
+    entrypoint: [/usr/local/bin/ton-webhooks]
+  worker:
+    image: ${WEBHOOKS_E2E_IMAGE:-ton-webhooks-e2e-current:local}
+    entrypoint: [/usr/local/bin/ton-webhooks]
+  migrate:
+    image: ${WEBHOOKS_E2E_IMAGE:-ton-webhooks-e2e-current:local}
+    entrypoint: [/usr/local/bin/ton-webhooks]

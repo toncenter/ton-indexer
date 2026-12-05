@@ -1,0 +1,47 @@
+name: Webhooks OpenAPI contract
+
+on:
+  pull_request:
+    paths:
+      - 'ton-webhooks/**'
+      - 'ton-index-go/**'
+      - '.github/workflows/webhooks-contract.yml'
+  push:
+    branches: [master, v1.3]
+    paths:
+      - 'ton-webhooks/**'
+      - 'ton-index-go/**'
+      - '.github/workflows/webhooks-contract.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: webhooks-contract-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: ton-webhooks
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: ton-webhooks/go.mod
+          cache-dependency-path: |
+            ton-webhooks/go.sum
+            ton-index-go/go.sum
+      - name: Check generated code is current
+        run: |
+          go generate ./api
+          git diff --exit-code -- api go.mod go.sum
+          test -z "$(git ls-files --others --exclude-standard -- api)"
+      - name: Validate OpenAPI, shared models and application contracts
+        run: go test -race ./...
+      - name: Vet
+        run: go vet ./...
+      - name: Check pure Go service build
+        run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/ton-webhooks" .

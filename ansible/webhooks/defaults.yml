@@ -1,0 +1,47 @@
+---
+# Build defaults; all deployment-specific settings come from inventory/variables.
+webhooks_go_version: "1.26.3"
+webhooks_go_sha256: "2b2cfc7148493da5e73981bffbf3353af381d5f93e789c82c79aff64962eb556"
+webhooks_go_root: "/opt/ton-webhooks-build/go{{ webhooks_go_version }}"
+webhooks_artifacts: "{{ playbook_dir }}/artifacts/{{ stack_name | default('shared') }}/webhooks"
+smokescreen_revision: "68e7b8218e226bc47d09ce705fdb8fed82145ceb"
+
+# Derived settings, following the stack_name / services convention of root playbooks.
+smokescreen_service: smokescreen
+smokescreen_user: "{{ services.smokescreen.service_user | default(smokescreen_service) }}"
+smokescreen_root: "{{ services.smokescreen.workdir | default(deploy_path ~ '/' ~ smokescreen_service) }}"
+smokescreen_bind_ip: "{{ services.smokescreen.bind_ip }}"
+smokescreen_port: "{{ services.smokescreen.port | default(4750) }}"
+webhooks_service: "{{ stack_name }}__webhooks"
+webhooks_user: "{{ services.webhooks.service_user | default(webhooks_service) }}"
+webhooks_root: "{{ services.webhooks.workdir | default(deploy_path ~ '/' ~ webhooks_service) }}"
+webhooks_config: "{{ services.webhooks.config_path | default('/etc/' ~ webhooks_service) }}"
+webhooks_network: "{{ services.webhooks.network }}"
+webhooks_bind_ip: "{{ services.webhooks.bind_ip }}"
+webhooks_egress_proxy_url: "{{ services.webhooks.egress_proxy_url }}"
+webhooks_service_pg: "{{ services.webhooks.service_postgres }}"
+webhooks_source_pg: "{{ services.webhooks.source_postgres }}"
+webhooks_service_pg_hosts: "{{ webhooks_service_pg.hosts | default([webhooks_service_pg.host | default('')]) }}"
+webhooks_source_pg_hosts: "{{ webhooks_source_pg.hosts | default([webhooks_source_pg.host | default('')]) }}"
+webhooks_kv: "{{ services.webhooks.kvrocks }}"
+webhooks_migration: "{{ services.webhooks.migration }}"
+# In direct mode the stored migration URI supplies only the encoded credential.
+# Use the same database and TLS route as the service pool, including after promotion.
+webhooks_effective_migration_dsn: >-
+  {%- if webhooks_migration.use_service_hosts | default(false) -%}
+  postgres://{{ webhooks_migration.user | urlencode }}:{{ webhooks_migration_dsn | regex_findall('^postgres(?:ql)?://[^:/@]+:([^/@]+)@') | first }}@{{ webhooks_service_pg_hosts | map('regex_replace', '$', ':' ~ (webhooks_service_pg.port | default(5432))) | join(',') }}/{{ webhooks_service_pg.database | urlencode }}?sslmode={{ webhooks_service_pg.sslmode | default('verify-full') }}&target_session_attrs=primary&connect_timeout=5{{ ('&sslrootcert=' ~ ((webhooks_config ~ '/service-postgres-root.crt') | urlencode | replace('/', '%2F'))) if webhooks_service_pg.sslmode | default('verify-full') != 'require' else '' }}
+  {%- else -%}
+  {{ webhooks_migration_dsn }}
+  {%- endif -%}
+webhooks_api_port: "{{ services.webhooks.api_port | default(8080) }}"
+webhooks_admin_port: "{{ services.webhooks.admin_port | default(8081) }}"
+webhooks_api_metrics_port: "{{ services.webhooks.api_metrics_port | default(8082) }}"
+webhooks_worker_health_port: "{{ services.webhooks.worker_health_port | default(8083) }}"
+webhooks_worker_metrics_port: "{{ services.webhooks.worker_metrics_port | default(8084) }}"
+webhooks_delivery_enabled: "{{ services.webhooks.delivery_enabled | default(false) }}"
+# Worker capacity (see Configuration in ton-webhooks/README.md). The binary's own
+# defaults size a single small worker: 64 subscriptions and 4 live HTTP slots.
+webhooks_worker_max_subscriptions: "{{ services.webhooks.worker_max_subscriptions | default(1024) }}"
+webhooks_live_http: "{{ services.webhooks.live_http | default(32) }}"
+webhooks_backfill_http: "{{ services.webhooks.backfill_http | default(8) }}"
+webhooks_worker_service_pool_size: "{{ services.webhooks.worker_service_pool_size | default(16) }}"

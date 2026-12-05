@@ -39,6 +39,19 @@ RUN touch /app/suppression_mappings.txt && cmake -DPGTON=1 -DCMAKE_BUILD_TYPE=Re
      ton-integrity-checker ton-trace-emulator ton-finalized-streamer ton-trace-task-emulator ton-marker-cli ton-marker-core ton-marker pgton
 
 
+## Pure Go webhooks; native v3 parity tests run separately with integration_v3.
+FROM golang:1.26.3 AS webhooks-builder
+COPY ton-index-go/ /go/ton-index-go/
+COPY ton-webhooks/ /go/ton-webhooks/
+WORKDIR /go/ton-webhooks
+RUN CGO_ENABLED=0 go build -trimpath -o /out/ton-webhooks . \
+    && CGO_ENABLED=0 go build -trimpath -o /out/test-endpoint ./cmd/test-endpoint
+
+FROM webhooks-builder AS webhooks-test-builder
+RUN go test -race -tags integration -c -o /out/webhooks-integration.test ./integration
+WORKDIR /go/ton-index-go
+RUN go test -race ./index/strict ./index/rowdata ./index/parse ./index/models
+
 ## build index api service ton-index-go
 FROM golang:trixie AS index-api-builder
 
@@ -212,6 +225,23 @@ WORKDIR /app/build
 RUN cmake -DCMAKE_BUILD_TYPE=Release ../pgton \
     && cmake --build . --target pgton
 
+
+## webhook runtime; no native TON libraries
+FROM ubuntu:24.04 AS webhooks
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --uid 10001 --create-home webhooks
+COPY --from=webhooks-builder /out/ton-webhooks /usr/local/bin/
+USER 10001:10001
+ENTRYPOINT ["/usr/local/bin/ton-webhooks"]
+
+FROM webhooks AS webhooks-test-tools
+COPY --from=webhooks-builder /out/test-endpoint /usr/local/bin/
+COPY --from=webhooks-test-builder /out/webhooks-integration.test /usr/local/bin/
+COPY ton-webhooks/integration/source.sql /tests/ton-webhooks/integration/source.sql
+COPY ton-webhooks/integration/testdata /tests/ton-webhooks/integration/testdata
+ENTRYPOINT ["/usr/local/bin/test-endpoint"]
 
 ## postgresql service image base
 FROM postgres:18-bookworm AS postgres-pgton

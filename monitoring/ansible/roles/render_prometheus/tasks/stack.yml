@@ -64,3 +64,23 @@
     src: sql_exporters.json.j2
     dest: "{{ prometheus_render_output_dir }}/file_sd/sql_exporters.json"
     mode: "0644"
+
+- name: Validate webhook metrics targets
+  ansible.builtin.assert:
+    that:
+      - item is string
+      - item is match('^[^/@ ]+:[0-9]+$')
+    fail_msg: Webhook metrics targets must be private host:port addresses.
+  loop: "{{ prometheus_webhooks_targets }}"
+
+- name: Render webhook metrics targets
+  ansible.builtin.template:
+    src: ton_webhooks.json.j2
+    dest: "{{ prometheus_render_output_dir }}/file_sd/ton_webhooks.json"
+    mode: "0644"
+
+- name: Copy shared webhook alert rules into the bundle
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../../../prometheus/ton-webhooks.rules.yml"
+    dest: "{{ prometheus_render_output_dir }}/ton-webhooks.rules.yml"
+    mode: "0644"

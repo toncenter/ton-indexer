@@ -42,3 +42,10 @@ scrape_configs:
     file_sd_configs:
       - files:
           - {{ prometheus_render_install_dir }}/file_sd/sql_exporters.json
+
+  - job_name: ton_webhooks_{{ prometheus_render_stack_name }}
+    scrape_interval: 15s
+    scrape_timeout: 10s
+    file_sd_configs:
+      - files:
+          - {{ prometheus_render_install_dir }}/file_sd/ton_webhooks.json

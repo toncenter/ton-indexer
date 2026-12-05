@@ -1,0 +1,59 @@
+---
+# All stacks share rules that aggregate by environment/network. Including one
+# copy per stack would evaluate identical alerts and recording rules repeatedly.
+- name: Install shared webhook rules once
+  ansible.builtin.copy:
+    remote_src: true
+    src: "{{ prometheus_install_dir }}/{{ prometheus_deploy_stacks[0] }}/ton-webhooks.rules.yml"
+    dest: "{{ prometheus_install_dir }}/ton-webhooks.rules.yml"
+    owner: "{{ prometheus_config_owner }}"
+    group: "{{ prometheus_config_group }}"
+    mode: "0644"
+  notify: restart prometheus
+
+- name: Resolve existing alert rule includes
+  ansible.builtin.set_fact:
+    prometheus_webhooks_rule_path: "{{ prometheus_install_dir }}/ton-webhooks.rules.yml"
+    prometheus_existing_rule_files: "{{ prometheus_config_document.get('rule_files', []) }}"
+  no_log: true
+
+- name: Validate rule_files type
+  ansible.builtin.assert:
+    that:
+      - prometheus_existing_rule_files is sequence
+      - prometheus_existing_rule_files is not string
+    fail_msg: rule_files must be a YAML list.
+
+- name: Add shared webhook rules to existing rule_files
+  when:
+    - "'rule_files' in prometheus_config_document"
+    - prometheus_webhooks_rule_path not in prometheus_existing_rule_files
+  block:
+    - name: Validate block list layout
+      ansible.builtin.assert:
+        that:
+          - prometheus_config_text is regex('(?m)^rule_files:[ \t]*(?:#.*)?$')
+        fail_msg: Convert rule_files to a block list before deploying monitoring.
+
+    - name: Include shared rules without replacing existing rules
+      ansible.builtin.lineinfile:
+        path: "{{ prometheus_config_file }}"
+        insertafter: '^rule_files:[ \t]*(?:#.*)?$'
+        line: "  - {{ prometheus_webhooks_rule_path }}"
+        backup: true
+        validate: "{{ prometheus_promtool_path }} check config %s"
+      notify: restart prometheus
+
+- name: Add rule_files when no rules are configured
+  ansible.builtin.blockinfile:
+    path: "{{ prometheus_config_file }}"
+    marker: '# {mark} ANSIBLE MANAGED TON WEBHOOKS RULES'
+    insertafter: EOF
+    prepend_newline: true
+    block: |
+      rule_files:
+        - {{ prometheus_webhooks_rule_path }}
+    backup: true
+    validate: "{{ prometheus_promtool_path }} check config %s"
+  when: "'rule_files' not in prometheus_config_document"
+  notify: restart prometheus

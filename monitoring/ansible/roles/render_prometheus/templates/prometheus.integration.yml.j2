@@ -2,3 +2,6 @@
 # The path is resolved on the Prometheus host, not on the Ansible controller.
 scrape_config_files:
   - {{ prometheus_install_dir }}/{{ prometheus_render_stack_name }}/scrape_configs.yml
+# Merge with existing rule_files. Include the shared rules once per Prometheus.
+rule_files:
+  - {{ prometheus_install_dir }}/ton-webhooks.rules.yml

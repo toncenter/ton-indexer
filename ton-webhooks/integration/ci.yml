@@ -1,0 +1,8 @@
+# CI loads the test-tools target once, retaining all production runtime layers.
+services:
+  api:
+    entrypoint: [/usr/local/bin/ton-webhooks]
+  worker:
+    entrypoint: [/usr/local/bin/ton-webhooks]
+  migrate:
+    entrypoint: [/usr/local/bin/ton-webhooks]

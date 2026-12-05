@@ -1,0 +1,28 @@
+[Unit]
+Description={{ smokescreen_service }} service
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User={{ smokescreen_user }}
+Group={{ smokescreen_user }}
+ExecStart={{ smokescreen_root }}/current/smokescreen --listen-ip {{ smokescreen_bind_ip }} --listen-port {{ smokescreen_port }} --timeout 10s --dns-timeout 5s
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=45
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+# Smokescreen enumerates local interfaces through netlink for self-connection protection.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+CapabilityBoundingSet=
+UMask=0077
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

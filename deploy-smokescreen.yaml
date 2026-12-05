@@ -1,0 +1,92 @@
+---
+- name: Build pinned Smokescreen
+  hosts: builder
+  gather_facts: true
+  any_errors_fatal: true
+  vars_files: [ansible/webhooks/defaults.yml]
+  tasks:
+    - ansible.builtin.import_tasks: ansible/webhooks/tasks/toolchain.yml
+    - name: Create isolated build workspace
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: smokescreen
+      register: workspace
+    - block:
+        - name: Checkout pinned upstream source
+          ansible.builtin.git:
+            repo: https://github.com/stripe/smokescreen.git
+            dest: "{{ workspace.path }}/src"
+            version: "{{ smokescreen_revision }}"
+        - name: Build pure Go proxy
+          ansible.builtin.command:
+            argv: ["{{ webhooks_go_root }}/go/bin/go", build, -trimpath, -buildvcs=false, -tags, smokescreen_no_prometheus, -o, "{{ workspace.path }}/smokescreen", .]
+            chdir: "{{ workspace.path }}/src"
+          environment:
+            CGO_ENABLED: '0'
+            GOTOOLCHAIN: local
+          async: 900
+          poll: 10
+        - name: Collect proxy artifact
+          ansible.builtin.fetch:
+            src: "{{ workspace.path }}/smokescreen"
+            dest: "{{ webhooks_artifacts }}/smokescreen"
+            flat: true
+      always:
+        - name: Remove build workspace
+          ansible.builtin.file:
+            path: "{{ workspace.path }}"
+            state: absent
+
+- name: Deploy private egress proxy
+  hosts: smokescreen
+  become: true
+  gather_facts: true
+  any_errors_fatal: true
+  vars_files: [ansible/webhooks/defaults.yml]
+  tasks:
+    - name: Validate proxy topology
+      ansible.builtin.assert:
+        that:
+          - smokescreen_bind_ip in ansible_facts.all_ipv4_addresses
+          - smokescreen_bind_ip is match('^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)')
+    - name: Create isolated proxy user
+      ansible.builtin.user:
+        name: "{{ smokescreen_user }}"
+        system: true
+        create_home: false
+        shell: /usr/sbin/nologin
+    - name: Create proxy release directory
+      ansible.builtin.file:
+        path: "{{ smokescreen_root }}/releases/{{ smokescreen_revision }}"
+        state: directory
+        mode: '0755'
+    - name: Install proxy artifact
+      ansible.builtin.copy:
+        src: "{{ webhooks_artifacts }}/smokescreen"
+        dest: "{{ smokescreen_root }}/releases/{{ smokescreen_revision }}/smokescreen"
+        mode: '0755'
+    - name: Select proxy release
+      ansible.builtin.file:
+        src: "{{ smokescreen_root }}/releases/{{ smokescreen_revision }}"
+        dest: "{{ smokescreen_root }}/current"
+        state: link
+    - name: Install proxy systemd unit
+      ansible.builtin.template:
+        src: ansible/webhooks/templates/smokescreen.service.j2
+        dest: "{{ systemd_service_path }}/{{ smokescreen_service }}.service"
+        mode: '0644'
+    - name: Validate unit with the installed systemd version
+      ansible.builtin.command:
+        argv: [systemd-analyze, verify, "{{ systemd_service_path }}/{{ smokescreen_service }}.service"]
+      changed_when: false
+    - name: Start proxy
+      ansible.builtin.systemd_service:
+        name: "{{ smokescreen_service }}"
+        enabled: true
+        daemon_reload: true
+        state: restarted
+    - name: Check private proxy listener
+      ansible.builtin.wait_for:
+        host: "{{ smokescreen_bind_ip }}"
+        port: "{{ smokescreen_port }}"
+        timeout: 30
