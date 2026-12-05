@@ -135,17 +135,19 @@ public:
       from_seqno_(from_seqno), to_seqno_(to_seqno), force_index_(force_index), collect_gramstat_(collect_gramstat),
       max_active_tasks_(max_active_tasks), prewarm_count_(prewarm_count), max_queue_(std::move(max_queue)),
       stats_timeout_(stats_timeout), watcher_(watcher), db_event_fifo_path_(std::move(db_event_fifo_path)) {
-        CHECK((!run_ || !is_bounded_archive_range()) && "ReplayRun and bounded archive mode are mutually exclusive");
+        CHECK((!run_ || run_->mode != mch::RunMode::task || !is_bounded_archive_range()) &&
+              "Task mode and bounded archive mode are mutually exclusive");
         CHECK(static_cast<bool>(run_) == static_cast<bool>(prep_));
         if (run_) {
           CHECK(run_->policy.workers > 0);
-          to_seqno_ = 0;
           if (run_->mode == mch::RunMode::task) {
             CHECK((run_->scan_from > 0 && run_->scan_from <= run_->scan_to &&
                    run_->scan_to < static_cast<std::uint32_t>(INT32_MAX)) && "Task scan bounds must fit the scheduler");
             CHECK(run_->no_insert_below == UINT32_MAX && "Task runs must disable inserts");
             from_seqno_ = 0;
             to_seqno_ = static_cast<std::int32_t>(run_->scan_to);
+          } else if (!is_bounded_archive_range()) {
+            to_seqno_ = 0;
           }
         }
       };

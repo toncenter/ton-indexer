@@ -168,9 +168,20 @@ void ClassificationTaskRunner::prepare_run() {
     }
     const auto partitioned = PartitionManagerPostgres::get_action_seqno_bounds(c);
     pqxx::read_transaction txn(c);
+    offline_frontier_ = false;
     const auto frontier = txn.exec("SELECT finalized_mc_seqno FROM _ton_indexer_progress WHERE id = 1");
-    if (frontier.size() != 1 || frontier[0][0].is_null()) throw std::runtime_error("Missing live frontier");
-    const auto live = frontier[0][0].as<std::uint32_t>();
+    std::uint32_t live = 0;
+    if (frontier.size() == 1 && !frontier[0][0].is_null()) {
+      live = frontier[0][0].as<std::uint32_t>();
+    } else if (no_leader_) {
+      // Offline archive DBs omit _ton_indexer_progress; allow tasks up to the highest imported masterchain block.
+      const auto imported = txn.exec("SELECT max(seqno) FROM blocks WHERE workchain = -1");
+      if (imported.size() != 1 || imported[0][0].is_null()) throw std::runtime_error("Missing live frontier");
+      live = imported[0][0].as<std::uint32_t>();
+      offline_frontier_ = true;
+    } else {
+      throw std::runtime_error("Missing live frontier");
+    }
     input_ = mch::TaskPlanInput{run.from, run.to, std::move(inventory), 0, partitioned, live, run.trace_filter};
     auto promise = td::PromiseCreator::lambda([self = actor_id(this)](td::Result<ton::BlockSeqno> oldest) {
       td::actor::send_closure(self, &ClassificationTaskRunner::oldest_received, std::move(oldest));
@@ -194,7 +205,9 @@ void ClassificationTaskRunner::oldest_received(td::Result<ton::BlockSeqno> oldes
     return;
   }
   input_->oldest_available = oldest.move_as_ok();
-  auto plan = mch::plan_task_run(*input_, policy_);
+  auto policy = policy_;
+  if (offline_frontier_) policy.live_margin = 0;
+  auto plan = mch::plan_task_run(*input_, policy);
   if (plan.refusal != mch::TaskPlanRefusal::none) {
     ++refusals_[static_cast<std::size_t>(plan.refusal)];
     LOG(WARNING) << "Task run " << run.from << ".." << run.to << ": " << refusal_name(plan.refusal);

@@ -3206,12 +3206,13 @@ void InsertBatchPostgres::commit_prepared_batch() {
   publish_split_after_commit(c);
   drop_old_partitions_after_commit(c);
 
+  // Commit classifications before acknowledging tasks so bounded runs do not exit mid-write.
+  write_classifications(c, classifications);
+
   for (auto& task : insert_tasks_) {
     task.promise_.set_result(get_insert_result());
   }
   promise_.set_result(get_insert_result());
-
-  write_classifications(c, classifications);
 
   g_statistics.record_time(INSERT_BATCH_CONNECT, connect_timer.elapsed() * 1e3);
   g_statistics.record_time(INSERT_BATCH_EXEC_DATA, data_timer.elapsed() * 1e3);

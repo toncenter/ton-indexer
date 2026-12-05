@@ -177,7 +177,15 @@ void IndexScheduler::run() {
                   << ", to=" << to_seqno_ << ", prewarm=" << prewarm_count_;
         if (force_index_) {
             LOG(WARNING) << "Force reindexing enabled for bounded archive range";
-            start_from_seqno(prewarm_start_seqno(static_cast<ton::BlockSeqno>(from_seqno_)), true);
+            const auto start_seqno = prewarm_start_seqno(static_cast<ton::BlockSeqno>(from_seqno_));
+            if (run_) {
+                run_->scan_from = start_seqno;
+                run_->scan_to = static_cast<std::uint32_t>(to_seqno_);
+                run_->no_insert_below = static_cast<std::uint32_t>(from_seqno_);
+                run_->classify_from = static_cast<std::uint32_t>(from_seqno_);
+                run_->classify_to = static_cast<std::uint32_t>(to_seqno_);
+            }
+            start_from_seqno(start_seqno, true);
             return;
         }
 
@@ -282,7 +290,9 @@ void IndexScheduler::process_resume_seqno(td::Result<InsertManagerInterface::Res
 void IndexScheduler::process_replay_resume(InsertManagerInterface::ResumeState resume,
                                          td::Result<ton::BlockSeqno> oldest) {
     if (oldest.is_error()) {
-        LOG(ERROR) << "Error reading oldest masterchain seqno: " << oldest.move_as_error();
+        auto error = oldest.move_as_error();
+        LOG(ERROR) << "Error reading oldest masterchain seqno: " << error;
+        if (run_done_) run_done_.set_error(std::move(error));
         watcher_.reset();
         stop();
         return;
@@ -379,12 +389,20 @@ void IndexScheduler::process_archive_existing_seqnos(td::Result<std::vector<std:
     if (first_missing_seqno == 0) {
         LOG(INFO) << "Bounded archive range " << from_seqno_ << ".." << to_seqno_
                   << " is already fully present in Postgres";
+        if (run_done_) run_done_.set_value(std::move(run_report_));
         watcher_.reset();
         stop();
         return;
     }
 
     const auto start_seqno = prewarm_start_seqno(first_missing_seqno);
+    if (run_) {
+        run_->scan_from = start_seqno;
+        run_->scan_to = static_cast<std::uint32_t>(to_seqno_);
+        run_->no_insert_below = first_missing_seqno;
+        run_->classify_from = first_missing_seqno;
+        run_->classify_to = static_cast<std::uint32_t>(to_seqno_);
+    }
     LOG(INFO) << "First missing archive seqno: " << first_missing_seqno
               << "; starting read pipeline from " << start_seqno;
     start_from_seqno(start_seqno, true);
@@ -654,7 +672,7 @@ void IndexScheduler::detect_interfaces(std::uint32_t mc_seqno) {
 void IndexScheduler::collect_token_history(std::uint32_t mc_seqno) {
     auto& task = assembled_seqnos_.at(mc_seqno);
     task.parent_view.reset();
-    if (!run_ || mc_seqno >= run_->no_insert_below) {
+    if (!run_ || (mc_seqno >= run_->no_insert_below && should_insert_seqno(mc_seqno))) {
         start_seqno_otel_stage(mc_seqno, "collect_token_history");
         auto& parsed_block = task.block;
         auto history = account_history::collect_states(mc_seqno, *parsed_block);
@@ -726,8 +744,10 @@ void IndexScheduler::classify_seqno(std::uint32_t mc_seqno) try {
         }
     }
     auto inputs = payload_buffer_->add_block(mc_seqno, *parsed_block);
+    const bool skip_classify = run_->mode == mch::RunMode::live && !should_insert_seqno(mc_seqno);
     for (auto &input : inputs) {
-        if (input.trace.mc_seqno_end < run_->classify_from || input.trace.mc_seqno_end > run_->classify_to ||
+        if (skip_classify || input.trace.mc_seqno_end < run_->classify_from ||
+            input.trace.mc_seqno_end > run_->classify_to ||
             (run_->classify_filter && input.trace.trace_id != *run_->classify_filter)) {
             ++suppressed_;
             continue;
@@ -797,7 +817,7 @@ void IndexScheduler::seqno_trace_classified(std::uint32_t mc_seqno, schema::Trac
 
 void IndexScheduler::abort_classification(std::uint32_t mc_seqno, td::Status error) {
     LOG(ERROR) << "Classification aborted seqno=" << mc_seqno << ": " << error;
-    if (run_ && run_->mode == mch::RunMode::task) run_done_.set_error(std::move(error));
+    if (run_done_) run_done_.set_error(std::move(error));
     watcher_.reset();
     stop();
 }
@@ -811,7 +831,7 @@ void IndexScheduler::seqno_classified(std::uint32_t mc_seqno, td::Result<td::Uni
     auto block = block_results_.extract(mc_seqno);
     if (!block.empty() && !block.mapped().traces.empty()) {
         parsed_block->classification_ = std::make_shared<mch::BlockClassification>(std::move(block.mapped()));
-    } else if (run_ && run_->mode == mch::RunMode::live &&
+    } else if (run_ && run_->mode == mch::RunMode::live && should_insert_seqno(mc_seqno) &&
                mc_seqno >= run_->classify_from && mc_seqno <= run_->classify_to) {
         parsed_block->classification_ = std::make_shared<mch::BlockClassification>();
     }
@@ -996,7 +1016,12 @@ void IndexScheduler::maybe_finish_run() {
         run_report_.suppressed = suppressed_;
         run_done_.set_result(std::move(run_report_));
     } else {
+        if (run_) {
+            print_stats();
+            payload_buffer_.reset();
+        }
         LOG(INFO) << "Finished bounded archive range " << from_seqno_ << ".." << to_seqno_;
+        if (run_done_) run_done_.set_value(std::move(run_report_));
     }
     watcher_.reset();
     stop();

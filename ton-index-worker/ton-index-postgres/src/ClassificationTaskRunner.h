@@ -15,10 +15,10 @@ class ClassificationTaskRunner : public td::actor::Actor {
   ClassificationTaskRunner(std::string connection_string, std::string working_dir,
                            td::actor::ActorId<DbScanner> scanner, td::actor::ActorId<ParseManager> parser,
                            mch::ClassifyPolicy policy, std::shared_ptr<const mch::MchEnginePrep> prep,
-                           bool once, double poll_seconds, td::Promise<td::Unit> done)
+                           bool once, double poll_seconds, bool no_leader, td::Promise<td::Unit> done)
       : connection_string_(std::move(connection_string)), working_dir_(std::move(working_dir)),
         scanner_(scanner), parser_(parser), policy_(policy), prep_(std::move(prep)),
-        once_(once), poll_seconds_(poll_seconds), done_(std::move(done)) {}
+        once_(once), no_leader_(no_leader), poll_seconds_(poll_seconds), done_(std::move(done)) {}
 
   static std::uint64_t enqueue_range(const std::string &connection_string, std::uint32_t from, std::uint32_t to);
   void start_up() override;
@@ -39,6 +39,8 @@ class ClassificationTaskRunner : public td::actor::Actor {
   mch::ClassifyPolicy policy_;
   std::shared_ptr<const mch::MchEnginePrep> prep_;
   bool once_;
+  bool no_leader_;
+  bool offline_frontier_{false};
   double poll_seconds_;
   td::Promise<td::Unit> done_;
   td::actor::ActorOwn<IndexScheduler> scheduler_;

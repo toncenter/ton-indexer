@@ -219,8 +219,14 @@ bool try_acquire_partition_manager_lock(pqxx::work& txn) {
 std::pair<std::uint32_t, std::uint32_t> PartitionManagerPostgres::get_action_seqno_bounds(
     pqxx::connection& c) {
   pqxx::work txn(c);
-  const auto ranges = get_existing_partition_ranges(get_existing_partitions(txn, "actions"), "actions");
+  const auto existing = get_existing_partitions(txn, "actions");
+  const auto ranges = get_existing_partition_ranges(existing, "actions");
   if (ranges.empty()) {
+    // Unpartitioned deployments store all seqnos in actions_default; once numbered
+    // range partitions exist, stay bounded to them so dropped windows stay refused.
+    if (existing.count(default_partition_name("actions")) > 0) {
+      return {1, UINT32_MAX};
+    }
     return {1, 0};
   }
   auto end = ranges.front().end;

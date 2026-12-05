@@ -326,9 +326,8 @@ int main(int argc, char *argv[]) {
   });
   p.add_option('\0', "force", "Ignore existing seqnos and force reindex", [&]() {
     force_index = true;
-    LOG(WARNING) << "Force reindexing enabled";
   });
-  p.add_option('\0', "no-leader", "Disable Postgres leader/standby coordination; only valid with --from and --to", [&]() {
+  p.add_option('\0', "no-leader", "Disable Postgres leader/standby coordination; valid with --from/--to or --mch-task-mode", [&]() {
     no_leader = true;
   });
   p.add_checked_option('\0', "prewarm", "Number of masterchain blocks used for TraceAssembler warmup/backtrack", [&](td::Slice value) {
@@ -651,12 +650,16 @@ int main(int argc, char *argv[]) {
     LOG(ERROR) << "--from must be less than or equal to --to";
     std::_Exit(2);
   }
-  if (enable_classifier && bounded_archive_range) {
-    LOG(ERROR) << "--enable-classifier cannot be combined with a bounded --from/--to range";
+  if (enable_classifier && to_seqno > 0 && from_seqno == 0) {
+    LOG(ERROR) << "--enable-classifier with --to requires --from";
+    std::_Exit(2);
+  }
+  if (enable_classifier && force_index && !bounded_archive_range) {
+    LOG(ERROR) << "--enable-classifier with --force requires --from and --to";
     std::_Exit(2);
   }
   if (no_leader && !bounded_archive_range && !mch_task_mode) {
-    LOG(ERROR) << "--no-leader is only valid when both --from and --to are specified";
+    LOG(ERROR) << "--no-leader requires --from and --to, or --mch-task-mode";
     std::_Exit(2);
   }
   if (bounded_archive_range && partition_config.enabled) {
@@ -739,12 +742,21 @@ int main(int argc, char *argv[]) {
       });
       task_runner_ = td::actor::create_actor<ClassificationTaskRunner>(
           "mch-tasks", credential.get_connection_string(), working_dir, db_scanner_.get(), parse_manager_.get(),
-          mch_policy, mch_prep, mch_task_once, mch_task_poll, std::move(done));
+          mch_policy, mch_prep, mch_task_once, mch_task_poll, no_leader, std::move(done));
     });
   } else {
-    scheduler.run_in_context([&, watcher = std::move(watcher)] { index_scheduler_ = td::actor::create_actor<IndexScheduler>("indexscheduler", db_scanner_.get(),
-      insert_manager_.get(), parse_manager_.get(), working_dir, from_seqno, to_seqno, force_index, max_active_tasks, max_queue, stats_timeout, watcher, prewarm_count,
-      db_event_fifo_path, gramstat, mch_run, mch_prep);
+    scheduler.run_in_context([&, watcher = std::move(watcher)] {
+      td::Promise<mch::RunReport> run_done;
+      if (mch_run) {
+        run_done = td::PromiseCreator::lambda([exit_status](td::Result<mch::RunReport> result) {
+          if (result.is_error()) {
+            exit_status->store(1);
+          }
+        });
+      }
+      index_scheduler_ = td::actor::create_actor<IndexScheduler>("indexscheduler", db_scanner_.get(),
+        insert_manager_.get(), parse_manager_.get(), working_dir, from_seqno, to_seqno, force_index, max_active_tasks, max_queue, stats_timeout, watcher, prewarm_count,
+        db_event_fifo_path, gramstat, mch_run, mch_prep, std::move(run_done));
     });
     if (!bounded_archive_range && failover_check_interval > 0) {
       scheduler.run_in_context([&] {
