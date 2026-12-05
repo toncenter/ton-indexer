@@ -13,6 +13,7 @@
 #include "vm/cells/CellSlice.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <utility>
 #include <variant>
 
@@ -20,15 +21,30 @@
 // Detects special cases of Actions like - Jetton transfers and burns, NFT transfers
 class ActionDetector: public td::actor::Actor {
 private:
+  std::uint32_t mc_seqno_;
   ParsedBlockPtr block_;
   td::Promise<ParsedBlockPtr> promise_;
   td::Timer timer_{true};
 public:
-  ActionDetector(ParsedBlockPtr block, td::Promise<ParsedBlockPtr> promise): block_(block), promise_(std::move(promise)) {
+  ActionDetector(std::uint32_t mc_seqno, ParsedBlockPtr block, td::Promise<ParsedBlockPtr> promise)
+      : mc_seqno_(mc_seqno), block_(std::move(block)), promise_(std::move(promise)) {
   }
 
   void start_up() override {
     timer_.resume();
+    // These are the outputs of this detector, including StakingEventProcessor.
+    // A retry starts from the same assembled block, even after a partial attempt.
+    block_->events_.clear();
+    block_->validator_elections_.clear();
+    block_->validator_cycles_.clear();
+    block_->validator_complaints_.clear();
+    block_->validator_round_results_.clear();
+    auto round_results = elector::collect_round_results(*block_);
+    if (round_results.is_error()) {
+      LOG(ERROR) << "Failed to collect Elector round results for MC " << mc_seqno_ << ": " << round_results.move_as_error();
+    } else {
+      block_->validator_round_results_ = round_results.move_as_ok();
+    }
     StakingEventProcessor staking_processor(block_);
     for (const auto& block : block_->blocks_) {
       for (const auto& transaction : block.transactions) {

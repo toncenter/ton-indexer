@@ -1,5 +1,8 @@
 #include "IndexScheduler.h"
 #include "BlockInterfacesDetector.h"
+#include "AccountDeltas.h"
+#include "Deployments.h"
+#include "AccountStateHistory.h"
 #include "Statistics.h"
 #include "common/delay.h"
 #include "td/utils/StringBuilder.h"
@@ -91,8 +94,8 @@ void IndexScheduler::alarm() {
         next_print_stats_ = td::Timestamp::in(stats_timeout_);
     }
     if (next_statistics_flush_.is_in_past()) {
-        ton::delay_action([working_dir = this->working_dir_]() {
-            auto stats = g_statistics.generate_report_and_reset();
+        ton::delay_action([working_dir = this->working_dir_, parents = parents_]() {
+            auto stats = g_statistics.generate_report_and_reset() + parents->report();
             auto path = working_dir + "/" + "stats.txt";
             auto status = td::atomic_write_file(path, std::move(stats));
             if (status.is_error()) {
@@ -120,7 +123,10 @@ void IndexScheduler::alarm() {
 
 void IndexScheduler::request_insert_queue_state() {
     auto P = td::PromiseCreator::lambda([SelfId = actor_id(this)](td::Result<QueueState> R){
-        R.ensure();
+        if (R.is_error()) {
+            LOG(ERROR) << "Failed to read insert queue state: " << R.move_as_error();
+            return;  // the next alarm polls again
+        }
         td::actor::send_closure(SelfId, &IndexScheduler::got_insert_queue_state, R.move_as_ok());
     });
     td::actor::send_closure(insert_manager_, &InsertManagerInterface::get_insert_queue_state, std::move(P));
@@ -453,7 +459,9 @@ void IndexScheduler::seqno_fetched(std::uint32_t mc_seqno, schema::MasterchainBl
     finish_seqno_otel_stage(mc_seqno);
     start_seqno_otel_stage(mc_seqno, "parse_seqno");
 
-    auto P = td::PromiseCreator::lambda([SelfId = actor_id(this), mc_seqno](td::Result<ParsedBlockPtr> R) {
+    // Construct the promise only once a reader is available: destroying an
+    // unused promise would enqueue a second retry of the same seqno.
+    auto on_parsed = [SelfId = actor_id(this), mc_seqno](td::Result<ParsedBlockPtr> R) {
         if (R.is_error()) {
             auto error = R.move_as_error();
             LOG(ERROR) << "Failed to parse seqno " << mc_seqno << ": " << error;
@@ -462,10 +470,11 @@ void IndexScheduler::seqno_fetched(std::uint32_t mc_seqno, schema::MasterchainBl
             return;
         }
         td::actor::send_closure(SelfId, &IndexScheduler::seqno_parsed, mc_seqno, R.move_as_ok());
-    });
+    };
 
     td::actor::send_closure(db_scanner_, &DbScanner::get_cell_db_reader, 
-        [SelfId = actor_id(this), parse_manager = parse_manager_, mc_seqno, block_data_state, P = std::move(P)](td::Result<std::shared_ptr<vm::CellDbReader>> cell_db_reader) mutable {
+        [SelfId = actor_id(this), parse_manager = parse_manager_, mc_seqno, block_data_state = std::move(block_data_state),
+         on_parsed = std::move(on_parsed)](td::Result<std::shared_ptr<vm::CellDbReader>> cell_db_reader) mutable {
             if (cell_db_reader.is_error()) {
                 auto error = cell_db_reader.move_as_error();
                 LOG(ERROR) << "Failed to get cell DB reader for seqno " << mc_seqno << ": " << error;
@@ -473,7 +482,8 @@ void IndexScheduler::seqno_fetched(std::uint32_t mc_seqno, schema::MasterchainBl
                                         std::string("index_postgres.cell_db_reader_error"), std::move(error), false);
                 return;
             }
-            td::actor::send_closure(parse_manager, &ParseManager::parse, mc_seqno, std::move(block_data_state), cell_db_reader.move_as_ok(), std::move(P));
+            td::actor::send_closure(parse_manager, &ParseManager::parse, mc_seqno, std::move(block_data_state),
+                                    cell_db_reader.move_as_ok(), td::PromiseCreator::lambda(std::move(on_parsed)));
     });
 }
 
@@ -499,58 +509,104 @@ void IndexScheduler::seqno_parsed(std::uint32_t mc_seqno, ParsedBlockPtr parsed_
 void IndexScheduler::seqno_traces_assembled(std::uint32_t mc_seqno, ParsedBlockPtr parsed_block) {
     LOG(DEBUG) << "Assembled traces for seqno " << mc_seqno;
     finish_seqno_otel_stage(mc_seqno);
+    // Publish the parent view exactly once, in assembly order. An interface
+    // retry must still read this block's view even if later MCs have finished.
+    auto parent_view = std::make_shared<const ParentAccountView>(parents_->observe(mc_seqno, *parsed_block));
+    CHECK(assembled_seqnos_.emplace(mc_seqno, AssembledSeqno{std::move(parsed_block), std::move(parent_view)}).second);
+    detect_interfaces(mc_seqno);
+}
+
+td::Promise<ParsedBlockPtr> IndexScheduler::detector_promise(std::uint32_t mc_seqno, AssembledStage stage,
+                                                            AssembledStage next, const char* error_type) {
+    return [SelfId = actor_id(this), mc_seqno, stage, next, error_type](td::Result<ParsedBlockPtr> result) {
+        if (result.is_error()) {
+            td::actor::send_closure(SelfId, &IndexScheduler::stage_failed, mc_seqno, stage,
+                                    std::string(error_type), result.move_as_error());
+        } else {
+            td::actor::send_closure(SelfId, next, mc_seqno);
+        }
+    };
+}
+
+void IndexScheduler::detect_interfaces(std::uint32_t mc_seqno) {
     start_seqno_otel_stage(mc_seqno, "detect_interfaces");
-
-    auto P = td::PromiseCreator::lambda([SelfId = actor_id(this), mc_seqno](td::Result<ParsedBlockPtr> R) {
-        if (R.is_error()) {
-            auto error = R.move_as_error();
-            LOG(ERROR) << "Failed to detect interfaces for seqno " << mc_seqno << ": " << error;
-            td::actor::send_closure(SelfId, &IndexScheduler::handle_seqno_failure, mc_seqno,
-                                    std::string("index_postgres.interface_error"), std::move(error), false);
-            return;
-        }
-        td::actor::send_closure(SelfId, &IndexScheduler::seqno_interfaces_processed, mc_seqno, R.move_as_ok());
-    });
-    td::actor::create_actor<BlockInterfaceProcessor>("BlockInterfaceProcessor", std::move(parsed_block), std::move(P)).release();
+    auto& task = assembled_seqnos_.at(mc_seqno);
+    auto promise = detector_promise(mc_seqno, &IndexScheduler::detect_interfaces,
+                                    &IndexScheduler::collect_token_history, "index_postgres.interface_error");
+    td::actor::create_actor<BlockInterfaceProcessor>("BlockInterfaceProcessor", task.block, std::move(promise),
+                                                    parents_, task.parent_view).release();
 }
 
-void IndexScheduler::seqno_interfaces_processed(std::uint32_t mc_seqno, ParsedBlockPtr parsed_block) {
-    LOG(DEBUG) << "Interfaces processed for seqno " << mc_seqno;
-    finish_seqno_otel_stage(mc_seqno);
+void IndexScheduler::collect_token_history(std::uint32_t mc_seqno) {
+    start_seqno_otel_stage(mc_seqno, "collect_token_history");
+    auto& task = assembled_seqnos_.at(mc_seqno);
+    task.parent_view.reset();
+    auto& parsed_block = task.block;
+    auto history = account_history::collect_states(mc_seqno, *parsed_block);
+    if (history.is_error()) {
+        stage_failed(mc_seqno, &IndexScheduler::collect_token_history, "indexer.token_history_error", history.move_as_error());
+        return;
+    }
+    auto states = history.move_as_ok();
+    parsed_block->jetton_wallet_states_ = std::move(states.jetton_wallets);
+    parsed_block->nft_item_states_ = std::move(states.nft_items);
+    detect_actions(mc_seqno);
+}
+
+void IndexScheduler::detect_actions(std::uint32_t mc_seqno) {
     start_seqno_otel_stage(mc_seqno, "detect_actions");
-
-    auto P = td::PromiseCreator::lambda([SelfId = actor_id(this), mc_seqno](td::Result<ParsedBlockPtr> R) {
-        if (R.is_error()) {
-            auto error = R.move_as_error();
-            LOG(ERROR) << "Failed to detect actions for seqno " << mc_seqno << ": " << error;
-            td::actor::send_closure(SelfId, &IndexScheduler::handle_seqno_failure, mc_seqno,
-                                    std::string("index_postgres.action_error"), std::move(error), false);
-            return;
-        }
-        td::actor::send_closure(SelfId, &IndexScheduler::seqno_actions_processed, mc_seqno, R.move_as_ok());
-    });
-    td::actor::create_actor<ActionDetector>("ActionDetector", std::move(parsed_block), std::move(P)).release();
+    auto promise = detector_promise(mc_seqno, &IndexScheduler::detect_actions,
+                                    &IndexScheduler::seqno_actions_processed, "index_postgres.action_error");
+    td::actor::create_actor<ActionDetector>("ActionDetector", mc_seqno, assembled_seqnos_.at(mc_seqno).block,
+                                            std::move(promise)).release();
 }
 
-void IndexScheduler::seqno_actions_processed(std::uint32_t mc_seqno, ParsedBlockPtr parsed_block) {
+void IndexScheduler::seqno_actions_processed(std::uint32_t mc_seqno) {
     LOG(DEBUG) << "Actions processed for seqno " << mc_seqno;
     finish_seqno_otel_stage(mc_seqno);
-    const auto* mc_block = find_masterchain_block(*parsed_block);
-    const std::int32_t block_gen_utime = mc_block ? mc_block->gen_utime : 0;
     if (!should_insert_seqno(mc_seqno)) {
-        seqno_processed_without_insert(mc_seqno, mc_seqno < static_cast<std::uint32_t>(from_seqno_) ? "prewarm" : "already_present", block_gen_utime);
+        const auto* mc_block = find_masterchain_block(*assembled_seqnos_.at(mc_seqno).block);
+        seqno_processed_without_insert(mc_seqno, mc_seqno < static_cast<std::uint32_t>(from_seqno_) ? "prewarm" : "already_present",
+                                       mc_block ? mc_block->gen_utime : 0);
         return;
     }
 
+    if (collect_gramstat_) {
+        collect_gramstat(mc_seqno);
+    } else {
+        insert_seqno(mc_seqno);
+    }
+}
+
+void IndexScheduler::collect_gramstat(std::uint32_t mc_seqno) {
+    start_seqno_otel_stage(mc_seqno, "gramstat");
+    auto& parsed_block = assembled_seqnos_.at(mc_seqno).block;
+    auto deltas = gramstat::calculate_account_deltas(mc_seqno, *parsed_block);
+    if (deltas.is_error()) {
+        stage_failed(mc_seqno, &IndexScheduler::collect_gramstat, "indexer.gramstat_error", deltas.move_as_error());
+        return;
+    }
+    auto deployments = gramstat::collect_deployments(mc_seqno, *parsed_block);
+    if (deployments.is_error()) {
+        stage_failed(mc_seqno, &IndexScheduler::collect_gramstat, "indexer.gramstat_error", deployments.move_as_error());
+        return;
+    }
+    parsed_block->account_deltas_ = deltas.move_as_ok();
+    parsed_block->deployments_ = deployments.move_as_ok();
+    insert_seqno(mc_seqno);
+}
+
+void IndexScheduler::insert_seqno(std::uint32_t mc_seqno) {
+    auto& parsed_block = assembled_seqnos_.at(mc_seqno).block;
+    const auto* mc_block = find_masterchain_block(*parsed_block);
+    const std::int32_t block_gen_utime = mc_block ? mc_block->gen_utime : 0;
     start_seqno_otel_stage(mc_seqno, "insert_seqno");
     set_seqno_otel_attribute(mc_seqno, "ton.indexer.insert.force", is_in_sync_);
 
     auto P = td::PromiseCreator::lambda([SelfId = actor_id(this), mc_seqno, block_gen_utime, timer = td::Timer{}](td::Result<InsertManagerInterface::InsertResult> R) {
         if (R.is_error()) {
-            auto error = R.move_as_error();
-            LOG(ERROR) << "Failed to insert seqno " << mc_seqno << ": " << error;
-            td::actor::send_closure(SelfId, &IndexScheduler::handle_seqno_failure, mc_seqno,
-                                    std::string("index_postgres.insert_error"), std::move(error), false);
+            td::actor::send_closure(SelfId, &IndexScheduler::stage_failed, mc_seqno, &IndexScheduler::insert_seqno,
+                                    std::string("index_postgres.insert_error"), R.move_as_error());
             return;
         }
         auto result = R.move_as_ok();
@@ -562,12 +618,16 @@ void IndexScheduler::seqno_actions_processed(std::uint32_t mc_seqno, ParsedBlock
         g_statistics.record_time(INSERT_SEQNO, timer.elapsed() * 1e3);
         td::actor::send_closure(SelfId, &IndexScheduler::seqno_inserted, mc_seqno, block_gen_utime);
     });
-    inserting_seqnos_.insert(mc_seqno);
     auto Q = td::PromiseCreator::lambda([SelfId = actor_id(this), mc_seqno](td::Result<QueueState> R){
-        R.ensure();
+        if (R.is_error()) {
+            // Only the separate insert promise decides whether to retry. Keep
+            // the processing slot until that result arrives.
+            LOG(ERROR) << "No insert queue acknowledgment for seqno " << mc_seqno << ": " << R.move_as_error();
+            return;
+        }
         td::actor::send_closure(SelfId, &IndexScheduler::seqno_queued_to_insert, mc_seqno, R.move_as_ok());
     });
-    td::actor::send_closure(insert_manager_, &InsertManagerInterface::insert, mc_seqno, std::move(parsed_block), 
+    td::actor::send_closure(insert_manager_, &InsertManagerInterface::insert, mc_seqno, parsed_block,
                                 is_in_sync_, std::move(Q), std::move(P));
 }
 
@@ -577,6 +637,7 @@ void IndexScheduler::seqno_processed_without_insert(std::uint32_t mc_seqno, cons
     set_seqno_otel_attribute(mc_seqno, "ton.indexer.insert.skip_reason", std::string(reason), true);
     finish_seqno_otel_trace(mc_seqno);
     note_indexed_block_utime(block_gen_utime);
+    assembled_seqnos_.erase(mc_seqno);
     processing_seqnos_.erase(mc_seqno);
     indexed_seqnos_.insert(mc_seqno);
     if (mc_seqno > static_cast<std::uint32_t>(last_indexed_seqno_)) {
@@ -616,7 +677,7 @@ void IndexScheduler::maybe_finish_bounded_range() {
     if (!is_bounded_archive_range()) {
         return;
     }
-    if (last_known_seqno_ < to_seqno_ || !queued_seqnos_.empty() || !processing_seqnos_.empty() || !inserting_seqnos_.empty()
+    if (last_known_seqno_ < to_seqno_ || !queued_seqnos_.empty() || !processing_seqnos_.empty() || !assembled_seqnos_.empty()
         || cur_queue_state_.blocks_ != 0) {
         return;
     }
@@ -652,7 +713,10 @@ void IndexScheduler::print_stats() {
 
 void IndexScheduler::seqno_queued_to_insert(std::uint32_t mc_seqno, QueueState status) {
     LOG(DEBUG) << "Seqno queued to insert " << mc_seqno;
-    processing_seqnos_.erase(mc_seqno);
+    auto task = assembled_seqnos_.find(mc_seqno);
+    if (task != assembled_seqnos_.end() && !task->second.retrying_insert) {
+        processing_seqnos_.erase(mc_seqno);
+    }
     got_insert_queue_state(status);
 }
 
@@ -684,7 +748,8 @@ void IndexScheduler::seqno_inserted(std::uint32_t mc_seqno, std::int32_t block_g
     finish_seqno_otel_stage(mc_seqno);
     finish_seqno_otel_trace(mc_seqno);
     note_indexed_block_utime(block_gen_utime);
-    inserting_seqnos_.erase(mc_seqno);
+    assembled_seqnos_.erase(mc_seqno);
+    processing_seqnos_.erase(mc_seqno);
     indexed_seqnos_.insert(mc_seqno);
     if (mc_seqno > last_indexed_seqno_) {
         last_indexed_seqno_ = mc_seqno;
@@ -707,8 +772,30 @@ void IndexScheduler::get_contiguous_indexed_seqno(td::Promise<std::int32_t> prom
 
 void IndexScheduler::handle_seqno_failure(std::uint32_t mc_seqno, std::string error_type, td::Status error, bool silent) {
     fail_seqno_otel_trace(mc_seqno, error_type, error, silent);
-    inserting_seqnos_.erase(mc_seqno);
     reschedule_seqno(mc_seqno, silent);
+}
+
+void IndexScheduler::stage_failed(std::uint32_t mc_seqno, AssembledStage stage, std::string error_type, td::Status error) {
+    auto& task = assembled_seqnos_.at(mc_seqno);
+    const auto delay = task.retry_delay_seconds;
+    task.retry_delay_seconds = std::min(2 * delay, 60u);
+    LOG(ERROR) << error_type << " for seqno " << mc_seqno << ": " << error << "; retrying stage in " << delay << "s";
+    fail_seqno_otel_trace(mc_seqno, error_type, error, false);
+    if (stage == &IndexScheduler::insert_seqno) {
+        // A queued insert normally releases its processing slot before the DB
+        // acknowledgment. Charge failed inserts to admission until committed;
+        // repeated queue acknowledgments must not admit unbounded new blocks.
+        task.retrying_insert = true;
+        processing_seqnos_.insert(mc_seqno);
+    }
+    ton::delay_action([SelfId = actor_id(this), mc_seqno, stage] {
+        td::actor::send_closure(SelfId, &IndexScheduler::retry_stage, mc_seqno, stage);
+    }, td::Timestamp::in(delay));
+}
+
+void IndexScheduler::retry_stage(std::uint32_t mc_seqno, AssembledStage stage) {
+    start_seqno_otel_trace(mc_seqno, is_in_sync_);
+    (this->*stage)(mc_seqno);
 }
 
 void IndexScheduler::schedule_next_seqnos() {
