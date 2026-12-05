@@ -45,12 +45,11 @@ class FlakyInsert final : public InsertManagerInterface {
     CHECK(results_.blocks[seqno].lock() == block);
     const auto& mc = block->blocks_.front();
     if (seqno == 3) {
-      CHECK(mc.validator_round_error && mc.validator_round_error->find("CellDB") != std::string::npos);
       CHECK(block->validator_round_results_.empty() && block->events_.size() == 1);
       CHECK(std::get<schema::ValidatorEvent>(block->events_.front()).event_type == "recover_requested");
       CHECK(block->traces_.size() == 2);
     } else {
-      CHECK(!mc.validator_round_error && block->traces_.size() == 1);
+      CHECK(block->traces_.size() == 1);
       CHECK(block->traces_.front().trace_id == mc.transactions.front().hash);
     }
     CHECK(block->jetton_wallet_states_ && block->nft_item_states_ && block->account_deltas_ && block->deployments_);

@@ -39,28 +39,23 @@ void check_block_replay(pqxx::connection& connection, bool legacy_key) {
     }
     // A fees-only historical row, plus an unrelated block with no metrics.
     txn.exec0("INSERT INTO blocks (workchain, shard, seqno, mc_block_seqno, root_hash, gen_utime, transaction_fees, import_fees) "
-              "VALUES (-1,0,100,200,'original',123,100000000000000000001,23), (0,0,101,201,'other',124,NULL,NULL)");
+              "VALUES (0,0,100,200,'original',123,100000000000000000001,23), (0,0,101,201,'other',124,NULL,NULL)");
     std::initializer_list<std::string_view> columns = {
         "workchain", "shard", "seqno", "mc_block_seqno", "root_hash", "gen_utime", "transaction_fees", "import_fees",
-        "created", "burned", "global_balance", "out_msg_queue_size", "validator_round_error"};
-    auto replay = [&](int mc_block_seqno, std::optional<std::string> round_error = {}) {
+        "created", "burned", "global_balance", "out_msg_queue_size"};
+    auto replay = [&](int mc_block_seqno) {
         PopulateTableStream stream(txn, "blocks", columns, 1000);
         configure_block_aggregates_upsert(stream);
-        stream.insert_row(std::make_tuple(-1, 0, 100, mc_block_seqno, "replayed", 999,
+        stream.insert_row(std::make_tuple(0, 0, 100, mc_block_seqno, "replayed", 999,
             td::dec_string_to_int256(std::string("100000000000000000001")), td::make_refint(23),
             td::dec_string_to_int256(std::string("100000000000000000007")), td::make_refint(0),
-            td::dec_string_to_int256(std::string("100000000000000000009")), std::optional<std::uint64_t>(0), round_error));
+            td::dec_string_to_int256(std::string("100000000000000000009")), std::optional<std::uint64_t>(0)));
         return txn.exec0(stream.get_str()).affected_rows();
     };
     // The legacy PK matches even if the replay supplies a different MC reference.
     const int mc_block_seqno = legacy_key ? 201 : 200;
     CHECK(replay(mc_block_seqno) == 1);
     CHECK(replay(mc_block_seqno) == 0);
-    CHECK(replay(mc_block_seqno, "missing cell") == 1);
-    CHECK(txn.query_value<bool>("SELECT validator_round_error='missing cell' FROM blocks WHERE seqno=100"));
-    CHECK(replay(mc_block_seqno, "missing cell") == 0);
-    CHECK(replay(mc_block_seqno) == 1);
-    CHECK(txn.query_value<bool>("SELECT validator_round_error IS NULL FROM blocks WHERE seqno=100"));
     txn.exec0("UPDATE blocks SET transaction_fees=NULL, import_fees=NULL WHERE seqno=100");
     CHECK(replay(mc_block_seqno) == 1);
     CHECK(txn.query_value<bool>("SELECT mc_block_seqno=200 AND root_hash='original' AND gen_utime=123 "
@@ -371,7 +366,7 @@ int main(int argc, char** argv) {
         txn.exec0("CREATE TABLE blocks (workchain int, seqno bigint, shard bigint DEFAULT 0, "
                   "mc_block_seqno bigint DEFAULT 0, transaction_fees numeric(38,0), import_fees numeric(38,0), "
                   "created numeric(38,0), burned numeric(38,0), gen_utime bigint DEFAULT 0, "
-                  "global_balance numeric(38,0), out_msg_queue_size bigint, root_hash text, validator_round_error text, "
+                  "global_balance numeric(38,0), out_msg_queue_size bigint, root_hash text, "
                   "PRIMARY KEY (workchain, shard, seqno, mc_block_seqno))");
         txn.commit();
     }
