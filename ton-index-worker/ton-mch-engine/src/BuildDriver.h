@@ -42,6 +42,6 @@ std::vector<Value> slots_from_captures(const std::vector<Capture> &captures);
 BuildOutcome run_two_phase(const BuildFn &fn, const Block *anchor,
                            const std::vector<Value> &slots, const Value &consumed,
                            const std::set<std::string> &kinds, const LookupSource &src,
-                           bool needs_lookups);
+                           bool needs_lookups, BodyCache *shared_bodies = nullptr);
 
 }  // namespace mch

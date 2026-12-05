@@ -731,6 +731,30 @@ void test_compact_connections_drops_self_edge() {
   }
   check("block_tree/compact_connections/no_self_edge", !self_edge);
   check("block_tree/compact_connections/grandchild_edge_dropped", p->next_blocks.empty());
+
+  // Merging one child of a compacted parent updates next_blocks in place, preserving equal-min_lt order.
+  Block *parent = arena.make("call_contract");
+  Block *c1 = arena.make("call_contract");
+  Block *c2 = arena.make("call_contract");
+  Block *c3 = arena.make("call_contract");
+  EventNode n1, n2, n3;
+  Transaction t1, t2, t3;
+  t1.lt = 10; t2.lt = 10; t3.lt = 20;
+  n1.tx = &t1; n1.is_tick_tock = true;
+  n2.tx = &t2; n2.is_tick_tock = true;
+  n3.tx = &t3; n3.is_tick_tock = true;
+  c1->event_nodes = {&n1}; c1->calculate_min_max_lt();
+  c2->event_nodes = {&n2}; c2->calculate_min_max_lt();
+  c3->event_nodes = {&n3}; c3->calculate_min_max_lt();
+  parent->connect(c1);
+  parent->connect(c2);
+  parent->connect(c3);
+  parent->compact_connections();
+  Block *wrapped = arena.make("wrapped");
+  check("block_tree/in_place_replace/ok",
+        parent->next_blocks_compacted && wrapped->merge_blocks({c2}) &&
+            parent->next_blocks_compacted &&
+            parent->next_blocks == std::vector<Block *>({c1, wrapped, c3}));
 }
 
 // X (self-edge) -> Y -> Z, merging {X, Y}. find_frontier walks X's next_blocks,

@@ -165,6 +165,7 @@ void Block::compact_connections() {
   std::unordered_set<const Block *> child_set(children_blocks.begin(), children_blocks.end());
   std::unordered_set<const Block *> seen;
   std::vector<Block *> out;
+  bool all_direct = true;
   for (Block *n : next_blocks) {
     if (child_set.count(n) != 0 || n == this) {
       continue;
@@ -176,11 +177,15 @@ void Block::compact_connections() {
       continue;
     }
     if (seen.insert(tp).second) {
+      if (tp->previous_block != this) {
+        all_direct = false;
+      }
       out.push_back(tp);
     }
   }
   next_blocks = std::move(out);
   sort_next_blocks();
+  next_blocks_compacted = all_direct;
 }
 
 void Block::insert_between(const std::vector<Block *> &targets, Block *new_block) {
@@ -195,6 +200,7 @@ void Block::insert_between(const std::vector<Block *> &targets, Block *new_block
       if (it != nb.end()) {
         nb.erase(it);
         nb.push_back(new_block);
+        child->next_blocks_compacted = false;
       }
     }
   }
@@ -296,7 +302,15 @@ bool Block::merge_blocks(const std::vector<Block *> &blocks) {
   if (earliest == nullptr) {
     return false;
   }
+  const bool fresh = children_blocks.empty() && next_blocks.empty();
+  bool inputs_compacted = fresh;
+  Block *prev = earliest->previous_block;
+  bool single_prev_edge = fresh && parent == nullptr && this != prev;
   for (Block *b : to_merge) {
+    inputs_compacted &= b->next_blocks_compacted;
+    if (b != earliest && (b->previous_block == nullptr || b->previous_block == prev)) {
+      single_prev_edge = false;
+    }
     b->parent = this;
     event_nodes.insert(event_nodes.end(), b->event_nodes.begin(), b->event_nodes.end());
     children_blocks.push_back(b);
@@ -305,7 +319,7 @@ bool Block::merge_blocks(const std::vector<Block *> &blocks) {
     next_blocks.push_back(fb);
     fb->previous_block = this;
   }
-  previous_block = earliest->previous_block;
+  previous_block = prev;
   // Merged block inherits initiating_event_node from the earliest merged
   // block and ORs is_ghost_block over the nodes it absorbed.
   initiating_event_node = earliest->initiating_event_node;
@@ -317,8 +331,24 @@ bool Block::merge_blocks(const std::vector<Block *> &blocks) {
   }
   calculate_min_max_lt();
   sort_next_blocks();
-  if (earliest->previous_block != nullptr) {
-    earliest->previous_block->compact_connections();
+  next_blocks_compacted = inputs_compacted;
+  if (prev != nullptr) {
+    bool replaced = false;
+    if (prev->next_blocks_compacted && single_prev_edge && min_lt == earliest->min_lt) {
+      auto [lo, hi] = std::equal_range(
+          prev->next_blocks.begin(), prev->next_blocks.end(), earliest,
+          [](const Block *a, const Block *b) { return a->min_lt < b->min_lt; });
+      for (auto it = lo; it != hi; ++it) {
+        if (*it == earliest) {
+          *it = this;
+          replaced = true;
+          break;
+        }
+      }
+    }
+    if (!replaced) {
+      prev->compact_connections();
+    }
   }
   return true;
 }
@@ -477,6 +507,7 @@ Block *init_block(BlockArena &arena, const EventNode *node) {
       stack.emplace_back(c, child);
     }
     block->sort_next_blocks();
+    block->next_blocks_compacted = true;
   }
   return root;
 }

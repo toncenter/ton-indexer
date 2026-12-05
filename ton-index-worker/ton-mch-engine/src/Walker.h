@@ -30,6 +30,11 @@ struct MatchDepthExceeded : std::runtime_error {
   MatchDepthExceeded() : std::runtime_error("match recursion depth exceeded") {}
 };
 
+// Step guard for pathological match traversal beyond the per-trace budget.
+struct MatchBudgetExceeded : std::runtime_error {
+  MatchBudgetExceeded() : std::runtime_error("match step budget exceeded") {}
+};
+
 // One assembled capture. A scalar (`one`) has is_list=false and exactly
 // one entry in `vals` (nullptr == unbound/None). A `many` capture has
 // is_list=true and `vals` in assembly order (nullptr == gap-aligned None).
@@ -52,6 +57,7 @@ bool matcher_test_self(const CompiledMatcher &m, const Block *b);
 // of `m` (guaranteed by prepare_classify's coverage check); an uncovered node
 // fails its head test rather than aborting the walk.
 std::optional<MatchResult> matcher_match(const CompiledMatcher &m, Block *anchor,
-                                         const WhereTable &gen);
+                                         const WhereTable &gen,
+                                         std::size_t *steps_left = nullptr);
 
 }  // namespace mch

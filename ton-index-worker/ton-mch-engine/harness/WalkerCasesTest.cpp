@@ -709,6 +709,53 @@ bool declarative_reject_when_stays_clean_with_aux_children() {
   return clean_rejection_with_aux("reject when");
 }
 
+// Exhausting the per-trace step budget throws MatchBudgetExceeded.
+bool match_step_budget_throws() {
+  CompiledMatcher matcher = opcode_matcher(kFoo, {"x"});
+  matcher.nodes.resize(2);
+  matcher.nodes[0].children = {1};
+  matcher.nodes[1].kind = NodeKind::Contract;
+  matcher.nodes[1].opcode = kBar;
+  matcher.nodes[1].many = true;
+  matcher.nodes[1].optional = true;
+  BlockArena arena;
+  Block *anchor = call(arena, kFoo);
+  for (int i = 0; i < 10; ++i) anchor->connect(call(arena, kBar));
+  std::size_t steps = 4;
+  try {
+    (void)matcher_match(matcher, anchor, {}, &steps);
+    return false;
+  } catch (const MatchBudgetExceeded &) {
+    return steps == 0;
+  }
+}
+
+// Frontier recursive chains past kMaxRecursiveSteps throw MatchDepthExceeded.
+bool recursive_step_limit_throws() {
+  CompiledMatcher matcher = opcode_matcher(kFoo, {"x"});
+  matcher.nodes.resize(3);
+  matcher.nodes[0].child = 1;
+  matcher.nodes[1].kind = NodeKind::Recursive;
+  matcher.nodes[1].strategy = RecStrategy::Frontier;
+  matcher.nodes[1].step = 2;
+  matcher.nodes[2].kind = NodeKind::Contract;
+  matcher.nodes[2].opcode = kFoo;
+  BlockArena arena;
+  Block *anchor = call(arena, kFoo);
+  Block *cur = anchor;
+  for (int i = 0; i < 130; ++i) {
+    Block *next = call(arena, kFoo);
+    cur->connect(next);
+    cur = next;
+  }
+  try {
+    (void)matcher_match(matcher, anchor, {});
+    return false;
+  } catch (const MatchDepthExceeded &) {
+    return true;
+  }
+}
+
 struct Case {
   const char *name;
   bool (*fn)();
@@ -753,6 +800,8 @@ int run_walker_cases_test() {
        rejection_with_excess_and_bounce_children_stays_clean},
       {"declarative_reject_when_stays_clean_with_aux_children",
        declarative_reject_when_stays_clean_with_aux_children},
+      {"match_step_budget_throws", match_step_budget_throws},
+      {"recursive_step_limit_throws", recursive_step_limit_throws},
   };
 
   int failures = 0;

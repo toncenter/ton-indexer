@@ -11,7 +11,17 @@ void free_payload(TracePayloadBuffer::Counters &counters, auto &entry) {
   counters.buffered_memo_accounts -= entry.memo.size();
   entry.txs.clear();
   entry.txs.shrink_to_fit();
+  entry.event_nodes = 0;
   TieredLookupSource::InterfaceMap{}.swap(entry.memo);
+}
+
+// One EventNode for the transaction plus one for each destination-less ext-out message.
+std::size_t tx_event_nodes(const schema::Transaction &tx) {
+  std::size_t count = 1;
+  for (const auto &msg : tx.out_msgs) {
+    if (!msg.destination) ++count;
+  }
+  return count;
 }
 }  // namespace
 
@@ -24,13 +34,16 @@ std::vector<ClassifyInput> TracePayloadBuffer::add_block(std::uint32_t mc_seqno,
       if (entry.sticky) {
         continue;
       }
-      if (entry.txs.size() >= policy_.trace_cap) {
+      const std::size_t added_nodes = tx_event_nodes(tx);
+      if (entry.txs.size() >= policy_.trace_cap ||
+          added_nodes > policy_.event_node_cap - entry.event_nodes) {
         entry.sticky = TraceOutcome::skipped_capped;
         ++counters_.capped;
         free_payload(counters_, entry);
         continue;
       }
       entry.txs.push_back(tx);
+      entry.event_nodes += added_nodes;
       ++counters_.buffered_txs;
       if (merge_trace_interface_memo(entry.memo, tx, block.account_interfaces_)) {
         ++counters_.buffered_memo_accounts;

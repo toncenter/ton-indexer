@@ -20,6 +20,8 @@ constexpr long kExitIdx = -1;  // frame idx marker for the exit attempt
 // trace is anywhere near this (max depth 2); this only guards pathological
 // inputs, converting an undefined stack overflow into a clean per-trace fail.
 constexpr int kMaxMatchDepth = 500;
+// Iterative frontier recursion cap; guards long synthetic chains that do not grow depth_.
+constexpr long kMaxRecursiveSteps = 128;
 
 struct Frame {
   int nid{-1};   // -1 == no frame
@@ -48,8 +50,10 @@ std::vector<Block *> canonical(const std::vector<Block *> &v) {
 // immutable.
 class MatchState {
  public:
-  MatchState(const CompiledMatcher &m, const WhereTable &gen, Block *anchor)
-      : m_(m), gen_(gen), where_slots_(m.slot_names.size(), Value::null()) {
+  MatchState(const CompiledMatcher &m, const WhereTable &gen, Block *anchor,
+             std::size_t *steps_left)
+      : m_(m), gen_(gen), where_slots_(m.slot_names.size(), Value::null()),
+        steps_left_(steps_left) {
     if (!m_.nodes.empty()) {
       int entry_slot = m_.nodes[0].slot;
       if (entry_slot >= 0 && entry_slot < static_cast<int>(where_slots_.size())) {
@@ -59,6 +63,12 @@ class MatchState {
   }
 
   bool match_node(int nid, Block *block, bool absorb = true) {
+    if (steps_left_ != nullptr) {
+      if (*steps_left_ == 0) {
+        throw MatchBudgetExceeded();
+      }
+      --(*steps_left_);
+    }
     struct DepthGuard {
       int &d;
       explicit DepthGuard(int &x) : d(x) { ++d; }
@@ -196,33 +206,42 @@ class MatchState {
       return true;
     }
     std::vector<Block *> working = canonical(block->next_blocks);
-    for (int item : node.children) {
+    for (std::size_t idx = 0; idx < node.children.size(); idx++) {
+      int item = node.children[idx];
+      const bool has_more = idx + 1 < node.children.size();
       const auto &spec = m_.nodes[item];
       if (spec.many) {
         Mark start = mark();
-        std::vector<Block *> taken;
+        std::vector<Block *> remaining;
+        if (has_more) remaining.reserve(working.size());
+        std::size_t taken = 0;
+        bool overflowed = false;
         for (Block *cand : working) {
           Mark mk = mark();
           if (match_node(item, cand)) {
-            taken.push_back(cand);
-            if (spec.max > 0 && taken.size() > static_cast<std::size_t>(spec.max)) {
+            ++taken;
+            if (spec.max > 0 && taken > static_cast<std::size_t>(spec.max)) {
               rollback(start);
-              taken.clear();
+              taken = 0;
+              overflowed = true;
               break;
             }
           } else {
             rollback(mk);
+            if (has_more) remaining.push_back(cand);
           }
         }
-        if (taken.empty() && !spec.optional) return false;
-        for (Block *cand : taken) working.erase(std::find(working.begin(), working.end(), cand));
+        if (taken == 0 && !spec.optional) return false;
+        if (has_more && taken > 0 && !overflowed) {
+          working = std::move(remaining);
+        }
         continue;
       }
       bool matched = false;
       for (std::size_t i = 0; i < working.size(); i++) {
         Mark mk = mark();
         if (match_node(item, working[i])) {
-          working.erase(working.begin() + i);
+          if (has_more) working.erase(working.begin() + i);
           matched = true;
           break;
         }
@@ -281,6 +300,9 @@ class MatchState {
     std::vector<Block *> frontier{entry};
     long iter_index = 0;
     while (true) {
+      if (iter_index >= kMaxRecursiveSteps) {
+        throw MatchDepthExceeded();
+      }
       bool stepped = false;
       for (Block *cand : frontier) {
         if (node.exit >= 0) {
@@ -409,6 +431,7 @@ class MatchState {
   std::vector<FrameEntry> frames_;
   Frame frame_;
   int depth_{0};  // current match recursion depth (kMaxMatchDepth cap)
+  std::size_t *steps_left_{nullptr};
 };
 
 }  // namespace
@@ -451,11 +474,12 @@ bool matcher_test_self(const CompiledMatcher &m, const Block *b) {
 }
 
 std::optional<MatchResult> matcher_match(const CompiledMatcher &m, Block *anchor,
-                                         const WhereTable &gen) {
+                                         const WhereTable &gen,
+                                         std::size_t *steps_left) {
   if (!matcher_test_self(m, anchor)) {
     return std::nullopt;
   }
-  MatchState st(m, gen, anchor);
+  MatchState st(m, gen, anchor, steps_left);
   // Root skips unconditional nested aux absorption; its own flags apply after
   // the structural match succeeds.
   if (!st.match_node(0, anchor, /*absorb=*/false)) {

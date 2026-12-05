@@ -74,8 +74,9 @@ std::vector<Value> slots_from_captures(const std::vector<Capture> &captures) {
 BuildOutcome run_two_phase(const BuildFn &fn, const Block *anchor,
                            const std::vector<Value> &slots, const Value &consumed,
                            const std::set<std::string> &kinds, const LookupSource &src,
-                           bool needs_lookups) {
-  BodyCache bodies;
+                           bool needs_lookups, BodyCache *shared_bodies) {
+  BodyCache local_bodies;
+  BodyCache *bodies = shared_bodies != nullptr ? shared_bodies : &local_bodies;
   auto fresh_env = [&](const LookupTable *table) {
     BuildEnv env;
     env.anchor = anchor;
@@ -83,7 +84,7 @@ BuildOutcome run_two_phase(const BuildFn &fn, const Block *anchor,
     env.n_slots = slots.size();
     env.consumed = consumed;
     env.lookups = table;
-    env.body_cache = &bodies;
+    env.body_cache = bodies;
     return env;
   };
 

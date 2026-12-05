@@ -514,7 +514,12 @@ int main(int argc, char *argv[]) {
     });
   };
   mch_uint_option("mch-workers", "Classification workers (default: 4)", [&](std::uint64_t v) { mch_policy.workers = static_cast<std::uint32_t>(v); });
-  mch_uint_option("mch-trace-cap", "Per-trace transaction cap (default: 8000)", [&](std::uint64_t v) { mch_policy.trace_cap = v; });
+  mch_uint_option("mch-trace-cap", "Per-trace transaction cap (default: 8000)", [&](std::uint64_t v) {
+    mch_policy.trace_cap = v;
+    mch_policy.event_node_cap = v <= std::numeric_limits<std::size_t>::max() / 2
+                                    ? static_cast<std::size_t>(v) * 2
+                                    : std::numeric_limits<std::size_t>::max();
+  });
   mch_uint_option("mch-slow-job-threshold", "Seconds after which a classification is logged as slow (default: 5)", [&](std::uint64_t v) { mch_policy.slow_job_threshold_s = static_cast<double>(v); });
 
   p.add_option('\0', "mch-task-mode", "Replay and replace explicit classifier tasks", [&]() {
@@ -726,6 +731,7 @@ int main(int argc, char *argv[]) {
     }
     LOG(INFO) << "In-process classification enabled: workers=" << mch_policy.workers
               << " trace_cap=" << mch_policy.trace_cap
+              << " event_node_cap=" << mch_policy.event_node_cap
               << " slow_job_threshold_s=" << mch_policy.slow_job_threshold_s
               << " max_buffered_txs=" << mch_policy.max_buffered_txs;
   }

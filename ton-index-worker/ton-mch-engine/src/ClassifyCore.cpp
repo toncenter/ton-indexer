@@ -71,6 +71,7 @@ namespace {
 Block *wrap_root(BlockArena &arena, Block *root) {
   Block *wrapper = arena.make(mch::btype::kRoot);
   wrapper->connect(root);
+  wrapper->next_blocks_compacted = true;
   return wrapper;
 }
 
@@ -134,11 +135,15 @@ void scrub_arena_refs(Action &a) {
   }
 }
 
+// Per-trace cap on matcher node visits; bounds pathological superlinear traces to a clean fallback.
+constexpr std::size_t kMaxTraceMatchSteps = 2'000'000;
+
 bool try_build(const CompiledMatcher &m, const BuildFn &fn, Block *block,
                BlockArena &arena, const std::set<std::string> &kinds,
                const LookupSource &src, const WhereTable &wheres,
+               std::size_t &steps_left, BodyCache &body_cache,
                std::vector<CoreAction> &out) {
-  auto res = matcher_match(m, block, wheres);
+  auto res = matcher_match(m, block, wheres, &steps_left);
   if (!res) {
     return false;
   }
@@ -153,7 +158,7 @@ bool try_build(const CompiledMatcher &m, const BuildFn &fn, Block *block,
   RejectScope reject_scope(rctx);
   BuildOutcome o = run_two_phase(fn, block, slots,
                                  Value::make_list(std::move(consumed_vals)), kinds, src,
-                                 needs_lookups);
+                                 needs_lookups, &body_cache);
   if (o.is_rejected) {
     return false;
   }
@@ -500,6 +505,8 @@ ClassifyResult classify_trace(TraceContext &ctx, const std::vector<CompiledMatch
   };
 
   std::vector<CoreAction> pending;
+  BodyCache body_cache;
+  std::size_t steps_left = kMaxTraceMatchSteps;
   try {
     for (int idx : setup.included) {
       const CompiledMatcher &m = matchers[idx];
@@ -515,7 +522,8 @@ ClassifyResult classify_trace(TraceContext &ctx, const std::vector<CompiledMatch
         Block *cur = queue.front();
         queue.pop_front();
         if (cur->parent == nullptr) {
-          try_build(m, fn, cur, ctx.arena, setup.kinds, src, setup.where_fns, pending);
+          try_build(m, fn, cur, ctx.arena, setup.kinds, src, setup.where_fns,
+                    steps_left, body_cache, pending);
         }
         for (Block *n : cur->next_blocks) {
           queue.push_back(n);

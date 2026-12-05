@@ -47,6 +47,7 @@ class TracePayloadBuffer {
  private:
   struct Entry {
     std::vector<schema::Transaction> txs;
+    std::size_t event_nodes{0};
     TieredLookupSource::InterfaceMap memo;
     std::optional<TraceOutcome> sticky;
   };

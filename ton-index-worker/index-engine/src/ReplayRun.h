@@ -20,6 +20,8 @@ namespace mch {
 struct ClassifyPolicy {
   // Per-trace transaction cap; exceeding it makes the trace `capped`.
   std::size_t trace_cap = 8000;
+  // Per-trace event-node cap (transactions plus ext-out log messages); exceeding it makes the trace `capped`.
+  std::size_t event_node_cap = 16000;
   // Classification workers; the block barrier waits for all jobs of a block.
   std::uint32_t workers = 4;
   // Per-job wall-clock warning threshold; slow jobs retain their outcome and rows.
