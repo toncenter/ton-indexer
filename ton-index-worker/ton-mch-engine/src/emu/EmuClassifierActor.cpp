@@ -65,7 +65,8 @@ void classify_txs(const EmuClassifierConfig &cfg, const EmuTraceView &view,
     }
     ParsedBlockLookupSource src(&ifaces, std::move(hook));
     SchemaClassifyResult classified = classify_schema_trace(
-        prep, res.trace_id, txs, src, rows, matcher_names, scrubbed, unknown_row);
+        prep, res.trace_id, txs, src, rows, matcher_names, scrubbed, unknown_row,
+        view.config ? std::optional(view.config->get_global_blockchain_id()) : std::nullopt);
     res.failure = classified.failure;
     res.failure_reason = std::move(classified.failure_reason);
     res.failure_category = classified.failure_category;

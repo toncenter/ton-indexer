@@ -87,6 +87,7 @@ DEFAULT_SPEC_PATHS = [
     "specs/cocoon.mch",
     "specs/nft_offer.mch",
     "specs/nft_fixed_sale.mch",
+    "specs/create_pq_keys.mch",
     "specs/tgwallet.mch",  # last: claims only a change-key call nothing else wanted
 ]
 

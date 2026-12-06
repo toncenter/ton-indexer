@@ -69,6 +69,16 @@ bool test_regular_message_body() {
     return true;
 }
 
+bool test_create_pq_keys() {
+    const auto decoded = ton_marker::decode_boc_recursive(
+        "te6cckEBAQEAbwAA2VJTVksB////EYAAD+47hRzq8cDXotd8Kmw7u/StSARFuJIgTDwLVNgpecAvrdYaY9o6Hvw8Gx80KHJ2M7A"
+        "CUHPwp22ZQB9ELaTmMmBBjIALjkPeim700YEaq5y/NhYFbvCNC9K5VvGDDfXwzDBhvZ+0");
+    return ton_marker::decode_opcode(0x5253564b) == "create_pq_keys" &&
+           decoded.starts_with("{\"@type\":\"create_pq_keys\"") &&
+           decoded.find("\"network_global_id\":\"-239\"") != std::string::npos &&
+           decoded.find("\"slh_dsa_sha2_192s_hash\":") != std::string::npos;
+}
+
 bool test_tg_wallet_signed_request() {
     const auto result = ton_marker::decode_boc_recursive(kTgWalletSendOneBoc);
     if (result.find("\"@type\":\"tg_wallet_signed\"") == std::string::npos ||
@@ -202,8 +212,8 @@ bool test_c_api_limits() {
 }
 
 int main() {
-    if (!test_regular_message_body() || !test_tg_wallet_signed_request() || !test_tg_wallet_bulk_request() ||
-        !test_recursive_dictionary_amplification() ||
+    if (!test_regular_message_body() || !test_create_pq_keys() || !test_tg_wallet_signed_request() ||
+        !test_tg_wallet_bulk_request() || !test_recursive_dictionary_amplification() ||
         !test_recursive_decode_budget() || !test_encoded_boc_size_limit() || !test_batch_cardinality_limit()) {
         return 1;
     }

@@ -114,7 +114,8 @@ void map_message(Message *m, const schema::Message &s, const std::string &owner_
 }  // namespace
 
 td::Result<Trace> schema_to_trace(const std::string &trace_id,
-                                  const std::vector<schema::Transaction> &txs) {
+                                  const std::vector<schema::Transaction> &txs,
+                                  std::optional<std::int32_t> network_global_id) {
   Trace trace;
   trace.trace_id = trace_id;
   for (const auto &st : txs) {
@@ -123,6 +124,7 @@ td::Result<Trace> schema_to_trace(const std::string &trace_id,
     tx->lt = static_cast<std::int64_t>(st.lt);
     tx->now = static_cast<std::int64_t>(st.now);
     tx->mc_block_seqno = static_cast<std::int64_t>(st.mc_seqno);
+    tx->network_global_id = network_global_id;
     // Same canonical-or-original path as Account values.
     tx->account = canonicalize_or_passthrough(convert::to_raw_address(st.account));
     tx->orig_status = status_str(st.orig_status);

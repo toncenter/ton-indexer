@@ -866,10 +866,10 @@ SchemaClassifyResult classify_schema_trace(
     const MchEnginePrep &prep, const std::string &trace_id,
     const std::vector<schema::Transaction> &txs, const ParsedBlockLookupSource &src,
     std::vector<Action> &rows, std::vector<std::string> &matcher_names,
-    std::size_t &scrubbed, bool &unknown_row) {
+    std::size_t &scrubbed, bool &unknown_row, std::optional<std::int32_t> network_global_id) {
   SchemaClassifyResult result;
   try {
-    auto r_trace = schema_to_trace(trace_id, txs);
+    auto r_trace = schema_to_trace(trace_id, txs, network_global_id);
     if (r_trace.is_error()) {
       result.failure = true;
       result.failure_reason = r_trace.move_as_error().message().str();

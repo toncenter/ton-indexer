@@ -235,6 +235,7 @@ Value msg_envelope(const Message *m) {
         {"orig_status", Value::make_str(m->tx->orig_status)},
         {"end_status", Value::make_str(m->tx->end_status)},
         {"compute_exit_code", opt_int(m->tx->compute_exit_code)},
+        {"network_global_id", opt_int(m->tx->network_global_id)},
     };
   }
   Value::Fields fs = {

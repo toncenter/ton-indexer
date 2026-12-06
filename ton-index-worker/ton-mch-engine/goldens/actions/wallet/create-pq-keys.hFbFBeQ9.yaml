@@ -1,0 +1,86 @@
+# wallet / Create post-quantum keys
+# trace: hFbFBeQ9VAFwAAkBtMW12x9717DagEwu6U22kGHN-oA=
+actions:
+  - type: call_contract
+    anchor: call_contract#5253564b@121368605000008
+    id: 91aGZLxVM1dF92n8ANznljLpLH4G5lRbfppTWQOPmEQ=
+    success: false
+    source: 0:007F71DC28E7578E06BD16BBE15361DDDFA56A40222DC4910261E05AA6C14BCE
+    source_secondary: null
+    destination: 0:007F71DC28E7578E06BD16BBE15361DDDFA56A40222DC4910261E05AA6C14BCE
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 1
+    opcode: 0x5253564b
+    tx_hashes:
+      - hFbFBeQ9VAFwAAkBtMW12x9717DagEwu6U22kGHN+oA=
+      - v9c0cQzrsRlgJLGWxSIgDL+fuQ7xVK8ndGCEK7CZIto=
+    accounts:
+      - 0:007F71DC28E7578E06BD16BBE15361DDDFA56A40222DC4910261E05AA6C14BCE
+    start_lt: 121368605000008
+    end_lt: 121368605000009
+    start_utime: 1796560763
+    end_utime: 1796560763
+    mc_seqno_end: 110063758
+    parent_action_id: Tqqf6D0aj+wjd5enNvbVGF3n0qAzxCs28VNb/de+6/U=
+    ancestor_type:
+      - create_pq_keys
+  - type: contract_deploy
+    anchor: contract_deploy#7369676e@121368605000007
+    id: bozErYrdrlujzvASrmBcxg9lKp3tV7rnlW3Jiwpd0jQ=
+    success: true
+    source: null
+    source_secondary: null
+    destination: 0:007F71DC28E7578E06BD16BBE15361DDDFA56A40222DC4910261E05AA6C14BCE
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: null
+    opcode: 0x7369676e
+    tx_hashes:
+      - hFbFBeQ9VAFwAAkBtMW12x9717DagEwu6U22kGHN+oA=
+    accounts:
+      - 0:007F71DC28E7578E06BD16BBE15361DDDFA56A40222DC4910261E05AA6C14BCE
+    start_lt: 121368605000007
+    end_lt: 121368605000007
+    start_utime: 1796560763
+    end_utime: 1796560763
+    mc_seqno_end: 110063758
+  - type: create_pq_keys
+    matcher: create_pq_keys
+    anchor: create_pq_keys@121368605000008
+    id: Tqqf6D0aj+wjd5enNvbVGF3n0qAzxCs28VNb/de+6/U=
+    success: true
+    source: 0:007F71DC28E7578E06BD16BBE15361DDDFA56A40222DC4910261E05AA6C14BCE
+    source_secondary: null
+    destination: 0:007F71DC28E7578E06BD16BBE15361DDDFA56A40222DC4910261E05AA6C14BCE
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 1
+    opcode: null
+    extra:
+      ml_dsa_44_hash: 7d6eb0d31ed1d0f7e1e0d8f9a14393b19d8012839f853b6cca00fa216d273193
+      network_global_id: -239
+      slh_dsa_sha2_192s_hash: 0c64005c721ef45377a68c08d55ce5f9b0b02b7784685e95cab78c186faf8661
+      version: 1
+    tx_hashes:
+      - hFbFBeQ9VAFwAAkBtMW12x9717DagEwu6U22kGHN+oA=
+      - v9c0cQzrsRlgJLGWxSIgDL+fuQ7xVK8ndGCEK7CZIto=
+    accounts:
+      - 0:007F71DC28E7578E06BD16BBE15361DDDFA56A40222DC4910261E05AA6C14BCE
+    start_lt: 121368605000008
+    end_lt: 121368605000009
+    start_utime: 1796560763
+    end_utime: 1796560763
+    mc_seqno_end: 110063758

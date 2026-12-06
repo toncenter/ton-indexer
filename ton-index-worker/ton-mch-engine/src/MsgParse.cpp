@@ -49,6 +49,7 @@ std::vector<std::string> duplicate_parser_keys(const ParserSources &sources) {
 const std::vector<std::pair<std::string, MsgParserFn>> &hand_message_parsers() {
   static const std::vector<std::pair<std::string, MsgParserFn>> rows = {
       {"ChangeDnsRecordMessage", parse_change_dns},
+      {"CreatePqKeysMessage", parse_create_pq_keys},
       {"VestingSendMessage", parse_vesting_send_message},
   };
   return rows;

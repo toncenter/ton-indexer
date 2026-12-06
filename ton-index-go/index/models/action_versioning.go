@@ -61,7 +61,8 @@ var ActionTypeShortcuts = map[string][]string{
 		"nft_offer_create", "nft_offer_cancel", "nft_offer_expire", "nft_offer_signed_cancel", "nft_offer_accept",
 		"nft_fixed_sale_create", "nft_fixed_sale_update", "nft_fixed_sale_purchase", "nft_fixed_sale_cancel",
 	},
-	"latest": {"v6"},
+	"v7":     {"v6", "create_pq_keys"},
+	"latest": {"v7"},
 	"staking": {
 		"stake_deposit", "stake_withdrawal", "stake_withdrawal_request",
 	},

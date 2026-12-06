@@ -1210,6 +1210,11 @@
    "name": "FixedSale purchase with cashback",
    "slug": "nft-fixed-sale-purchase"
   },
+  "hFbFBeQ9VAFwAAkBtMW12x9717DagEwu6U22kGHN-oA=": {
+   "group": "wallet",
+   "name": "Create post-quantum keys",
+   "slug": "create-pq-keys"
+  },
   "hU9TFYv_X0A7c6UXryMR6F4xnxpnqR9bGwrNWxg_u44=": {
    "group": "nft-fixed-sale",
    "name": "FixedSale cancel",

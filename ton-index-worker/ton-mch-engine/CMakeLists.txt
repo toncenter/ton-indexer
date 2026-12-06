@@ -203,6 +203,7 @@ add_library(mch-classify STATIC
     src/parse/PSlice.cpp
     src/parse/ParseJettons.cpp
     src/parse/ParseDns.cpp
+    src/parse/ParseCreatePqKeys.cpp
     src/parse/ParseVesting.cpp
     ${MCH_GENERATED_SOURCES}
 )
@@ -341,4 +342,3 @@ add_test(NAME mch_actions_golden
 add_test(NAME mch_ir_equivalence
     COMMAND "${CMAKE_COMMAND}" -E compare_files
             "${MCH_GENERATED_IR}" "${MCH_GENERATED_IR_SECOND}")
-
