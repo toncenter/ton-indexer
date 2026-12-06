@@ -291,7 +291,7 @@ func ParseRawAction(raw *models.RawAction) (*models.Action, error) {
 			case "DNSStorageAddress":
 				details.Value.DnsStorageAddress = raw.ChangeDNSRecordValue
 			case "DNSText":
-				details.Value.DnsStorageAddress = raw.ChangeDNSRecordValue
+				details.Value.DnsText = raw.ChangeDNSRecordValue
 			}
 		}
 		details.Value.Flags = raw.ChangeDNSRecordFlags
