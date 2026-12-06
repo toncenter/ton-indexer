@@ -1236,7 +1236,7 @@ type ActionDetailsChangeWalletKey struct {
 	EncryptedOldPrivateKey *string         `json:"encrypted_old_private_key"`
 }
 
-// Create post-quantum keys: the self-message publishes hashes, not key material.
+// Create post-quantum keys: RSVK v2 publishes SHA-512 hashes of the raw public keys as 128 hex digits.
 type ActionDetailsCreatePqKeys struct {
 	Wallet             *AccountAddress `json:"wallet"`
 	Value              *string         `json:"value"`

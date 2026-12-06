@@ -131,6 +131,7 @@ std::string get_opcode_name(unsigned opcode) {
     if (auto name = check_parser(parser11)) return *name;
     if (auto name = check_parser(parser12)) return *name;
     if (auto name = check_parser(parser13)) return *name;
+    if (auto name = check_parser(schemes::t_ReserveKeys)) return *name;
 
     return "unknown";
 }
@@ -311,6 +312,7 @@ std::string decode_boc(const std::string& boc_input) {
         else if (check_and_parse(parser11)) parsed = true;
         else if (check_and_parse(parser12)) parsed = true;
         else if (check_and_parse(parser13)) parsed = true;
+        else if (check_and_parse(schemes::t_ReserveKeys)) parsed = true;
 
         if (!parsed) {
             // std::cout << "    ton-marker: no parser succeeded" << "\n";

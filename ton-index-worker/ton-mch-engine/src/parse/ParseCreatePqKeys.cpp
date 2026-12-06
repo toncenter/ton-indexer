@@ -8,19 +8,23 @@ namespace mch {
 td::Result<Value> parse_create_pq_keys(const td::Ref<vm::Cell> &body) {
   bool special = false;
   auto cs = vm::load_cell_slice_special(body, special);
-  if (special || cs.size_refs() != 0 || cs.size() != 867 ||
-      cs.fetch_ulong(32) != 0x5253564b || cs.fetch_ulong(8) != 1) {
-    return td::Status::Error("invalid RSVK v1 body");
+  if (special || cs.size_refs() != 1 || cs.size() != 859 ||
+      cs.fetch_ulong(32) != 0x5253564b || cs.fetch_ulong(8) != 2) {
+    return td::Status::Error("invalid RSVK v2 body");
   }
   auto network = cs.fetch_long(32);
   if (cs.prefetch_ulong(3) != 4) {
     return td::Status::Error("expected a standard wallet address without anycast");
   }
   TRY_RESULT(wallet, load_address_py(cs));
-  unsigned char ml[32], slh[32];
-  if (cs.fetch_ulong(8) != 1 || !cs.fetch_bytes(ml, sizeof(ml)) ||
-      cs.fetch_ulong(8) != 2 || !cs.fetch_bytes(slh, sizeof(slh))) {
-    return td::Status::Error("invalid RSVK v1 commitments");
+  unsigned char ml[64], slh[64];
+  if (cs.fetch_ulong(8) != 1 || !cs.fetch_bytes(ml, sizeof(ml))) {
+    return td::Status::Error("invalid ML-DSA-44 SHA-512 commitment");
+  }
+  auto leaf = vm::load_cell_slice_special(cs.fetch_ref(), special);
+  if (special || leaf.size_refs() != 0 || leaf.size() != 520 ||
+      leaf.fetch_ulong(8) != 2 || !leaf.fetch_bytes(slh, sizeof(slh))) {
+    return td::Status::Error("invalid SLH-DSA-SHA2-192s SHA-512 commitment");
   }
   return Value::make_obj({
       {"wallet", std::move(wallet)},

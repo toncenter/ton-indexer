@@ -21,27 +21,30 @@ class CreatePqKeysMatcher(BlockMatcher):
         if msg.bounced or msg.source is None or msg.source != msg.destination:
             return []
         body = block.get_body()
-        # v1 encodes a standard wallet address without anycast, inline in one ordinary cell.
-        if body.type_ != CellTypes.ordinary or body.remaining_refs or body.remaining_bits != 867:
+        # RSVK v2 stores the ML-DSA commitment inline and the SLH-DSA commitment in one leaf.
+        if body.type_ != CellTypes.ordinary or body.remaining_refs != 1 or body.remaining_bits != 859:
             return []
-        if body.load_uint(32) != self.opcode or body.load_uint(8) != 1:
+        if body.load_uint(32) != self.opcode or body.load_uint(8) != 2:
             return []
         network = body.load_int(32)
         if network != self.network_global_id or body.preload_uint(3) != 0b100:
             return []
         if body.load_address().to_str(False).upper() != msg.source.upper() or body.load_uint(8) != 1:
             return []
-        ml_hash = body.load_bytes(32).hex()
-        if body.load_uint(8) != 2:
+        ml_hash = body.load_bytes(64).hex()
+        slh = body.load_ref().begin_parse()
+        if slh.type_ != CellTypes.ordinary or slh.remaining_refs or slh.remaining_bits != 520:
+            return []
+        if slh.load_uint(8) != 2:
             return []
         # Sending the self-message publishes the hashes even if the receiver has no gas.
         result = Block('create_pq_keys', [], {
             **block.data,
             'extra': {
-                'version': 1,
+                'version': 2,
                 'network_global_id': network,
                 'ml_dsa_44_hash': ml_hash,
-                'slh_dsa_sha2_192s_hash': body.load_bytes(32).hex(),
+                'slh_dsa_sha2_192s_hash': slh.load_bytes(64).hex(),
             },
         })
         result.merge_blocks([block])

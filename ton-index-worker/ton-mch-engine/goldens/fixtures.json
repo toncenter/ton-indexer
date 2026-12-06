@@ -1212,8 +1212,20 @@
   },
   "hFbFBeQ9VAFwAAkBtMW12x9717DagEwu6U22kGHN-oA=": {
    "group": "wallet",
-   "name": "Create post-quantum keys",
-   "slug": "create-pq-keys"
+   "name": "RSVK v1 remains a contract call",
+   "slug": "rsvk-v1"
+  },
+  "S1UoXTW1Xn0GwZurMs51oJDDwZHlV7NZ3b5-PsrCnnw=": {
+   "group": "wallet",
+   "name": "Create post-quantum keys (RSVK v2, one nanoton)",
+   "slug": "create-pq-keys-v2-no-gas",
+   "note": "Local W5R1 execution with the public MyTonWallet SHA-512 vector"
+  },
+  "Oolzz5fdvDzkbrTGys8FqKi-4E3pXMymRyYKF1kFKN8=": {
+   "group": "wallet",
+   "name": "Create post-quantum keys (RSVK v2, funded)",
+   "slug": "create-pq-keys-v2",
+   "note": "Local W5R1 execution with the public MyTonWallet SHA-512 vector"
   },
   "hU9TFYv_X0A7c6UXryMR6F4xnxpnqR9bGwrNWxg_u44=": {
    "group": "nft-fixed-sale",
