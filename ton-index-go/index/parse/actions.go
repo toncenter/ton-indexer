@@ -1,6 +1,7 @@
 package parse
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -1231,6 +1232,19 @@ func ParseRawAction(raw *models.RawAction) (*models.Action, error) {
 			Destination:    raw.Destination,
 			Amount:         raw.Amount,
 		}
+	case "create_pq_keys":
+		// PostgreSQL JSONB and emulated MessagePack rows use different Go number types.
+		var details models.ActionDetailsCreatePqKeys
+		data, err := json.Marshal(raw.Extra)
+		if err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(data, &details); err != nil {
+			return nil, err
+		}
+		details.Wallet = raw.Source
+		details.Value = raw.Value
+		act.Details = details
 	case "change_wallet_key":
 		act.Details = models.ActionDetailsChangeWalletKey{
 			Source:                 raw.Source,

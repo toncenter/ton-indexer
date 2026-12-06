@@ -1662,6 +1662,11 @@ def block_to_action(block: Block, trace_id: str, trace: Trace) -> Action:
             _fill_dns_release(block, action)
         case 'change_wallet_key':
             _fill_change_wallet_key_action(block, action)
+        case 'create_pq_keys':
+            action.source = _addr(block.data['source'])
+            action.destination = _addr(block.data['destination'])
+            action.value = _value(block.data['value'])
+            action.extra = block.data['extra']
         case 'gasless_request':
             _fill_gasless_request_action(block, action)
         case 'nft_offer_create' | 'nft_offer_cancel' | 'nft_offer_expire' | 'nft_offer_signed_cancel':

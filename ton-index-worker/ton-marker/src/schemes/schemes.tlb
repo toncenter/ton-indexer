@@ -2665,3 +2665,8 @@ cocoon_owner_client_withdraw#da068e78 query_id:uint64 send_excesses_to:MsgAddres
 cocoon_owner_client_request_refund#fafa6cc1 query_id:uint64 send_excesses_to:MsgAddress = InternalMsgBody11;
 cocoon_charge_payload#bb63ff93 query_id:uint64 new_tokens_used:uint64 expected_my_address:MsgAddress = InternalMsgBody11;
 cocoon_grant_refund_payload#efd711e1 query_id:uint64 new_tokens_used:uint64 expected_my_address:MsgAddress = InternalMsgBody11;
+
+// RSVK v1: SHA-256 commitments to two raw post-quantum public keys.
+create_pq_keys#5253564b version:(## 8) { version = 1 } network_global_id:int32 wallet:MsgAddressInt
+  ml_scheme:(## 8) { ml_scheme = 1 } ml_dsa_44_hash:bits256
+  slh_scheme:(## 8) { slh_scheme = 2 } slh_dsa_sha2_192s_hash:bits256 = InternalMsgBody11;

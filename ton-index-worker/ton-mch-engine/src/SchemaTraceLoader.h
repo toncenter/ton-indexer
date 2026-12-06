@@ -25,6 +25,7 @@ namespace mch {
 // `interfaces` is the LookupSource's concern, filled separately). Field map is
 // documented per-field in the .cpp. Never throws, returns a Trace.
 td::Result<Trace> schema_to_trace(const std::string &trace_id,
-                                  const std::vector<schema::Transaction> &txs);
+                                  const std::vector<schema::Transaction> &txs,
+                                  std::optional<std::int32_t> network_global_id = std::nullopt);
 
 }  // namespace mch

@@ -1548,6 +1548,15 @@ bool fill_action(Block *b, Action &a) {
     fill_call_contract(d, a);  // the two wallet types carry only source/destination/value
   }
   else if (t == "ton_transfer") fill_ton_transfer(d, a);
+  else if (t == "create_pq_keys") {
+    fill_call_contract(d, a);
+    a.extra = mkdict({
+        {"version", dg(d, "version")},
+        {"network_global_id", dg(d, "network_global_id")},
+        {"ml_dsa_44_hash", dg(d, "ml_dsa_44_hash")},
+        {"slh_dsa_sha2_192s_hash", dg(d, "slh_dsa_sha2_192s_hash")},
+    });
+  }
   else if (t == "tick_tock") fill_tick_tock(d, a);
   else if (t == "jetton_transfer") fill_jetton_transfer(d, a);
   else if (t == "jetton_burn") fill_jetton_burn(d, a);

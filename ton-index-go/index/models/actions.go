@@ -1236,6 +1236,16 @@ type ActionDetailsChangeWalletKey struct {
 	EncryptedOldPrivateKey *string         `json:"encrypted_old_private_key"`
 }
 
+// Create post-quantum keys: the self-message publishes hashes, not key material.
+type ActionDetailsCreatePqKeys struct {
+	Wallet             *AccountAddress `json:"wallet"`
+	Value              *string         `json:"value"`
+	Version            uint8           `json:"version"`
+	NetworkGlobalId    int32           `json:"network_global_id"`
+	MlDsa44Hash        string          `json:"ml_dsa_44_hash"`
+	SlhDsaSha2192sHash string          `json:"slh_dsa_sha2_192s_hash"`
+}
+
 type ActionDetailsGaslessRequest struct {
 	Source      *AccountAddress `json:"source"`
 	Destination *AccountAddress `json:"destination"`
