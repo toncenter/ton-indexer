@@ -12,7 +12,7 @@ matcher create_pq_keys {
     let wallet = publication.body.wallet
     reject when publication.msg.bounced or wallet != account(publication.msg.source) or wallet != account(publication.msg.destination)
     reject when publication.body.network_global_id != publication.msg.transaction.network_global_id
-    failed when publication.msg.transaction.aborted
+    # Publication succeeds on send. The child call_contract retains the receiver's status.
     out {
         source: wallet
         destination: wallet

@@ -25,7 +25,8 @@ async def test_pq_publication(trace_data, value, aborted):
     assert state == 'ok'
     publication, = [action for action in actions if action.type == 'create_pq_keys']
     assert publication.source == publication.destination == WALLET
-    assert publication.value == value and publication.success == (not aborted)
+    assert publication.value == value
+    assert publication.success is True
     assert publication.extra == {
         'version': 1, 'network_global_id': -239,
         'ml_dsa_44_hash': ML_HASH, 'slh_dsa_sha2_192s_hash': SLH_HASH,
@@ -33,6 +34,22 @@ async def test_pq_publication(trace_data, value, aborted):
     assert {a.type for a in actions if not a.parent_action_id} == {'contract_deploy', 'create_pq_keys'}
     legacy_call, = [a for a in actions if a.type == 'call_contract']
     assert legacy_call.parent_action_id == publication.action_id
+    assert legacy_call.success == (not aborted)
+
+
+@pytest.mark.trace_file(TRACE)
+@pytest.mark.asyncio
+async def test_unsent_pq_request_is_not_a_publication(trace_data):
+    trace, _ = trace_data
+    sender = trace.transactions[0]
+    # The signed wallet request contains an RSVK body, but emitted no message.
+    sender.aborted = True
+    sender.orig_status = sender.end_status = 'active'
+    sender.messages = [msg for msg in sender.messages if msg.direction == 'in']
+    trace.transactions = [sender]
+    _, state, actions, _ = await process_trace(trace)
+    assert state == 'ok'
+    assert all(action.type != 'create_pq_keys' for action in actions)
 
 
 @pytest.mark.trace_file(TRACE)

@@ -34,6 +34,7 @@ class CreatePqKeysMatcher(BlockMatcher):
         ml_hash = body.load_bytes(32).hex()
         if body.load_uint(8) != 2:
             return []
+        # Sending the self-message publishes the hashes even if the receiver has no gas.
         result = Block('create_pq_keys', [], {
             **block.data,
             'extra': {
@@ -43,6 +44,5 @@ class CreatePqKeysMatcher(BlockMatcher):
                 'slh_dsa_sha2_192s_hash': body.load_bytes(32).hex(),
             },
         })
-        result.failed = msg.transaction.aborted
         result.merge_blocks([block])
         return [result]
