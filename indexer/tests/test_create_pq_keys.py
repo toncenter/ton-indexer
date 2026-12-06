@@ -14,7 +14,7 @@ SLH_HASH = '0c64005c721ef45377a68c08d55ce5f9b0b02b7784685e95cab78c186faf8661'
 
 @pytest.mark.trace_file(TRACE)
 @pytest.mark.asyncio
-async def test_mainnet_one_nanoton_publication_with_no_gas(trace_data):
+async def test_create_pq_keys_mainnet_one_nanoton_with_no_gas(trace_data):
     trace, _ = trace_data
     send, receive = trace.transactions
     outgoing, = [msg for msg in send.messages if msg.direction == 'out']
@@ -42,7 +42,7 @@ async def test_mainnet_one_nanoton_publication_with_no_gas(trace_data):
 
 @pytest.mark.trace_file(TRACE)
 @pytest.mark.asyncio
-async def test_funded_pq_publication(trace_data):
+async def test_create_pq_keys_funded_self_transfer(trace_data):
     trace, _ = trace_data
     send, receive = trace.transactions
     outgoing, = [msg for msg in send.messages if msg.direction == 'out']
@@ -59,7 +59,7 @@ async def test_funded_pq_publication(trace_data):
 
 @pytest.mark.trace_file(TRACE)
 @pytest.mark.asyncio
-async def test_unsent_pq_request_is_not_a_publication(trace_data):
+async def test_create_pq_keys_requires_an_emitted_message(trace_data):
     trace, _ = trace_data
     sender = trace.transactions[0]
     # The signed wallet request contains an RSVK body, but emitted no message.
@@ -76,7 +76,7 @@ async def test_unsent_pq_request_is_not_a_publication(trace_data):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('change', ['sender', 'bounced', 'network', 'wallet', 'version', 'ml_tag',
                                     'slh_tag', 'extra_bit', 'extra_ref', 'truncated'])
-async def test_invalid_publication_remains_a_call(trace_data, change):
+async def test_create_pq_keys_invalid_publication_remains_a_call(trace_data, change):
     trace, _ = trace_data
     msg = trace.transactions[1].messages[0]
     if change == 'sender':

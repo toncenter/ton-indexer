@@ -203,7 +203,7 @@ add_library(mch-classify STATIC
     src/parse/PSlice.cpp
     src/parse/ParseJettons.cpp
     src/parse/ParseDns.cpp
-    src/parse/ParsePqKeys.cpp
+    src/parse/ParseCreatePqKeys.cpp
     src/parse/ParseVesting.cpp
     ${MCH_GENERATED_SOURCES}
 )
