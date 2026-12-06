@@ -1,31 +1,34 @@
 import base64
 
 import pytest
-from pytoniq_core import Cell, begin_cell
+from pytoniq_core import Address, Cell, begin_cell
 
 from event_classifier import process_trace
 
 
 TRACE = 'hFbFBeQ9VAFwAAkBtMW12x9717DagEwu6U22kGHN-oA=.lz4'
-WALLET = '0:007F71DC28E7578E06BD16BBE15361DDDFA56A40222DC4910261E05AA6C14BCE'
+WALLET = Address('UQAAf3HcKOdXjga9FrvhU2Hd36VqQCItxJECYeBapsFLzpVA').to_str(False).upper()
 ML_HASH = '7d6eb0d31ed1d0f7e1e0d8f9a14393b19d8012839f853b6cca00fa216d273193'
 SLH_HASH = '0c64005c721ef45377a68c08d55ce5f9b0b02b7784685e95cab78c186faf8661'
 
 
 @pytest.mark.trace_file(TRACE)
 @pytest.mark.asyncio
-@pytest.mark.parametrize('value, aborted', [(1, True), (1_000_000, False)])
-async def test_pq_publication(trace_data, value, aborted):
+async def test_mainnet_one_nanoton_publication_with_no_gas(trace_data):
     trace, _ = trace_data
-    # The real trace has one nanoton and skipped compute. Also exercise a funded receipt.
-    receive = trace.transactions[1]
-    receive.aborted = aborted
-    receive.messages[0].value = value
+    send, receive = trace.transactions
+    outgoing, = [msg for msg in send.messages if msg.direction == 'out']
+    incoming, = receive.messages
+    assert outgoing.source == outgoing.destination == WALLET
+    assert outgoing.value == 1 and outgoing.opcode == 0x5253564B
+    assert outgoing.msg_hash == incoming.msg_hash
+    assert not send.aborted and receive.aborted and receive.skipped_reason == 'no_gas'
+
     _, state, actions, _ = await process_trace(trace)
     assert state == 'ok'
     publication, = [action for action in actions if action.type == 'create_pq_keys']
     assert publication.source == publication.destination == WALLET
-    assert publication.value == value
+    assert publication.value == 1
     assert publication.success is True
     assert publication.extra == {
         'version': 1, 'network_global_id': -239,
@@ -34,7 +37,24 @@ async def test_pq_publication(trace_data, value, aborted):
     assert {a.type for a in actions if not a.parent_action_id} == {'contract_deploy', 'create_pq_keys'}
     legacy_call, = [a for a in actions if a.type == 'call_contract']
     assert legacy_call.parent_action_id == publication.action_id
-    assert legacy_call.success == (not aborted)
+    assert legacy_call.success is False
+
+
+@pytest.mark.trace_file(TRACE)
+@pytest.mark.asyncio
+async def test_funded_pq_publication(trace_data):
+    trace, _ = trace_data
+    send, receive = trace.transactions
+    outgoing, = [msg for msg in send.messages if msg.direction == 'out']
+    outgoing.value = receive.messages[0].value = 1_000_000
+    receive.aborted = False
+    receive.skipped_reason = None
+    _, state, actions, _ = await process_trace(trace)
+    assert state == 'ok'
+    publication, = [a for a in actions if a.type == 'create_pq_keys']
+    assert publication.value == 1_000_000 and publication.success
+    legacy_call, = [a for a in actions if a.type == 'call_contract']
+    assert legacy_call.success
 
 
 @pytest.mark.trace_file(TRACE)

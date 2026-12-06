@@ -102,6 +102,7 @@ def deserialize_transaction(data: Dict[str, Any]) -> Transaction:
         compute_mode=data['compute_mode'],
         compute_exit_code=data['compute_exit_code'],
         compute_exit_arg=data['compute_exit_arg'],
+        skipped_reason=data.get('skipped_reason'),
         bounce=data['bounce'],
         emulated=False
     )
