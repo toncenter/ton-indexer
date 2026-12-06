@@ -2666,7 +2666,7 @@ cocoon_owner_client_request_refund#fafa6cc1 query_id:uint64 send_excesses_to:Msg
 cocoon_charge_payload#bb63ff93 query_id:uint64 new_tokens_used:uint64 expected_my_address:MsgAddress = InternalMsgBody11;
 cocoon_grant_refund_payload#efd711e1 query_id:uint64 new_tokens_used:uint64 expected_my_address:MsgAddress = InternalMsgBody11;
 
-reserve_keys#5253564b record:ReserveKeyRecord = ReserveKeys;
+reserve_keys#5253564b record:ReserveKeyRecord = InternalMsgBody11;
 
 // Historical RSVK messages carried two inline SHA-256 hashes.
 reserve_keys_v1#01 network_global_id:int32 wallet:MsgAddressInt
