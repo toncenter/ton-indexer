@@ -1,0 +1,87 @@
+# wallet / Create post-quantum keys (RSVK v2, funded)
+# note: Local W5R1 execution with the public MyTonWallet SHA-512 vector
+# trace: Oolzz5fdvDzkbrTGys8FqKi-4E3pXMymRyYKF1kFKN8=
+actions:
+  - type: call_contract
+    anchor: call_contract#5253564b@1000001
+    id: Sv0pxWBPvIosf5YpYEGhQEujLWXrpD1c+Rw90SjOhRQ=
+    success: true
+    source: 0:007F71DC28E7578E06BD16BBE15361DDDFA56A40222DC4910261E05AA6C14BCE
+    source_secondary: null
+    destination: 0:007F71DC28E7578E06BD16BBE15361DDDFA56A40222DC4910261E05AA6C14BCE
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 1000000
+    opcode: 0x5253564b
+    tx_hashes:
+      - 2iFaEHcr0Qs8AfagNW8yYIXqX/g3YWHFaL8Q+gb63C0=
+      - Oolzz5fdvDzkbrTGys8FqKi+4E3pXMymRyYKF1kFKN8=
+    accounts:
+      - 0:007F71DC28E7578E06BD16BBE15361DDDFA56A40222DC4910261E05AA6C14BCE
+    start_lt: 1000001
+    end_lt: 2000000
+    start_utime: 1796560763
+    end_utime: 1796560763
+    mc_seqno_end: 0
+    parent_action_id: gGxGqa3Yw/tO0j8a3trQR7XTMwAhIt4c/3as92t5ysU=
+    ancestor_type:
+      - create_pq_keys
+  - type: contract_deploy
+    anchor: contract_deploy#7369676e@1000000
+    id: /m3/9gw5QfmqNjES8Har8W6b2U50JiKw5Dq8DOk2iuo=
+    success: true
+    source: null
+    source_secondary: null
+    destination: 0:007F71DC28E7578E06BD16BBE15361DDDFA56A40222DC4910261E05AA6C14BCE
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: null
+    opcode: 0x7369676e
+    tx_hashes:
+      - Oolzz5fdvDzkbrTGys8FqKi+4E3pXMymRyYKF1kFKN8=
+    accounts:
+      - 0:007F71DC28E7578E06BD16BBE15361DDDFA56A40222DC4910261E05AA6C14BCE
+    start_lt: 1000000
+    end_lt: 1000000
+    start_utime: 1796560763
+    end_utime: 1796560763
+    mc_seqno_end: 0
+  - type: create_pq_keys
+    matcher: create_pq_keys
+    anchor: create_pq_keys@1000001
+    id: gGxGqa3Yw/tO0j8a3trQR7XTMwAhIt4c/3as92t5ysU=
+    success: true
+    source: 0:007F71DC28E7578E06BD16BBE15361DDDFA56A40222DC4910261E05AA6C14BCE
+    source_secondary: null
+    destination: 0:007F71DC28E7578E06BD16BBE15361DDDFA56A40222DC4910261E05AA6C14BCE
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 1000000
+    opcode: null
+    extra:
+      ml_dsa_44_hash: 00342a64d9a6ca60c905b85054d21fbb9aefc1739d5d30e30de438480b4aea914631789af8f8ce3406aed9b9f50a0cc13d09806e267e00517058b95a99d264bc
+      network_global_id: -239
+      slh_dsa_sha2_192s_hash: 8e060ed8829e43ff0d7c3abd893fce1c5bac36f36ea473a4ef4932955203339f891d8d6e23791bc660cbb7b11f7cfde0f345654c451d7d6e4e1cc6063150b4f2
+      version: 2
+    tx_hashes:
+      - 2iFaEHcr0Qs8AfagNW8yYIXqX/g3YWHFaL8Q+gb63C0=
+      - Oolzz5fdvDzkbrTGys8FqKi+4E3pXMymRyYKF1kFKN8=
+    accounts:
+      - 0:007F71DC28E7578E06BD16BBE15361DDDFA56A40222DC4910261E05AA6C14BCE
+    start_lt: 1000001
+    end_lt: 2000000
+    start_utime: 1796560763
+    end_utime: 1796560763
+    mc_seqno_end: 0

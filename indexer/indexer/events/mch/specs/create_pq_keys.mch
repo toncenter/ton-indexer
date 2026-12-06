@@ -17,7 +17,7 @@ matcher create_pq_keys {
         source: wallet
         destination: wallet
         value: amount(publication.msg.value)
-        version: 1
+        version: 2
         network_global_id: publication.body.network_global_id
         ml_dsa_44_hash: publication.body.ml_dsa_44_hash
         slh_dsa_sha2_192s_hash: publication.body.slh_dsa_sha2_192s_hash

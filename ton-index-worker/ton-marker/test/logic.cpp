@@ -70,13 +70,19 @@ bool test_regular_message_body() {
 }
 
 bool test_create_pq_keys() {
-    const auto decoded = ton_marker::decode_boc_recursive(
+    const auto v1 = ton_marker::decode_boc_recursive(
         "te6cckEBAQEAbwAA2VJTVksB////EYAAD+47hRzq8cDXotd8Kmw7u/StSARFuJIgTDwLVNgpecAvrdYaY9o6Hvw8Gx80KHJ2M7A"
         "CUHPwp22ZQB9ELaTmMmBBjIALjkPeim700YEaq5y/NhYFbvCNC9K5VvGDDfXwzDBhvZ+0");
-    return ton_marker::decode_opcode(0x5253564b) == "create_pq_keys" &&
-           decoded.starts_with("{\"@type\":\"create_pq_keys\"") &&
-           decoded.find("\"network_global_id\":\"-239\"") != std::string::npos &&
-           decoded.find("\"slh_dsa_sha2_192s_hash\":") != std::string::npos;
+    const auto v2 = ton_marker::decode_boc_recursive(
+        "te6cckEBAgEAsgAB11JTVksC////EYAAD+47hRzq8cDXotd8Kmw7u/StSARFuJIgTDwLVNgpecAgBoVMmzTZTBkgtwoKmkP3c134LnO"
+        "rphxhvIcJAWldUijGLxNfHxnGgNXbNz6hQZgnoTANxM/ACi4LFytTOkyXkAEAggKOBg7Ygp5D/w18Or2JP84cW6w2826kc6TvSTKVUg"
+        "Mzn4kdjW4jeRvGYMu3sR98/eDzRWVMRR19bk4cxgYxULTyQP9UuQ==");
+    return ton_marker::decode_opcode(0x5253564b) == "reserve_keys" &&
+           v1.find("\"@type\":\"reserve_keys_v1\"") != std::string::npos &&
+           v1.find("\"slh_dsa_sha2_192s_hash\":") != std::string::npos &&
+           v2.find("\"@type\":\"reserve_keys_v2\"") != std::string::npos &&
+           v2.find("\"@type\":\"ml_dsa_44_sha512\"") != std::string::npos &&
+           v2.find("\"@type\":\"slh_dsa_sha2_192s_sha512\"") != std::string::npos;
 }
 
 bool test_tg_wallet_signed_request() {

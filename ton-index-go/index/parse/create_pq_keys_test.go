@@ -11,11 +11,13 @@ import (
 func TestCreatePqKeysDetails(t *testing.T) {
 	wallet := models.AccountAddress("0:007F71DC28E7578E06BD16BBE15361DDDFA56A40222DC4910261E05AA6C14BCE")
 	value := "1000000"
-	const ml = "7d6eb0d31ed1d0f7e1e0d8f9a14393b19d8012839f853b6cca00fa216d273193"
-	const slh = "0c64005c721ef45377a68c08d55ce5f9b0b02b7784685e95cab78c186faf8661"
+	const ml = "00342a64d9a6ca60c905b85054d21fbb9aefc1739d5d30e30de438480b4aea91" +
+		"4631789af8f8ce3406aed9b9f50a0cc13d09806e267e00517058b95a99d264bc"
+	const slh = "8e060ed8829e43ff0d7c3abd893fce1c5bac36f36ea473a4ef4932955203339f" +
+		"891d8d6e23791bc660cbb7b11f7cfde0f345654c451d7d6e4e1cc6063150b4f2"
 	for _, id := range []any{float64(-239), int16(-239)} { // JSONB and MessagePack
 		raw := models.RawAction{Type: "create_pq_keys", Source: &wallet, Value: &value, Extra: map[string]any{
-			"version": 1, "network_global_id": id, "ml_dsa_44_hash": ml, "slh_dsa_sha2_192s_hash": slh,
+			"version": 2, "network_global_id": id, "ml_dsa_44_hash": ml, "slh_dsa_sha2_192s_hash": slh,
 		}}
 		action, err := ParseRawAction(&raw)
 		if err != nil {
@@ -30,7 +32,7 @@ func TestCreatePqKeysDetails(t *testing.T) {
 			t.Fatal(err)
 		}
 		if fields["wallet"] != string(wallet) || fields["value"] != value ||
-			fields["version"] != float64(1) || fields["network_global_id"] != float64(-239) ||
+			fields["version"] != float64(2) || fields["network_global_id"] != float64(-239) ||
 			fields["ml_dsa_44_hash"] != ml || fields["slh_dsa_sha2_192s_hash"] != slh {
 			t.Fatalf("unexpected details: %s", got)
 		}
