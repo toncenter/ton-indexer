@@ -599,7 +599,7 @@ func ParseRawAction(raw *models.RawAction) (*models.Action, error) {
 		details.Provider = preprocessStakingProvider(raw)
 		details.PayoutNft = raw.StakingDataTsNft
 		details.Asset = raw.Asset
-		if details.Provider != nil && *details.Provider == "tonstakers" {
+		if details.Provider != nil && *details.Provider == "liquid_staking" {
 			details.TokensBurnt = raw.Amount
 		} else if details.Provider != nil && *details.Provider == "ethena" {
 			details.TokensMinted = raw.StakingDataTokensMinted
