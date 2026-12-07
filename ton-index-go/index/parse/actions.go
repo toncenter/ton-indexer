@@ -859,18 +859,14 @@ func ParseRawAction(raw *models.RawAction) (*models.Action, error) {
 			PoolCreatorContract: poolCreatorContract,
 		}
 	case "coffee_create_pool_creator":
-		providedAsset := raw.Asset
-		if raw.Legacy {
-			providedAsset = raw.CoffeeCreatePoolProvidedAsset
-		}
 		act.Details = models.ActionDetailsCoffeeCreatePoolCreator{
 			Source:              raw.Source,
 			SourceJettonWallet:  raw.SourceSecondary,
 			DepositRecipient:    raw.Destination,
 			PoolCreatorContract: raw.DestinationSecondary,
-			ProvidedAsset:       providedAsset,
-			Asset1:              raw.Asset,
-			Asset2:              raw.Asset2,
+			ProvidedAsset:       raw.Asset,
+			Asset1:              raw.Asset2,
+			Asset2:              raw.Asset2Secondary,
 			Amount:              raw.Amount,
 		}
 	case "coffee_staking_deposit":
