@@ -3,13 +3,13 @@ package crud
 import (
 	"context"
 	"fmt"
+	"github.com/toncenter/ton-indexer/ton-index-go/index/rowdata"
 	"log"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/detect"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
-	"github.com/toncenter/ton-indexer/ton-index-go/index/parse"
 )
 
 const messageOrderLtExpr = "COALESCE(M.created_lt, M.tx_lt)"
@@ -237,34 +237,13 @@ func finalizeMessages(msgs []models.Message, store *KvrocksStore, settings model
 }
 
 func queryMessagesImpl(query string, conn *pgxpool.Conn, settings models.RequestSettings, args ...any) ([]models.Message, error) {
-	msgs := []models.Message{}
-	{
-		ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
-		defer cancel_ctx()
-		rows, err := conn.Query(ctx, query, args...)
-		if err != nil {
-			return nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-		// select {
-		// case <-ctx.Done():
-		// 	return nil, fmt.Errorf("query timeout %v", settings.Timeout)
-		// default:
-		// }
-		defer rows.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), settings.Timeout)
+	defer cancel()
+	return queryMessagesContext(ctx, conn, query, args...)
+}
 
-		for rows.Next() {
-			msg, err := parse.ScanMessageWithContent(rows)
-			if err != nil {
-				return nil, models.IndexError{Code: 500, Message: err.Error()}
-			}
-			msgs = append(msgs, *msg)
-		}
-		if rows.Err() != nil {
-			return nil, models.IndexError{Code: 500, Message: rows.Err().Error()}
-		}
-	}
-
-	return msgs, nil
+func queryMessagesContext(ctx context.Context, conn SQLQueryer, query string, args ...any) ([]models.Message, error) {
+	return rowdata.QueryMessages(ctx, conn, query, args...)
 }
 
 // messageOrderKey returns the actual page-order key selected into the hidden

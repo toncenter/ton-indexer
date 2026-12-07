@@ -1,0 +1,18 @@
+---
+all:
+  vars:
+    ansible_user: deploy
+    ansible_python_interpreter: /usr/bin/python3
+  children:
+    builder:
+      hosts:
+        builder.example.net:
+    smokescreen:
+      hosts:
+        proxy.example.net:
+    example_testnet__webhooks:
+      hosts:
+        webhooks.example.net:
+    example_testnet__webhooks_migrations:
+      hosts:
+        service-db.example.net:

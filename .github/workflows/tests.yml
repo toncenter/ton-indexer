@@ -86,6 +86,7 @@ jobs:
           ton-index-go/go.sum
           ton-streaming-go/go.sum
           ton-emulate-go/go.sum
+          ton-webhooks/go.sum
 
     - name: Install system libraries
       run: |
@@ -121,7 +122,7 @@ jobs:
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
     - name: Build C++ libraries
-      run: touch suppression_mappings.txt && cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} --target ton-index-postgres ton-index-postgres-migrate ton-index-clickhouse test-gramstat test-gramstat-postgres test-elector-rounds test-memoized-parsers test-state-update-reader test-index-stage-retry ton-trace-emulator ton-trace-task-emulator ton-index-go ton-streaming-go ton-mch-engine ton-dex-snapshots-test ton-dex-snapshots-backfill --parallel $(nproc)
+      run: touch suppression_mappings.txt && cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} --target ton-index-postgres ton-index-postgres-migrate ton-index-clickhouse test-gramstat test-gramstat-postgres test-elector-rounds test-memoized-parsers test-state-update-reader test-index-stage-retry ton-trace-emulator ton-trace-task-emulator ton-index-go ton-streaming-go ton-webhooks ton-mch-engine ton-dex-snapshots-test ton-dex-snapshots-backfill --parallel $(nproc)
 
     - name: Test Gramstat
       run: ctest --test-dir ${{github.workspace}}/build -R '^gramstat_' --output-on-failure
@@ -156,6 +157,59 @@ jobs:
     - name: Test ton-index-go
       working-directory: ${{github.workspace}}/ton-index-go
       run: go test ./...
+
+  webhooks-integration:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Validate webhook alerts
+        run: |
+          docker run --rm --entrypoint /bin/promtool -w /rules \
+            -v "$PWD/monitoring/prometheus:/rules:ro" prom/prometheus:v3.2.1 \
+            check rules ton-webhooks.rules.yml
+          docker run --rm --entrypoint /bin/promtool -w /rules \
+            -v "$PWD/monitoring/prometheus:/rules:ro" prom/prometheus:v3.2.1 \
+            test rules ton-webhooks.test.yml
+      - uses: docker/setup-buildx-action@v3
+      - name: Build pure Go runtime and integration tests
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: webhooks-test-tools
+          load: true
+          tags: ton-webhooks-test-tools:local
+          cache-from: type=gha,scope=webhooks
+          cache-to: type=gha,mode=max,scope=webhooks
+      - name: Build egress proxy
+        uses: docker/build-push-action@v6
+        with:
+          context: ton-webhooks/integration
+          file: ton-webhooks/integration/Dockerfile.smokescreen
+          load: true
+          tags: ton-webhooks-smokescreen:local
+          cache-from: type=gha,scope=webhooks-proxy
+          cache-to: type=gha,mode=max,scope=webhooks-proxy
+      - name: Start integration stand
+        run: |
+          # The tools image extends the exact production runtime; override its
+          # entrypoint only for the api/worker/migrate services in CI.
+          docker tag ton-webhooks-test-tools:local ton-webhooks:local
+          docker compose -f ton-webhooks/integration/compose.yml -f ton-webhooks/integration/ci.yml up -d --wait
+      - name: Test PostgreSQL, Kvrocks and running roles
+        working-directory: ton-webhooks
+        run: |
+          docker run --rm --name ton-webhooks-tests --network ton-webhooks-integration_default \
+            -e WEBHOOKS_TEST_CONTAINER=1 -w /tests/ton-webhooks/integration \
+            --entrypoint /usr/local/bin/webhooks-integration.test ton-webhooks-test-tools:local \
+            -test.count=1 -test.v
+      - name: Stand logs
+        if: failure()
+        run: docker compose -f ton-webhooks/integration/compose.yml logs --tail=100
+      - name: Remove stand
+        if: always()
+        run: docker compose -f ton-webhooks/integration/compose.yml down -v
 
     # - name: Test
     #   working-directory: ${{github.workspace}}/build

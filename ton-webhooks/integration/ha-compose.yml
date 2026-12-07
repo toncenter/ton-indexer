@@ -1,0 +1,54 @@
+# Opt-in fixtures, isolated from deployed databases. Run with compose.yml.
+services:
+  source-db:
+    volumes:
+      - ./ha-replication.sh:/docker-entrypoint-initdb.d/002-ha-replication.sh:ro
+  source-ha-replica:
+    image: ton-webhooks-pgton
+    environment:
+      PGPASSWORD: fixture-source
+    entrypoint: [bash, -ec]
+    command:
+      - |
+        until pg_isready -h source-db -U postgres -d source; do sleep 1; done
+        mkdir -p /var/lib/postgresql/ha
+        chown postgres:postgres /var/lib/postgresql/ha
+        chmod 0700 /var/lib/postgresql/ha
+        gosu postgres pg_basebackup -h source-db -U postgres -D /var/lib/postgresql/ha -R -X stream
+        exec gosu postgres postgres -D /var/lib/postgresql/ha
+    tmpfs: [/var/lib/postgresql]
+    depends_on:
+      source-db: {condition: service_healthy}
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U postgres -d source"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  kv-ha-primary:
+    image: apache/kvrocks:2.14.0
+    healthcheck:
+      test: [CMD, redis-cli, -p, "6666", ping]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  kv-ha-replica:
+    image: apache/kvrocks:2.14.0
+    healthcheck:
+      test: [CMD, redis-cli, -p, "6666", ping]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  sentinel-1: &sentinel
+    image: redis:8
+    entrypoint: [sh, -ec]
+    command: ["cp /fixtures/sentinel.conf /tmp/sentinel.conf; exec redis-server /tmp/sentinel.conf --sentinel"]
+    volumes: ["./ha-sentinel.conf:/fixtures/sentinel.conf:ro"]
+    depends_on:
+      kv-ha-primary: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, redis-cli, -p, "26379", ping]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  sentinel-2: *sentinel
+  sentinel-3: *sentinel

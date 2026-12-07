@@ -1,0 +1,101 @@
+name: ton-webhooks-integration
+
+x-app: &app
+  image: ton-webhooks:local
+  stop_grace_period: 30s
+  build:
+    context: ../..
+    target: webhooks
+  environment: &environment
+    WEBHOOKS_SERVICE_DSN: postgres://postgres:fixture-service@service-db:5432/webhooks?sslmode=disable
+    WEBHOOKS_SOURCE_DSN: postgres://webhook_reader:fixture-reader@source-db:5432/source?sslmode=disable
+    WEBHOOKS_KVROCKS_URL: redis://kvrocks:6666/0
+    WEBHOOKS_NETWORK: mainnet
+    # Public fixture key/credentials. Never use them in a deployment.
+    WEBHOOKS_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+    WEBHOOKS_EGRESS_PROXY_URL: http://smokescreen:4750
+    WEBHOOKS_DELIVERY_ENABLED: "false"
+    WEBHOOKS_LISTEN: 0.0.0.0:8080
+    WEBHOOKS_METRICS_LISTEN: 0.0.0.0:8082
+  depends_on:
+    migrate: {condition: service_completed_successfully}
+    source-db: {condition: service_healthy}
+    kvrocks: {condition: service_healthy}
+
+services:
+  service-db:
+    image: postgres:18-bookworm
+    environment:
+      POSTGRES_PASSWORD: fixture-service
+      POSTGRES_DB: webhooks
+    ports: ["127.0.0.1:${WEBHOOKS_TEST_SERVICE_PORT:-18432}:5432"]
+    tmpfs: [/var/lib/postgresql]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U postgres -d webhooks"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  source-db:
+    image: ton-webhooks-pgton
+    build:
+      context: ../..
+      target: postgres-pgton
+    environment:
+      POSTGRES_PASSWORD: fixture-source
+      POSTGRES_DB: source
+    ports: ["127.0.0.1:${WEBHOOKS_TEST_SOURCE_PORT:-18433}:5432"]
+    tmpfs: [/var/lib/postgresql]
+    volumes: ["./source.sql:/docker-entrypoint-initdb.d/001-source.sql:ro"]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U postgres -d source"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  kvrocks:
+    image: apache/kvrocks:2.14.0
+    ports: ["127.0.0.1:${WEBHOOKS_TEST_KV_PORT:-18666}:6666"]
+    healthcheck:
+      test: [CMD, redis-cli, -p, "6666", ping]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  kvrocks-second:
+    image: apache/kvrocks:2.14.0
+    ports: ["127.0.0.1:${WEBHOOKS_TEST_KV2_PORT:-18667}:6666"]
+    healthcheck:
+      test: [CMD, redis-cli, -p, "6666", ping]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  migrate:
+    <<: *app
+    command: [migrate]
+    depends_on:
+      service-db: {condition: service_healthy}
+  api:
+    <<: *app
+    command: [api]
+    environment:
+      <<: *environment
+      WEBHOOKS_ADMIN_LISTEN: 0.0.0.0:8081
+    ports: ["127.0.0.1:${WEBHOOKS_TEST_API_PORT:-18480}:8080", "127.0.0.1:${WEBHOOKS_TEST_ADMIN_PORT:-18483}:8081", "127.0.0.1:${WEBHOOKS_TEST_API_METRICS_PORT:-18484}:8082"]
+  worker:
+    <<: *app
+    command: [worker]
+    ports: ["127.0.0.1:${WEBHOOKS_TEST_WORKER_PORT:-18481}:8080", "127.0.0.1:${WEBHOOKS_TEST_WORKER_METRICS_PORT:-18485}:8082"]
+  endpoint:
+    image: ton-webhooks-test-tools:local
+    build:
+      context: ../..
+      target: webhooks-test-tools
+    ports: ["127.0.0.1:${WEBHOOKS_TEST_ENDPOINT_PORT:-18482}:8080"]
+
+  smokescreen:
+    image: ton-webhooks-smokescreen:local
+    build:
+      context: .
+      dockerfile: Dockerfile.smokescreen
+    # These names belong only to the isolated fixture network. All other
+    # private destinations remain blocked, including literal loopback addresses.
+    command: [--listen-ip, "0.0.0.0", --listen-port, "4750", --unsafe-ip-filter-bypassed-domain, endpoint, --unsafe-ip-filter-bypassed-domain, ton-webhooks-tests, --unsafe-ip-filter-bypassed-domain, host.docker.internal]
+    ports: ["127.0.0.1:${WEBHOOKS_TEST_PROXY_PORT:-18475}:4750"]
