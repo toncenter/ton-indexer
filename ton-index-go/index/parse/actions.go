@@ -836,9 +836,9 @@ func ParseRawAction(raw *models.RawAction) (*models.Action, error) {
 			SourceJettonWallet:  raw.SourceSecondary,
 			DepositRecipient:    raw.Destination,
 			PoolCreatorContract: raw.DestinationSecondary,
-			ProvidedAsset:       raw.CoffeeCreatePoolProvidedAsset,
-			Asset1:              raw.Asset,
-			Asset2:              raw.Asset2,
+			ProvidedAsset:       raw.Asset,
+			Asset1:              raw.Asset2,
+			Asset2:              raw.Asset2Secondary,
 			Amount:              raw.Amount,
 		}
 	case "coffee_staking_deposit":
