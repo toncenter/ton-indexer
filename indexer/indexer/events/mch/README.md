@@ -385,7 +385,7 @@ Every build expression can read `anchor`, the anchor block, and `consumed`, the 
 
 `CAPTURE.msg` is the message envelope with `msg_hash`, `tx_hash`, `tx_lt`, `direction`, `source`, `destination`, `value`, `opcode`, `created_lt`, `created_at`, `bounce`, `bounced` and `transaction`.
 The envelope set is closed: a field the trace loader does not carry (such as `fwd_fee`) faults, so a spec reads only the fields listed above (`msg_envelope` in `ton-index-worker/ton-mch-engine/src/ExprRuntime.cpp`).
-`CAPTURE.msg.transaction` carries `hash`, `lt`, `now`, `account`, `aborted`, `orig_status`, `end_status` and `compute_exit_code`.
+`CAPTURE.msg.transaction` carries `hash`, `lt`, `now`, `account`, `aborted`, `orig_status`, `end_status`, `compute_exit_code` and `network_global_id`.
 `msg.source`, `msg.destination` and `msg.transaction.account` are raw address strings; wrap them in `account(...)` to compare or emit them as `AccountId`.
 
 Constructors are `asset(master)`, `ton_asset()`, `account(addr)`, `amount(x)` and `addr_none()`.

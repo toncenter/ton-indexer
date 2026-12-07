@@ -2,6 +2,8 @@ package parse
 
 import (
 	"fmt"
+	"math"
+	"strconv"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
@@ -1270,6 +1272,34 @@ func ParseRawAction(raw *models.RawAction) (*models.Action, error) {
 			Destination:    raw.Destination,
 			Amount:         raw.Amount,
 		}
+	case "create_pq_keys":
+		version, ok, err := extraInt64(raw.Extra, "version")
+		if err != nil {
+			return nil, err
+		}
+		if ok && (version < 0 || version > math.MaxUint8) {
+			return nil, fmt.Errorf("version out of uint8 range: %d", version)
+		}
+		networkGlobalId, ok, err := extraInt64(raw.Extra, "network_global_id")
+		if err != nil {
+			return nil, err
+		}
+		if ok && (networkGlobalId < math.MinInt32 || networkGlobalId > math.MaxInt32) {
+			return nil, fmt.Errorf("network_global_id out of int32 range: %d", networkGlobalId)
+		}
+		details := models.ActionDetailsCreatePqKeys{
+			Wallet:          raw.Source,
+			Value:           raw.Value,
+			Version:         uint8(version),
+			NetworkGlobalId: int32(networkGlobalId),
+		}
+		if v := extraString(raw.Extra, "ml_dsa_44_hash"); v != nil {
+			details.MlDsa44Hash = *v
+		}
+		if v := extraString(raw.Extra, "slh_dsa_sha2_192s_hash"); v != nil {
+			details.SlhDsaSha2192sHash = *v
+		}
+		act.Details = details
 	case "change_wallet_key":
 		newPublicKey := extraString(raw.Extra, "pubkey")
 		if raw.Legacy {
@@ -1305,6 +1335,55 @@ func extraString(extra map[string]interface{}, key string) *string {
 		return &v
 	}
 	return nil
+}
+
+// Compact payloads decode numeric fields as strings, while JSONB and MessagePack carry Go numbers.
+func extraInt64(extra map[string]interface{}, key string) (int64, bool, error) {
+	v, ok := extra[key]
+	if !ok || v == nil {
+		return 0, false, nil
+	}
+	switch n := v.(type) {
+	case string:
+		parsed, err := strconv.ParseInt(n, 10, 64)
+		if err != nil {
+			return 0, true, fmt.Errorf("invalid %s %q: %w", key, n, err)
+		}
+		return parsed, true, nil
+	case int:
+		return int64(n), true, nil
+	case int8:
+		return int64(n), true, nil
+	case int16:
+		return int64(n), true, nil
+	case int32:
+		return int64(n), true, nil
+	case int64:
+		return n, true, nil
+	case uint:
+		if uint64(n) > math.MaxInt64 {
+			return 0, true, fmt.Errorf("%s out of range: %d", key, n)
+		}
+		return int64(n), true, nil
+	case uint8:
+		return int64(n), true, nil
+	case uint16:
+		return int64(n), true, nil
+	case uint32:
+		return int64(n), true, nil
+	case uint64:
+		if n > math.MaxInt64 {
+			return 0, true, fmt.Errorf("%s out of range: %d", key, n)
+		}
+		return int64(n), true, nil
+	case float64:
+		if math.IsNaN(n) || math.IsInf(n, 0) || math.Trunc(n) != n || n < math.MinInt64 || n >= float64(1<<63) {
+			return 0, true, fmt.Errorf("invalid %s: %v", key, n)
+		}
+		return int64(n), true, nil
+	default:
+		return 0, true, fmt.Errorf("unexpected type for %s: %T", key, v)
+	}
 }
 
 func ScanRawAction(row pgx.Row) (*models.RawAction, error) {

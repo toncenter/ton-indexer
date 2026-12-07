@@ -47,6 +47,26 @@ func ParseBlockIdList(str string) ([]models.BlockId, error) {
 	return result, nil
 }
 
+// blockColumns are the blocks columns that ScanBlock reads, in its order.
+var blockColumns = []string{
+	"workchain", "shard", "seqno", "root_hash", "file_hash", "mc_block_seqno",
+	"global_id", "version", "after_merge", "before_split", "after_split", "want_merge",
+	"want_split", "key_block", "vert_seqno_incr", "flags", "gen_utime", "start_lt",
+	"end_lt", "validator_list_hash_short", "gen_catchain_seqno", "min_ref_mc_seqno",
+	"prev_key_block_seqno", "vert_seqno", "master_ref_seqno", "rand_seed", "created_by",
+	"tx_count", "prev_blocks",
+}
+
+// BlockColumns returns the select list for ScanBlock, qualified with alias.
+// The blocks table can have more columns than ScanBlock reads.
+func BlockColumns(alias string) string {
+	cols := make([]string, len(blockColumns))
+	for i, col := range blockColumns {
+		cols[i] = alias + "." + col
+	}
+	return strings.Join(cols, ", ")
+}
+
 // query to model
 func ScanBlock(row pgx.Row) (*models.Block, error) {
 	var blk models.Block

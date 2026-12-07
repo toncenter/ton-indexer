@@ -531,3 +531,20 @@ keys:
   name: rotation_signature
   type: string
   uses: Telegram wallet key change
+- id: 127
+  name: version
+  type: uint
+  uses: Post-quantum key commitment
+- id: 128
+  name: network_global_id
+  type: string
+  shape: integer_string
+  uses: Post-quantum key commitment
+- id: 129
+  name: ml_dsa_44_hash
+  type: string
+  uses: Post-quantum key commitment
+- id: 130
+  name: slh_dsa_sha2_192s_hash
+  type: string
+  uses: Post-quantum key commitment

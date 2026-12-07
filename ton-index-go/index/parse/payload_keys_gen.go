@@ -147,4 +147,8 @@ var payloadKeys = [256]payloadKeyInfo{
 	124: {Name: "zro_fee", Type: payloadTypeUint},
 	125: {Name: "encrypted_old_private_key", Type: payloadTypeHashHex},
 	126: {Name: "rotation_signature", Type: payloadTypeString},
+	127: {Name: "version", Type: payloadTypeUint},
+	128: {Name: "network_global_id", Type: payloadTypeString},
+	129: {Name: "ml_dsa_44_hash", Type: payloadTypeString},
+	130: {Name: "slh_dsa_sha2_192s_hash", Type: payloadTypeString},
 }

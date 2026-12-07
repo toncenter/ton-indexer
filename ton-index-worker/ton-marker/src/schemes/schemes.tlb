@@ -2665,3 +2665,16 @@ cocoon_owner_client_withdraw#da068e78 query_id:uint64 send_excesses_to:MsgAddres
 cocoon_owner_client_request_refund#fafa6cc1 query_id:uint64 send_excesses_to:MsgAddress = InternalMsgBody11;
 cocoon_charge_payload#bb63ff93 query_id:uint64 new_tokens_used:uint64 expected_my_address:MsgAddress = InternalMsgBody11;
 cocoon_grant_refund_payload#efd711e1 query_id:uint64 new_tokens_used:uint64 expected_my_address:MsgAddress = InternalMsgBody11;
+
+reserve_keys#5253564b record:ReserveKeyRecord = InternalMsgBody11;
+
+// Historical RSVK messages carried two inline SHA-256 hashes.
+reserve_keys_v1#01 network_global_id:int32 wallet:MsgAddressInt
+  ml_scheme:(## 8) { ml_scheme = 1 } ml_dsa_44_hash:bits256
+  slh_scheme:(## 8) { slh_scheme = 2 } slh_dsa_sha2_192s_hash:bits256 = ReserveKeyRecord;
+
+reserve_keys_v2#02 network_global_id:int32 wallet:MsgAddressInt
+  ml_dsa:MlDsa44Commitment slh_dsa:^SlhDsaSha2_192sCommitment = ReserveKeyRecord;
+
+ml_dsa_44_sha512#01 public_key_hash:bits512 = MlDsa44Commitment;
+slh_dsa_sha2_192s_sha512#02 public_key_hash:bits512 = SlhDsaSha2_192sCommitment;

@@ -1227,6 +1227,14 @@ void fill_change_wallet_key(const Value &d, Action &a) {
                    {"encrypted_old_private_key", dg(d, "encrypted_old_private_key")}});
 }
 
+void fill_create_pq_keys(const Value &d, Action &a) {
+  fill_call_contract(d, a);
+  a.data = mkdict({{"version", dg(d, "version")},
+                   {"network_global_id", dg(d, "network_global_id")},
+                   {"ml_dsa_44_hash", dg(d, "ml_dsa_44_hash")},
+                   {"slh_dsa_sha2_192s_hash", dg(d, "slh_dsa_sha2_192s_hash")}});
+}
+
 void fill_ton_transfer(const Value &d, Action &a) {
   a.value = av_amount(dg(d, "value"));
   a.source = av_addr(dg(d, "source"));
@@ -1249,6 +1257,7 @@ bool fill_action(Block *b, Action &a) {
   }
   else if (t == "change_wallet_key") fill_change_wallet_key(d, a);
   else if (t == "ton_transfer") fill_ton_transfer(d, a);
+  else if (t == "create_pq_keys") fill_create_pq_keys(d, a);
   else if (t == "tick_tock") fill_tick_tock(d, a);
   else if (t == "jetton_transfer") fill_jetton_transfer(d, a);
   else if (t == "jetton_burn") fill_jetton_burn(d, a);

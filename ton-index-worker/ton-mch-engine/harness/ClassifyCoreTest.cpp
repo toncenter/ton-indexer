@@ -19,6 +19,7 @@
 #include "fixtures/FixtureLookupSource.h"
 
 #include "td/utils/base64.h"
+#include "td/utils/misc.h"
 #include "vm/boc.h"
 #include "vm/cells/CellBuilder.h"
 #include "vm/excno.hpp"
@@ -1230,6 +1231,204 @@ void test_dex_long_route_lookup_converges() {
         peer_swaps->items != nullptr && peer_swaps->items->size() == kHops);
 }
 
+// Verify RSVK v2 positive encoding and negative structural/network rejections end-to-end.
+void test_create_pq_keys_validation() {
+  auto r_prep = make_engine_prep();
+  check("create_pq_keys/prep", r_prep.is_ok());
+  if (r_prep.is_error()) return;
+  const auto prep = r_prep.move_as_ok();
+
+  constexpr std::uint32_t kRsvkOp = 0x5253564bu;
+  const std::string wallet_hex = "007F71DC28E7578E06BD16BBE15361DDDFA56A40222DC4910261E05AA6C14BCE";
+  const std::string wallet_addr = "0:" + wallet_hex;
+  const std::string other_addr = "0:" + std::string(64, '1');
+  const std::string ml_hex =
+      "00342a64d9a6ca60c905b85054d21fbb9aefc1739d5d30e30de438480b4aea91"
+      "4631789af8f8ce3406aed9b9f50a0cc13d09806e267e00517058b95a99d264bc";
+  const std::string slh_hex =
+      "8e060ed8829e43ff0d7c3abd893fce1c5bac36f36ea473a4ef4932955203339f"
+      "891d8d6e23791bc660cbb7b11f7cfde0f345654c451d7d6e4e1cc6063150b4f2";
+  const std::string wallet_bytes = td::hex_decode(td::Slice(wallet_hex)).move_as_ok();
+  const std::string ml_bytes = td::hex_decode(td::Slice(ml_hex)).move_as_ok();
+  const std::string slh_bytes = td::hex_decode(td::Slice(slh_hex)).move_as_ok();
+  const std::string other_bytes(32, '\x11');
+
+  struct BodyOpts {
+    std::uint8_t version = 2;
+    std::int32_t network = -239;
+    bool wrong_wallet = false;
+    bool anycast = false;
+    std::uint8_t ml_tag = 1;
+    int root_extra_bits = 0;  // +1 adds a bit, -1 truncates a bit
+    int root_refs = 1;        // 0 missing, 1 normal, 2 extra
+    std::uint8_t slh_tag = 2;
+    int leaf_extra_bits = 0;
+    bool leaf_extra_ref = false;
+    bool leaf_special = false;
+  };
+  auto make_body = [&](const BodyOpts &o) -> td::Ref<vm::Cell> {
+    vm::CellBuilder cb;
+    cb.store_long_bool(kRsvkOp, 32);
+    cb.store_long_bool(o.version, 8);
+    cb.store_long_bool(o.network, 32);
+    cb.store_long_bool(2, 2);
+    cb.store_long_bool(o.anycast ? 1 : 0, 1);
+    if (o.anycast) {
+      cb.store_long_bool(1, 5);
+      cb.store_long_bool(0, 1);
+    }
+    cb.store_long_bool(0, 8);
+    const std::string &w = o.wrong_wallet ? other_bytes : wallet_bytes;
+    cb.store_bytes_bool(w.data(), w.size());
+    cb.store_long_bool(o.ml_tag, 8);
+    if (o.version == 1) {
+      cb.store_bytes_bool(ml_bytes.data(), 32);
+      cb.store_long_bool(o.slh_tag, 8);
+      cb.store_bytes_bool(slh_bytes.data(), 32);
+      return cb.finalize();
+    }
+    if (o.root_extra_bits < 0) {
+      cb.store_bytes_bool(ml_bytes.data(), 63);
+      cb.store_long_bool(0, 7);
+    } else {
+      cb.store_bytes_bool(ml_bytes.data(), 64);
+      if (o.root_extra_bits > 0) cb.store_long_bool(0, o.root_extra_bits);
+    }
+    if (o.root_refs >= 1) {
+      td::Ref<vm::Cell> leaf;
+      if (o.leaf_special) {
+        vm::CellBuilder sb;
+        sb.store_long_bool(2, 8);
+        sb.store_zeroes_bool(256);
+        leaf = sb.finalize(true);
+      } else {
+        vm::CellBuilder lb;
+        lb.store_long_bool(o.slh_tag, 8);
+        if (o.leaf_extra_bits < 0) {
+          lb.store_bytes_bool(slh_bytes.data(), 63);
+          lb.store_long_bool(0, 7);
+        } else {
+          lb.store_bytes_bool(slh_bytes.data(), 64);
+          if (o.leaf_extra_bits > 0) lb.store_long_bool(0, o.leaf_extra_bits);
+        }
+        if (o.leaf_extra_ref) lb.store_ref_bool(vm::CellBuilder().finalize());
+        leaf = lb.finalize();
+      }
+      cb.store_ref_bool(std::move(leaf));
+    }
+    if (o.root_refs >= 2) {
+      cb.store_ref_bool(vm::CellBuilder().finalize());
+    }
+    return cb.finalize();
+  };
+
+  auto run_case = [&](const std::string &name, const td::Ref<vm::Cell> &body,
+                      std::optional<std::int32_t> trace_net, const std::string &src_addr,
+                      const std::string &dst_addr, bool bounced) -> SchemaClassifyResult {
+    schema::Transaction send = schema_tx(10);
+    td::Bits256 wallet_bits;
+    std::memcpy(wallet_bits.data(), wallet_bytes.data(), 32);
+    send.account = block::StdAddress(0, wallet_bits);
+    send.in_msg->source = std::nullopt;
+    send.in_msg->destination = wallet_addr;
+    send.in_msg->opcode = 0x7369676e;
+    send.lt = 1000;
+
+    schema::Message pub{};
+    pub.hash.set_zero();
+    pub.hash.data()[31] = 20;
+    pub.source = src_addr;
+    pub.destination = dst_addr;
+    pub.opcode = static_cast<std::int32_t>(kRsvkOp);
+    pub.value = schema::CurrencyCollection{td::make_refint(1000000), {}};
+    pub.bounced = bounced;
+    pub.created_lt = 1001;
+    pub.body = body;
+    if (body.not_null()) {
+      pub.body_boc = td::base64_encode(vm::std_boc_serialize(body).move_as_ok());
+    }
+    send.out_msgs.push_back(pub);
+
+    schema::Transaction recv = schema_tx(11);
+    recv.account = send.account;
+    recv.lt = 2000;
+    recv.in_msg = pub;
+
+    TieredLookupSource::InterfaceMap interfaces;
+    TieredLookupSource source(&interfaces);
+    return classify_schema_trace(*prep, name, {send, recv}, source, trace_net);
+  };
+
+  auto check_positive = [&](const std::string &name, std::int32_t net) {
+    BodyOpts opts;
+    opts.network = net;
+    auto res = run_case(name, make_body(opts), net, wallet_addr, wallet_addr, false);
+    const Action *pq = nullptr;
+    const Action *call = nullptr;
+    for (const Action &a : res.rows) {
+      if (a.type == "create_pq_keys") pq = &a;
+      if (a.type == "call_contract") call = &a;
+    }
+    bool ok = res.outcome == TraceOutcome::classified && res.failure_reason.empty() &&
+              pq != nullptr && pq->success && call != nullptr &&
+              call->parent_action_id == pq->action_id && !pq->encoded_payload.empty() &&
+              pq->encoded_payload[0] == '\x01';
+    if (ok) {
+      auto handle = msgpack::unpack(pq->encoded_payload.data() + 1, pq->encoded_payload.size() - 1);
+      const auto &map = handle.get();
+      const auto *ver = at_id(map, id_of("version"));
+      const auto *nid = at_id(map, id_of("network_global_id"));
+      const auto *ml = at_id(map, id_of("ml_dsa_44_hash"));
+      const auto *slh = at_id(map, id_of("slh_dsa_sha2_192s_hash"));
+      ok = ver != nullptr && ver->type == msgpack::type::POSITIVE_INTEGER && ver->via.u64 == 2 &&
+           nid != nullptr && nid->as<std::string>() == std::to_string(net) &&
+           ml != nullptr && ml->as<std::string>() == ml_hex &&
+           slh != nullptr && slh->as<std::string>() == slh_hex;
+    }
+    check("create_pq_keys/" + name, ok);
+  };
+  check_positive("mainnet", -239);
+  check_positive("testnet", -3);
+
+  auto check_rejected = [&](const std::string &name, const td::Ref<vm::Cell> &body,
+                            std::optional<std::int32_t> trace_net,
+                            const std::string &src_addr, const std::string &dst_addr, bool bounced) {
+    auto res = run_case(name, body, trace_net, src_addr, dst_addr, bounced);
+    bool has_pq = false;
+    bool has_call = false;
+    for (const Action &a : res.rows) {
+      if (a.type == "create_pq_keys") has_pq = true;
+      if (a.type == "call_contract") has_call = true;
+    }
+    check("create_pq_keys/reject_" + name,
+          res.outcome == TraceOutcome::classified && res.failure_reason.empty() && !has_pq && has_call);
+  };
+
+  const auto good = make_body({});
+  check_rejected("missing_network_id", good, std::nullopt, wallet_addr, wallet_addr, false);
+  check_rejected("wrong_network_id", good, -3, wallet_addr, wallet_addr, false);
+  check_rejected("bounced", good, -239, wallet_addr, wallet_addr, true);
+  check_rejected("wrong_sender", good, -239, other_addr, wallet_addr, false);
+  check_rejected("wrong_destination", good, -239, wallet_addr, other_addr, false);
+
+  auto check_bad_body = [&](const std::string &name, BodyOpts opts) {
+    check_rejected(name, make_body(opts), -239, wallet_addr, wallet_addr, false);
+  };
+  { BodyOpts o; o.wrong_wallet = true; check_bad_body("wrong_payload_wallet", o); }
+  { BodyOpts o; o.anycast = true; check_bad_body("anycast_wallet", o); }
+  { BodyOpts o; o.version = 1; check_bad_body("rsvk_v1", o); }
+  { BodyOpts o; o.ml_tag = 2; check_bad_body("ml_tag", o); }
+  { BodyOpts o; o.root_extra_bits = 1; check_bad_body("root_extra_bit", o); }
+  { BodyOpts o; o.root_extra_bits = -1; check_bad_body("root_truncated", o); }
+  { BodyOpts o; o.root_refs = 0; check_bad_body("missing_ref", o); }
+  { BodyOpts o; o.root_refs = 2; check_bad_body("extra_ref", o); }
+  { BodyOpts o; o.slh_tag = 1; check_bad_body("slh_tag", o); }
+  { BodyOpts o; o.leaf_extra_bits = 1; check_bad_body("leaf_extra_bit", o); }
+  { BodyOpts o; o.leaf_extra_bits = -1; check_bad_body("leaf_truncated", o); }
+  { BodyOpts o; o.leaf_extra_ref = true; check_bad_body("leaf_extra_ref", o); }
+  { BodyOpts o; o.leaf_special = true; check_bad_body("leaf_special", o); }
+}
+
 // Startup is fatal on a skipped matcher, so the compiled-in table must have none:
 // a skip means a host name the engine does not provide.
 void test_engine_prep_has_no_skips() {
@@ -1264,6 +1463,7 @@ int run_classify_core_test() {
   test_tier2_telemint_lookup_for_trace_reference_without_transaction();
   test_fixed_sale_cancel_bounce_not_absorbed();
   test_dex_long_route_lookup_converges();
+  test_create_pq_keys_validation();
   test_engine_prep_has_no_skips();
   std::printf("CLASSIFY-CORE-TEST %s\n", g_fail == 0 ? "ALL PASS" : "FAILURES");
   return g_fail == 0 ? 0 : 1;

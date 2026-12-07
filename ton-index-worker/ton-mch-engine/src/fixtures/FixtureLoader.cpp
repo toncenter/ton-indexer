@@ -288,6 +288,11 @@ td::Result<Trace> load_trace(const std::string &path) {
     trace.transactions.push_back(parse_transaction(txs->via.array.ptr[i]));
   }
   for (auto &tx : trace.transactions) {
+    if (!is_nil(trace_obj)) {
+      if (auto nid = get_opt_i64(*trace_obj, "network_global_id")) {
+        tx->network_global_id = static_cast<std::int32_t>(*nid);
+      }
+    }
     for (auto &m : tx->messages) {
       m->tx = tx.get();
     }

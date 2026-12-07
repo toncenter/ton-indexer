@@ -67,7 +67,7 @@ func buildBlocksOffsetQuery(p blocksQueryParts, offset, limit int) string {
 		filter_query = ` where ` + strings.Join(p.filterList, " and ")
 	}
 	limit_query := fmt.Sprintf(" limit %d offset %d", max(1, limit), max(0, offset))
-	return `select blocks.* from blocks` + filter_query + p.orderBy + limit_query
+	return `select ` + parse.BlockColumns("blocks") + ` from blocks` + filter_query + p.orderBy + limit_query
 }
 
 // query implementation functions
@@ -171,8 +171,8 @@ func (db *DbClient) QueryMasterchainInfo(settings models.RequestSettings) (*mode
 	ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
 	defer cancel_ctx()
 
-	const lastQuery = "select * from blocks where workchain = -1 order by seqno desc limit 1"
-	const firstQuery = "select * from blocks where workchain = -1 order by seqno asc limit 1"
+	lastQuery := "select " + parse.BlockColumns("blocks") + " from blocks where workchain = -1 order by seqno desc limit 1"
+	firstQuery := "select " + parse.BlockColumns("blocks") + " from blocks where workchain = -1 order by seqno asc limit 1"
 
 	// newest masterchain block lives on hot, oldest on cold (standalone: same pool)
 	hotConn, err := fc.hot()
@@ -257,10 +257,10 @@ func (db *DbClient) QueryShards(
 	req models.ShardsRequest,
 	settings models.RequestSettings,
 ) ([]models.Block, error) {
-	query := fmt.Sprintf(`select B.* from shard_state as S join blocks as B
+	query := fmt.Sprintf(`select %s from shard_state as S join blocks as B
 		on S.workchain = B.workchain and S.shard = B.shard and S.seqno = B.seqno
 		where mc_seqno = %d
-		order by S.mc_seqno, S.workchain, S.shard, S.seqno`, req.Seqno)
+		order by S.mc_seqno, S.workchain, S.shard, S.seqno`, parse.BlockColumns("B"), req.Seqno)
 
 	// a masterchain round and its shards live wholly in one partition
 	fc, release, err := db.acquireFedForRequest(settings)

@@ -66,6 +66,8 @@ ClassifyRun classify(
     const std::vector<schema::Transaction> &txs,
     const TieredLookupSource::InterfaceMap &interfaces,
     const AllShardStates *shard_states, std::shared_ptr<block::ConfigInfo> config) {
+  const std::optional<std::int32_t> network_global_id =
+      config ? std::optional<std::int32_t>(config->get_global_blockchain_id()) : std::nullopt;
   TieredLookupSource::StableAddressSet status_stable_accounts =
       compute_status_stable_accounts(txs);
   CelldbTier2Lookup tier2(shard_states, std::move(config));
@@ -78,7 +80,7 @@ ClassifyRun classify(
   TieredLookupSource src(&interfaces, std::move(hook), &status_stable_accounts);
 
   ClassifyRun result;
-  result.classified = classify_schema_trace(prep, trace_id, txs, src);
+  result.classified = classify_schema_trace(prep, trace_id, txs, src, network_global_id);
   result.stats = {src.stats(), tier2.stats()};
   return result;
 }

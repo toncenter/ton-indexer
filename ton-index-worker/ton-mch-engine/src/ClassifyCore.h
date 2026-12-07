@@ -226,7 +226,8 @@ ClassifyResult classify_trace(TraceContext &ctx, const std::vector<CompiledMatch
 // `src` and its Tier2Hook capture are for one classify call on one thread only.
 SchemaClassifyResult classify_schema_trace(
     const MchEnginePrep &prep, const std::string &trace_id,
-    const std::vector<schema::Transaction> &txs, TieredLookupSource &src);
+    const std::vector<schema::Transaction> &txs, TieredLookupSource &src,
+    std::optional<std::int32_t> network_global_id = std::nullopt);
 
 std::string exception_message(std::exception_ptr error);
 std::string exception_message(std::exception_ptr error, bool prefix_exception);

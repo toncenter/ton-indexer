@@ -89,9 +89,7 @@ var actionDataPrefixes = map[string][]string{
 	"vesting_send_message":             {"VestingSendMessage"},
 }
 
-// actionPayloadExtraKeys are engine-owned payload keys. They carry engine metadata
-// rather than a typed detail field, so they land in RawAction.Extra where the API reads
-// them through extraString.
+// actionPayloadExtraKeys are payload keys stored in RawAction.Extra rather than typed fields.
 var actionPayloadExtraKeys = map[string]bool{
 	"parent_gasless_action":     true,
 	"btc_txid":                  true,
@@ -99,6 +97,10 @@ var actionPayloadExtraKeys = map[string]bool{
 	"timestamp":                 true,
 	"rotation_signature":        true,
 	"encrypted_old_private_key": true,
+	"version":                   true,
+	"network_global_id":         true,
+	"ml_dsa_44_hash":            true,
+	"slh_dsa_sha2_192s_hash":    true,
 }
 
 // actionPayloadLegFieldNames expands one `legs[i]` record member into the indexed

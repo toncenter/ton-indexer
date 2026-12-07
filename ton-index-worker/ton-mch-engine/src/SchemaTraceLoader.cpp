@@ -151,7 +151,8 @@ Action create_unknown_action(const std::string &trace_id, const std::vector<sche
 }
 
 td::Result<Trace> schema_to_trace(const std::string &trace_id,
-                                  const std::vector<schema::Transaction> &txs) {
+                                  const std::vector<schema::Transaction> &txs,
+                                  std::optional<std::int32_t> network_global_id) {
   Trace trace;
   trace.trace_id = trace_id;
   for (const auto &st : txs) {
@@ -160,6 +161,7 @@ td::Result<Trace> schema_to_trace(const std::string &trace_id,
     tx->lt = static_cast<std::int64_t>(st.lt);
     tx->now = static_cast<std::int64_t>(st.now);
     tx->mc_block_seqno = static_cast<std::int64_t>(st.mc_seqno);
+    tx->network_global_id = network_global_id;
     tx->orig_status = status_str(st.orig_status);
     tx->end_status = status_str(st.end_status);
     DescrInfo di = descr_info(st.description);

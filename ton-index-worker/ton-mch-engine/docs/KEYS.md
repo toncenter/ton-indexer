@@ -146,6 +146,10 @@ still use ids and their declared types.
 | 124 | `zro_fee` | uint | integer_string | LayerZero |
 | 125 | `encrypted_old_private_key` | hash_hex | string | Telegram wallet key change |
 | 126 | `rotation_signature` | string | string | Telegram wallet key change |
+| 127 | `version` | uint | integer_string | Post-quantum key commitment |
+| 128 | `network_global_id` | string | integer_string | Post-quantum key commitment |
+| 129 | `ml_dsa_44_hash` | string | string | Post-quantum key commitment |
+| 130 | `slh_dsa_sha2_192s_hash` | string | string | Post-quantum key commitment |
 
 Encoded payloads omit null map fields recursively. Lists retain null elements.
 `legs` trims trailing null placeholders and omits the key when all legs are

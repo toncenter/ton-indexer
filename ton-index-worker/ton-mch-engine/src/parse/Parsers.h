@@ -13,6 +13,8 @@ td::Result<Value> parse_jetton_transfer(const td::Ref<vm::Cell> &body);
 
 td::Result<Value> parse_change_dns(const td::Ref<vm::Cell> &body);
 
+td::Result<Value> parse_create_pq_keys(const td::Ref<vm::Cell> &body);
+
 td::Result<Value> parse_evaa_supply_user_hdr(const td::Ref<vm::Cell> &body);
 td::Result<Value> parse_evaa_user_op(const td::Ref<vm::Cell> &body);
 

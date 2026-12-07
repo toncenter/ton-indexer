@@ -174,5 +174,7 @@ order:
   - nft_fixed_sale_purchase
   - nft_fixed_sale_cancel
 
+  - create_pq_keys
+
   # Claim only change-key calls left by every other matcher.
   - change_wallet_key
