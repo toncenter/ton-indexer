@@ -69,7 +69,9 @@ std::string value_json(const Value &v) {
   return jb.string_builder().as_cslice().str();
 }
 
-std::string row_json(const Action &a, const ActionRowContext &ctx) {
+}  // namespace
+
+std::string action_row_json(const Action &a, const ActionRowContext &ctx) {
   td::JsonBuilder jb;
   {
     auto row = jb.enter_object();
@@ -103,8 +105,6 @@ std::string row_json(const Action &a, const ActionRowContext &ctx) {
   }
   return jb.string_builder().as_cslice().str();
 }
-
-}  // namespace
 
 ActionRowContext row_context(const schema::Trace &trace) {
   return {td::base64_encode(trace.trace_id.as_slice()),
@@ -144,7 +144,7 @@ std::string action_rows_json(const std::vector<Action> &rows, const ActionRowCon
   td::JsonBuilder jb;
   {
     auto array = jb.enter_array();
-    for (const auto &row : rows) array << td::JsonRaw(row_json(row, ctx));
+    for (const auto &row : rows) array << td::JsonRaw(action_row_json(row, ctx));
   }
   return jb.string_builder().as_cslice().str();
 }

@@ -29,6 +29,7 @@ public:
     bool initialized_from_cli;
     std::uint32_t pg_next_seqno;
     std::optional<std::uint32_t> kvrocks_next_seqno;
+    std::optional<std::uint32_t> pending_write_seqno;
   };
 
   struct TraceInventoryRow {

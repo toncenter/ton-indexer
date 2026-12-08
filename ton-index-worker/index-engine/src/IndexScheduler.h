@@ -199,7 +199,8 @@ private:
   void process_resume_seqno(td::Result<InsertManagerInterface::ResumeState> R);
   void process_replay_resume(InsertManagerInterface::ResumeState resume, td::Result<ton::BlockSeqno> oldest);
   void process_replay_snapshot(std::uint32_t next_seqno, std::uint32_t pg_next_seqno,
-                               std::uint32_t oldest_available, td::Result<PendingSummary> summary);
+                               std::uint32_t oldest_available, td::Result<PendingSummary> summary,
+                               std::optional<std::pair<std::uint32_t, std::uint32_t>> fallback_frontiers = std::nullopt);
   void process_archive_existing_seqnos(td::Result<std::vector<std::uint32_t>> R);
   void start_from_seqno(ton::BlockSeqno seqno, bool reset_trace_assembler);
   void got_newest_mc_seqno(std::uint32_t newest_mc_seqno);

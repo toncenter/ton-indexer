@@ -297,21 +297,54 @@ void IndexScheduler::process_replay_resume(InsertManagerInterface::ResumeState r
         return;
     }
     const auto A = std::max(oldest.move_as_ok(), FIRST_INDEXABLE_MC_SEQNO);
-    const auto N = std::max(resume.next_seqno, FIRST_INDEXABLE_MC_SEQNO);
-    const auto C1 = std::max(resume.pg_next_seqno, FIRST_INDEXABLE_MC_SEQNO);
+    const auto raw_N = std::max(resume.next_seqno, FIRST_INDEXABLE_MC_SEQNO);
+    const auto raw_C1 = std::max(resume.pg_next_seqno, FIRST_INDEXABLE_MC_SEQNO);
+    auto N = raw_N;
+    auto C1 = raw_C1;
+    std::optional<std::pair<std::uint32_t, std::uint32_t>> fallback_frontiers;
+    if (resume.pending_write_seqno) {
+        const auto P = *resume.pending_write_seqno;
+        if (P < A) {
+            LOG(WARNING) << "Pending classification seqno " << P << " is below oldest available " << A
+                         << "; leaving for task repair";
+        } else if (P < raw_C1) {
+            N = std::min(raw_N, P);
+            C1 = std::min(raw_C1, P);
+            fallback_frontiers = std::make_pair(raw_N, raw_C1);
+            LOG(WARNING) << "Pending classification at seqno " << P << " below Postgres resume seqno " << raw_C1
+                         << "; rewinding by " << (raw_C1 - P) << " blocks";
+        }
+    }
     auto P = td::PromiseCreator::lambda(
-        [SelfId = actor_id(this), N, C1, A](td::Result<PendingSummary> summary) {
+        [SelfId = actor_id(this), N, C1, A, fallback_frontiers](td::Result<PendingSummary> summary) {
             td::actor::send_closure(SelfId, &IndexScheduler::process_replay_snapshot, N, C1, A,
-                                    std::move(summary));
+                                    std::move(summary), fallback_frontiers);
         });
     td::actor::send_closure(trace_assembler_, &TraceAssembler::preload_state,
                             N - 1, run_->policy.trace_cap, A, std::move(P));
 }
 
-void IndexScheduler::process_replay_snapshot(std::uint32_t N, std::uint32_t C1, std::uint32_t A,
-                                             td::Result<PendingSummary> r) {
+void IndexScheduler::process_replay_snapshot(
+    std::uint32_t N, std::uint32_t C1, std::uint32_t A, td::Result<PendingSummary> r,
+    std::optional<std::pair<std::uint32_t, std::uint32_t>> fallback_frontiers) {
+    const auto retry_at_fallback = [&]() {
+        const auto fb = *fallback_frontiers;
+        auto retry = td::PromiseCreator::lambda(
+            [SelfId = actor_id(this), fb, A](td::Result<PendingSummary> summary) {
+                td::actor::send_closure(SelfId, &IndexScheduler::process_replay_snapshot,
+                                        fb.first, fb.second, A, std::move(summary), std::nullopt);
+            });
+        td::actor::send_closure(trace_assembler_, &TraceAssembler::preload_state,
+                                fb.first - 1, run_->policy.trace_cap, A, std::move(retry));
+    };
     std::optional<mch::SnapshotInfo> snap;
     if (r.is_error()) {
+        if (fallback_frontiers && N > FIRST_INDEXABLE_MC_SEQNO) {
+            LOG(WARNING) << "No usable TraceAssembler snapshot below pending rewind seqno " << N
+                         << "; resuming from " << fallback_frontiers->first << " and leaving pending blocks for task repair";
+            retry_at_fallback();
+            return;
+        }
         ++restore_failures_;
         LOG(WARNING) << "No usable TraceAssembler snapshot below " << N << ": " << r.move_as_error()
                      << "; starting fresh, traces straddling " << N << " become broken roots";
@@ -325,13 +358,21 @@ void IndexScheduler::process_replay_snapshot(std::uint32_t N, std::uint32_t C1, 
         if (!mch::snapshot_usable(*snap, N, A) ||
             snap->oldest_healthy < FIRST_INDEXABLE_MC_SEQNO ||
             std::uint64_t{snap->oldest_healthy} > std::uint64_t{s.seqno} + 1) {
+            td::actor::send_closure(trace_assembler_, &TraceAssembler::discard_preloaded);
+            snapshot_seqno_ = 0;
+            snapshot_healthy_ = 0;
+            warmup_seeds_.clear();
+            if (fallback_frontiers && N > FIRST_INDEXABLE_MC_SEQNO) {
+                LOG(WARNING) << "TraceAssembler snapshot " << s.seqno << " unusable for pending rewind seqno " << N
+                             << "; resuming from " << fallback_frontiers->first << " and leaving pending blocks for task repair";
+                retry_at_fallback();
+                return;
+            }
             ++restore_failures_;
             LOG(WARNING) << "TraceAssembler snapshot " << s.seqno << " unusable (oldest_available=" << A
                          << " next_seqno=" << N << " oldest_healthy=" << snap->oldest_healthy
                          << "); starting fresh at " << N;
             snap.reset();
-            td::actor::send_closure(trace_assembler_, &TraceAssembler::discard_preloaded);
-            warmup_seeds_.clear();
         } else if (snap->oldest_healthy <= snap->seqno) {
             warmup_pending_ids_ = std::move(s.pending_ids);
         }

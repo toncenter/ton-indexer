@@ -70,6 +70,25 @@ int main() {
                                        "sql: ", "exception: ") == "exception: bad json",
         "std::exception yields a reason");
 
+  check(mch::is_connection_error(capture(pqxx::broken_connection{"lost connection"})),
+        "broken_connection is connection error");
+  check(mch::is_connection_error(capture(pqxx::in_doubt_error{"unknown outcome"})),
+        "in_doubt_error is connection error");
+  check(mch::is_connection_error(capture(pqxx::sql_error{"admin shutdown", "INSERT", "57P01"})),
+        "57P01 is connection error");
+  check(mch::is_connection_error(capture(pqxx::sql_error{"crash shutdown", "INSERT", "57P02"})),
+        "57P02 is connection error");
+  check(mch::is_connection_error(capture(pqxx::sql_error{"cannot connect now", "INSERT", "57P03"})),
+        "57P03 is connection error");
+  check(!mch::is_connection_error(capture(pqxx::sql_error{"statement timeout", "INSERT", "57014"})),
+        "57014 is not connection error");
+  check(!mch::is_connection_error(capture(pqxx::sql_error{"deadlock", "INSERT", "40P01"})),
+        "40P01 is not connection error");
+  check(!mch::is_connection_error(capture(pqxx::sql_error{"lock timeout", "INSERT", "55P03"})),
+        "55P03 is not connection error");
+  check(!mch::is_connection_error(capture(std::runtime_error{"other"})),
+        "std::runtime_error is not connection error");
+
   if (failures != 0) return 1;
   std::cout << "classifier_failure: OK\n";
   return 0;

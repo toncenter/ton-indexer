@@ -159,6 +159,7 @@ enum Histogram : uint32_t {
   INSERT_BATCH_EXEC_DATA,
   INSERT_BATCH_EXEC_STATES,
   INSERT_BATCH_COMMIT,
+  INSERT_BATCH_CLASSIFY,
 
   EMULATE_TRACE,
   CLASSIFY_TRACE,
@@ -223,6 +224,7 @@ const std::unordered_map<uint32_t, std::string_view> histogram_names = {
     {INSERT_BATCH_EXEC_DATA, "indexer.insert.batch.exec_data.millis"},
     {INSERT_BATCH_EXEC_STATES, "indexer.insert.batch.exec_states.millis"},
     {INSERT_BATCH_COMMIT, "indexer.insert.batch.commit.millis"},
+    {INSERT_BATCH_CLASSIFY, "indexer.insert.batch.classify.millis"},
     {EMULATE_TRACE, "emulator.emulate.trace.millis"},
     {CLASSIFY_TRACE, "emulator.classify.trace.micros"},
     {INSERT_TRACE, "emulator.insert.trace.millis"},

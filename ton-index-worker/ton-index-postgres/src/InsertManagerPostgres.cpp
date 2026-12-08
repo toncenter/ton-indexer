@@ -141,6 +141,8 @@ private:
   bool kvrocks_skip_current_tables_;
   bool collect_gramstat_;
   bool with_copy_{true};
+  bool raw_committed_{false};
+  bool classification_retried_{false};
   bool is_leader_{false};
   std::optional<LeaderHeartbeatGuard> leader_heartbeat_guard_;
   std::shared_ptr<PreparedBatchPostgres> prepared_batch_;
@@ -192,8 +194,10 @@ private:
                                               td::Result<std::shared_ptr<LatestAccountStatesChunkPreparedResult>> result);
   void maybe_commit_prepared_batch();
   void commit_prepared_batch();
-  void write_classifications(pqxx::connection &c,
-      const std::vector<std::pair<std::uint32_t, const mch::BlockClassification *>> &classifications);
+  std::vector<mch::LiveBlockWrite> collect_classifications() const;
+  bool batch_raw_inserted(pqxx::dbtransaction &txn) const;
+  bool write_classifications(pqxx::connection &c, const std::vector<mch::LiveBlockWrite> &classifications,
+                             bool retry_only = false);
   void reset_prepare_state(bool keep_prepared_batch = false);
   void acquire_leader_heartbeat();
   void release_leader_heartbeat();
@@ -2853,33 +2857,60 @@ void InsertBatchPostgres::alarm() {
   do_insert();
 }
 
-void InsertBatchPostgres::ensure_inserted() {
+std::vector<mch::LiveBlockWrite> InsertBatchPostgres::collect_classifications() const {
+  std::vector<mch::LiveBlockWrite> classifications;
+  for (const auto &task : insert_tasks_) {
+    if (task.parsed_block_->classification_) {
+      classifications.push_back({task.mc_seqno_, task.parsed_block_->classification_.get()});
+    }
+  }
+  std::stable_sort(classifications.begin(), classifications.end(), [](const auto &a, const auto &b) {
+    return a.mc_seqno < b.mc_seqno;
+  });
+  return classifications;
+}
+
+bool InsertBatchPostgres::batch_raw_inserted(pqxx::dbtransaction &txn) const {
   std::string seqnos = "(";
-  for(auto& task : insert_tasks_) {
-    auto mc_seqno = task.mc_seqno_;
+  for (const auto &task : insert_tasks_) {
     if (seqnos.size() > 1) {
       seqnos += ", ";
     }
-    seqnos += std::to_string(mc_seqno);
+    seqnos += std::to_string(task.mc_seqno_);
   }
   seqnos += ")";
   auto query = "select count(*) from blocks where workchain = -1 and seqno in " + seqnos +
                gramstat::postgres::completed_block_condition(collect_gramstat_) + ";";
+  auto [inserted_cnt] = txn.query1<int>(query);
+  return inserted_cnt == static_cast<int>(insert_tasks_.size());
+}
+
+void InsertBatchPostgres::ensure_inserted() {
   try {
     td::Timer timer;
     pqxx::connection c(connection_string_);
     pqxx::work txn(c);
-    auto [inserted_cnt] = txn.query1<int>(query);
-    if (inserted_cnt != insert_tasks_.size()) {
+    if (!batch_raw_inserted(txn)) {
       alarm_timestamp() = td::Timestamp::in(1.0);
-    } else {
-      reset_prepare_state();
-      for(auto& task : insert_tasks_) {
-        task.promise_.set_result(get_insert_result());
-      }
-      promise_.set_result(get_insert_result());
-      stop();
+      return;
     }
+    std::vector<std::uint32_t> classified_seqnos;
+    for (const auto &task : insert_tasks_) {
+      if (task.parsed_block_->classification_) {
+        classified_seqnos.push_back(task.mc_seqno_);
+      }
+    }
+    // Wait while the leader's classification transaction can still commit or its lease can expire.
+    if (!classified_seqnos.empty() && mch::has_fresh_pending_blocks(txn, classified_seqnos)) {
+      alarm_timestamp() = td::Timestamp::in(1.0);
+      return;
+    }
+    reset_prepare_state();
+    for (auto &task : insert_tasks_) {
+      task.promise_.set_result(get_insert_result());
+    }
+    promise_.set_result(get_insert_result());
+    stop();
   } catch (const std::exception &e) {
     LOG(ERROR) << "Error ensuring that leader inserted blocks batch: " << e.what();
     alarm_timestamp() = td::Timestamp::in(1.0);
@@ -2968,6 +2999,27 @@ void InsertBatchPostgres::do_insert() {
       acquire_leader_heartbeat();
     } else {
       is_leader_ = true;
+    }
+    if (raw_committed_) {
+      bool raw_present = false;
+      {
+        pqxx::read_transaction check_txn(c);
+        raw_present = batch_raw_inserted(check_txn);
+      }
+      if (raw_present) {
+        SCOPE_EXIT {
+          release_leader_heartbeat();
+        };
+        write_classifications(c, collect_classifications(), true);
+        for (auto &task : insert_tasks_) {
+          task.promise_.set_result(get_insert_result());
+        }
+        promise_.set_result(get_insert_result());
+        stop();
+        return;
+      }
+      // Promoted primary lacks the committed raw batch; re-insert it before classifying.
+      raw_committed_ = false;
     }
     ensure_batch_partitions(c);
 
@@ -3129,15 +3181,7 @@ void InsertBatchPostgres::commit_prepared_batch() {
 
   td::Timer data_timer;
   pqxx::work txn(c);
-  std::vector<std::pair<std::uint32_t, const mch::BlockClassification *>> classifications;
-  for (const auto &task : insert_tasks_) {
-    if (task.parsed_block_->classification_) {
-      classifications.emplace_back(task.mc_seqno_, task.parsed_block_->classification_.get());
-    }
-  }
-  std::stable_sort(classifications.begin(), classifications.end(), [](const auto &a, const auto &b) {
-    return a.first < b.first;
-  });
+  auto classifications = collect_classifications();
   if (disable_progress_advance_) {
     txn.exec0("SET LOCAL ton_indexer.advance_progress = 'off'");
   }
@@ -3195,29 +3239,42 @@ void InsertBatchPostgres::commit_prepared_batch() {
   }
   states_timer.pause();
 
+  if (!classifications.empty()) {
+    // Record pending rows with the raw commit so a crash before the classification transaction leaves no silent gap.
+    std::vector<std::uint32_t> pending_seqnos;
+    pending_seqnos.reserve(classifications.size());
+    for (const auto &block : classifications) pending_seqnos.push_back(block.mc_seqno);
+    mch::record_pending_blocks(txn, pending_seqnos);
+  }
+
   commit_timer.resume();
   if (!no_leader_) {
     ensure_still_leader(txn, worker_id_);
   }
   txn.commit();
   commit_timer.pause();
+  raw_committed_ = true;
+  reset_prepare_state();
 
   advance_progress_after_commit(c);
   publish_split_after_commit(c);
   drop_old_partitions_after_commit(c);
 
+  g_statistics.record_time(INSERT_BATCH_CONNECT, connect_timer.elapsed() * 1e3);
+  g_statistics.record_time(INSERT_BATCH_EXEC_DATA, data_timer.elapsed() * 1e3);
+  g_statistics.record_time(INSERT_BATCH_EXEC_STATES, states_timer.elapsed() * 1e3);
+  g_statistics.record_time(INSERT_BATCH_COMMIT, commit_timer.elapsed() * 1e3);
+
   // Commit classifications before acknowledging tasks so bounded runs do not exit mid-write.
-  write_classifications(c, classifications);
+  if (write_classifications(c, classifications)) {
+    alarm_timestamp() = td::Timestamp::in(1.0);
+    return;
+  }
 
   for (auto& task : insert_tasks_) {
     task.promise_.set_result(get_insert_result());
   }
   promise_.set_result(get_insert_result());
-
-  g_statistics.record_time(INSERT_BATCH_CONNECT, connect_timer.elapsed() * 1e3);
-  g_statistics.record_time(INSERT_BATCH_EXEC_DATA, data_timer.elapsed() * 1e3);
-  g_statistics.record_time(INSERT_BATCH_EXEC_STATES, states_timer.elapsed() * 1e3);
-  g_statistics.record_time(INSERT_BATCH_COMMIT, commit_timer.elapsed() * 1e3);
 
   stop();
 }
@@ -3227,61 +3284,22 @@ constexpr auto kClassificationStatementTimeout = "SET LOCAL statement_timeout = 
 constexpr auto kClassificationLockTimeout = "SET LOCAL lock_timeout = '10s'";
 }  // namespace
 
-void InsertBatchPostgres::write_classifications(pqxx::connection &c,
-    const std::vector<std::pair<std::uint32_t, const mch::BlockClassification *>> &classifications) {
-  const auto record_failure = [&](const char *what) {
-    LOG(ERROR) << "Classification write failed: seqnos=" << classifications.front().first
-               << ".." << classifications.back().first << " count=" << classifications.size()
-               << " " << what;
-    try {
-      std::string reason(what);
-      reason = reason.substr(0, reason.find_first_of("\r\n"));
-      reason = "action_write_failed: " + reason.substr(0, 200);
-      pqxx::connection failure_connection(connection_string_);
-      pqxx::work txn(failure_connection);
-      txn.exec(kClassificationStatementTimeout);
-      txn.exec(kClassificationLockTimeout);
-      for (const auto &[seqno, classification] : classifications) {
-        mch::record_block_issue(txn, seqno, reason);
-      }
-      txn.commit();
-    } catch (...) {
-    }
-  };
+bool InsertBatchPostgres::write_classifications(pqxx::connection &c,
+    const std::vector<mch::LiveBlockWrite> &classifications, bool retry_only) {
+  if (classifications.empty()) return false;
+  td::Timer classify_timer;
+  bool retry = false;
+  bool checking_leader = false;
   try {
-    if (classifications.empty()) return;
     pqxx::work txn(c);
     txn.exec(kClassificationStatementTimeout);
     txn.exec(kClassificationLockTimeout);
-    std::vector<std::uint32_t> seqnos;
-    for (const auto &[seqno, classification] : classifications) {
-      seqnos.push_back(seqno);
-    }
-    mch::classify_lock_blocks(txn, seqnos);
     mch::ClassifierWriterStats st;
-    for (const auto &[seqno, classification] : classifications) {
-      const auto before = st;
-      try {
-        pqxx::subtransaction sub(txn, "classification");
-        mch::classify_live_write(sub, seqno, *classification, st);
-        sub.commit();
-      } catch (const pqxx::broken_connection &) {
-        throw;
-      } catch (const pqxx::in_doubt_error &) {
-        throw;
-      } catch (const std::bad_alloc &) {
-        throw;
-      } catch (const std::exception &e) {
-        std::string reason(e.what());
-        reason = "action_write_failed: " + reason.substr(0, reason.find_first_of("\r\n")).substr(0, 200);
-        mch::record_block_issue(txn, seqno, reason);
-        LOG(ERROR) << "Classification write failed: seqno=" << seqno << " " << reason;
-        st = before;
-        ++st.blocks_unmarked;
-      }
-    }
+    mch::classify_live_batch(txn, classifications, st, {.only_pending = retry_only});
     if (!no_leader_) {
+      checking_leader = true;
       ensure_still_leader(txn, worker_id_);
+      checking_leader = false;
     }
     txn.commit();
     LOG(INFO) << "Classification batch: blocks_written=" << st.blocks_written
@@ -3290,11 +3308,33 @@ void InsertBatchPostgres::write_classifications(pqxx::connection &c,
               << " failed_traces=" << st.failed_traces << " rejected=" << st.rejected_traces
               << " blocks_unmarked=" << st.blocks_unmarked << " rescue_unset=" << st.rescue_unset
               << " rescue_rejected=" << st.rescue_rejected;
-  } catch (const std::exception &e) {
-    record_failure(e.what());
   } catch (...) {
-    record_failure("unknown exception");
+    const auto err = std::current_exception();
+    const bool conn_err = mch::is_connection_error(err);
+    std::string what = "unknown exception";
+    try {
+      std::rethrow_exception(err);
+    } catch (const std::exception &e) {
+      what = e.what();
+    } catch (...) {
+    }
+    if (checking_leader && !conn_err) {
+      is_leader_ = false;
+    }
+    if (conn_err && !classification_retried_) {
+      classification_retried_ = true;
+      retry = true;
+      LOG(WARNING) << "Classification connection lost, retrying once: seqnos="
+                   << classifications.front().mc_seqno << ".." << classifications.back().mc_seqno
+                   << " count=" << classifications.size() << " " << what;
+    } else {
+      LOG(ERROR) << "Classification write failed: seqnos=" << classifications.front().mc_seqno
+                 << ".." << classifications.back().mc_seqno << " count=" << classifications.size()
+                 << " " << what;
+    }
   }
+  g_statistics.record_time(INSERT_BATCH_CLASSIFY, classify_timer.elapsed() * 1e3);
+  return retry;
 }
 
 void InsertBatchPostgres::insert_kvrocks() {
@@ -4838,6 +4878,16 @@ void InsertManagerPostgres::get_resume_seqno(td::Promise<InsertManagerInterface:
     finalized_seqno = advanced[0][0].as<std::int32_t>();
     txn.commit();
 
+    std::optional<std::uint32_t> pending_write_seqno;
+    if (finalized_seqno >= first_indexable_mc_seqno) {
+      const auto floor_seqno = static_cast<std::uint32_t>(
+          initialized_from_cli ? initial_from_seqno : first_indexable_mc_seqno);
+      const auto max_seqno = static_cast<std::uint32_t>(finalized_seqno);
+      const auto min_seqno = std::max(floor_seqno, max_seqno > 10000 ? max_seqno - 10000 : floor_seqno);
+      pqxx::read_transaction pending_txn(c);
+      pending_write_seqno = mch::find_recent_pending_seqno(pending_txn, min_seqno, max_seqno);
+    }
+
     const auto pg_resume_seqno = finalized_seqno < first_indexable_mc_seqno
         ? static_cast<std::uint32_t>(first_indexable_mc_seqno)
         : static_cast<std::uint32_t>(finalized_seqno + 1);
@@ -4887,7 +4937,8 @@ void InsertManagerPostgres::get_resume_seqno(td::Promise<InsertManagerInterface:
     const auto starts_exactly_from_cli =
         initialized_from_cli && finalized_seqno == finalized_before_fast_forward && !kvrocks_rewind;
     promise.set_result(InsertManagerInterface::ResumeState{resume_seqno, starts_exactly_from_cli,
-                                                         pg_resume_seqno, kvrocks_next_seqno});
+                                                         pg_resume_seqno, kvrocks_next_seqno,
+                                                         pending_write_seqno});
   } catch (const std::exception &e) {
     promise.set_error(td::Status::Error(ErrorCode::DB_ERROR, PSLICE() << "Error reading resume state: " << e.what()));
   }
