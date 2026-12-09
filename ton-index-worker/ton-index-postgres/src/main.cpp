@@ -609,9 +609,8 @@ int main(int argc, char *argv[]) {
       return 1;
     }
   }
-  if (!S.ok().empty()) {
-    LOG(ERROR) << "Unexpected positional arguments";
-    return 2;
+  for (const char *arg : S.ok()) {
+    LOG(WARNING) << "Ignoring unexpected positional argument: " << arg;
   }
   if (mch_task_once && !mch_task_mode) {
     LOG(ERROR) << "--mch-task-once requires --mch-task-mode";
