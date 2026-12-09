@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -1982,6 +1983,15 @@ func ErrorHandlerFunc(ctx *fiber.Ctx, err error) error {
 		}
 		return ctx.Status(e.Code).JSON(e)
 	default:
+		var fiberErr *fiber.Error
+		if errors.As(err, &fiberErr) && fiberErr != nil {
+			if fiberErr.Code != fiber.StatusNotFound && fiberErr.Code != fiber.StatusMethodNotAllowed {
+				err_msg := strings.ReplaceAll(fiberErr.Message, "\n", "\\n")
+				log.Printf("Code: %d Path: %s IP: %s API Key: %s Queries: %v Body: %s Error: %s",
+					fiberErr.Code, ctx.Path(), ip, api_key, ctx.Queries(), string(ctx.Body()), err_msg)
+			}
+			return ctx.Status(fiberErr.Code).JSON(models.IndexError{Code: fiberErr.Code, Message: fiberErr.Message})
+		}
 		log.Printf("Path: %s IP: %s API Key: %s Queries: %v Body: %s Error: %s", ctx.Path(), ip, api_key, ctx.Queries(), string(ctx.Body()), err.Error())
 		resp := map[string]string{}
 		resp["error"] = fmt.Sprintf("internal server error: %s", err.Error())
