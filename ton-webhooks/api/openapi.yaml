@@ -1,0 +1,1892 @@
+# Public wire contract. Edit this file, then run go generate ./api.
+openapi: 3.1.0
+info:
+  title: TON Webhooks API
+  version: 1.0.0
+  description: Subscribe to TON transactions and jetton transfers and receive signed webhooks at your
+    HTTPS endpoint.
+servers:
+- url: /
+security:
+- ApiKey: []
+tags:
+- name: Subscriptions
+  description: Manage your webhook subscriptions.
+paths:
+  /api/webhooks/v1/subscriptions:
+    post:
+      operationId: createSubscription
+      summary: Create a paused subscription
+      tags:
+      - Subscriptions
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateSubscriptionResponse'
+        default:
+          $ref: '#/components/responses/APIError'
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        description: Reuse the same key to retry a request for up to 24 hours. A different request with
+          the same key returns 409.
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSubscriptionRequest'
+    get:
+      operationId: listSubscriptions
+      summary: List subscriptions
+      tags:
+      - Subscriptions
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListSubscriptionsResponse'
+        default:
+          $ref: '#/components/responses/APIError'
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/After'
+  /api/webhooks/v1/subscriptions/{id}:
+    parameters:
+    - $ref: '#/components/parameters/SubscriptionID'
+    get:
+      operationId: getSubscription
+      summary: Get a subscription
+      tags:
+      - Subscriptions
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+        default:
+          $ref: '#/components/responses/APIError'
+      parameters: []
+    patch:
+      operationId: patchSubscription
+      summary: Update a subscription
+      tags:
+      - Subscriptions
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PatchSubscriptionResponse'
+        default:
+          $ref: '#/components/responses/APIError'
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchSubscriptionRequest'
+      description: Pause the subscription before changing its URL, filters or delivery limits.
+    delete:
+      operationId: deleteSubscription
+      summary: Delete a subscription
+      tags:
+      - Subscriptions
+      responses:
+        '204':
+          description: Success
+        default:
+          $ref: '#/components/responses/APIError'
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmptyCommand'
+      description: Stops future delivery attempts and removes the subscription.
+  /api/webhooks/v1/subscriptions/{id}/pause:
+    parameters:
+    - $ref: '#/components/parameters/SubscriptionID'
+    post:
+      operationId: pauseSubscription
+      summary: Pause delivery
+      tags:
+      - Subscriptions
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+        default:
+          $ref: '#/components/responses/APIError'
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmptyCommand'
+  /api/webhooks/v1/subscriptions/{id}/resume:
+    parameters:
+    - $ref: '#/components/parameters/SubscriptionID'
+    post:
+      operationId: resumeSubscription
+      summary: Resume delivery
+      tags:
+      - Subscriptions
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+        default:
+          $ref: '#/components/responses/APIError'
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmptyCommand'
+      description: Continues from the saved position, including any pending delivery.
+  /api/webhooks/v1/subscriptions/{id}/rotate-secret:
+    parameters:
+    - $ref: '#/components/parameters/SubscriptionID'
+    post:
+      operationId: rotateSecret
+      summary: Rotate the signing key
+      tags:
+      - Subscriptions
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RotateSecretResponse'
+        default:
+          $ref: '#/components/responses/APIError'
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        description: Reuse the same key to retry a request for up to 24 hours. A different request with
+          the same key returns 409.
+        schema:
+          type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmptyCommand'
+      description: The new key takes effect immediately.
+  /api/webhooks/v1/subscriptions/{id}/test:
+    parameters:
+    - $ref: '#/components/parameters/SubscriptionID'
+    post:
+      operationId: testSubscription
+      summary: Send a test webhook
+      tags:
+      - Subscriptions
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TestResponse'
+        default:
+          $ref: '#/components/responses/APIError'
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmptyCommand'
+      description: Available only while the subscription is paused.
+  /api/webhooks/v1/subscriptions/{id}/addresses:
+    parameters:
+    - $ref: '#/components/parameters/SubscriptionID'
+    get:
+      operationId: listAddresses
+      summary: List subscription addresses
+      tags:
+      - Subscriptions
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListAddressesResponse'
+        default:
+          $ref: '#/components/responses/APIError'
+      parameters:
+      - $ref: '#/components/parameters/AddressLimit'
+      - $ref: '#/components/parameters/After'
+    patch:
+      operationId: changeAddresses
+      summary: Update subscription addresses
+      tags:
+      - Subscriptions
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeAddressesResponse'
+        default:
+          $ref: '#/components/responses/APIError'
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangeAddressesRequest'
+      description: Available while the subscription is paused or active; an
+        expired subscription returns 409. The change applies after
+        effective_after_cursor and does not modify a saved pending batch.
+  /api/webhooks/v1/subscriptions/{id}/addresses/{address}:
+    parameters:
+    - $ref: '#/components/parameters/SubscriptionID'
+    - name: address
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/AddressInput'
+    get:
+      operationId: getAddress
+      summary: Check a subscription address
+      tags:
+      - Subscriptions
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AddressResponse'
+        default:
+          $ref: '#/components/responses/APIError'
+      parameters: []
+  /api/webhooks/v1/subscriptions/{id}/logs:
+    parameters:
+    - $ref: '#/components/parameters/SubscriptionID'
+    get:
+      operationId: listLogs
+      summary: List delivery attempts
+      tags:
+      - Subscriptions
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListLogsResponse'
+        default:
+          $ref: '#/components/responses/APIError'
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/After'
+      - name: result
+        in: query
+        schema:
+          type: string
+          enum:
+          - failed
+          - succeeded
+          x-go-type: string
+      - name: webhook_id
+        in: query
+        schema:
+          type: string
+webhooks:
+  subscriptionDelivery:
+    post:
+      operationId: receiveWebhook
+      summary: Receive a webhook
+      description: Signed POST to your subscription URL. Deliveries may repeat; deduplicate by delivery
+        or event ID. Verify the signature before processing and respond within 15 seconds.
+      security: []
+      parameters:
+      - name: webhook-id
+        in: header
+        required: true
+        schema:
+          $ref: '#/components/schemas/WebhookID'
+      - name: webhook-timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+        description: Delivery attempt time in Unix seconds. Reject timestamps outside your allowed clock
+          tolerance.
+      - name: webhook-signature
+        in: header
+        required: true
+        schema:
+          type: string
+        description: 'Standard Webhooks signature: v1,<base64 HMAC-SHA256 of id.timestamp.body>. Use the
+          raw body and the base64-decoded signing key after removing whsec_.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookBody'
+      responses:
+        2XX:
+          description: Delivery accepted.
+        '410':
+          description: Pause the subscription. Diagnostic tests only report the result.
+        '413':
+          description: Pause the subscription; the same payload is retried after resume. Diagnostic tests
+            only report the result.
+        default:
+          description: Retry after 5 seconds, 30 seconds, 2 minutes, then 10 minutes for subsequent
+            failures, with 0.8–1.2 jitter. Retry-After is honored for 429/502/503/504, capped at 10 minutes;
+            the longer of that hint and the jittered backoff is used.
+            Diagnostic tests are not retried.
+components:
+  securitySchemes:
+    ApiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Reuse the same key to retry a request for up to 24 hours. A different request with
+        the same key returns 409.
+      schema:
+        type: string
+    SubscriptionID:
+      name: id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/SubscriptionID'
+    After:
+      name: after
+      in: query
+      schema:
+        type: string
+      description: Pagination token from the previous response.
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
+    AddressLimit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 10000
+        default: 1000
+  responses:
+    APIError:
+      description: Request failed. Details are provided in the error object.
+      headers:
+        Retry-After:
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+  schemas:
+    Network:
+      type: string
+      enum:
+      - mainnet
+      - testnet
+    Stream:
+      type: string
+      enum:
+      - transactions
+      - jetton_transfers
+    SubscriptionID:
+      type: string
+      format: uuid
+      x-go-type: string
+    AddressInput:
+      type: string
+      description: TON raw (workchain 0 or -1) or user-friendly address.
+    AccountAddress:
+      type: string
+      description: TON address in raw format.
+      pattern: ^-?[0-9]+:[0-9A-F]{64}$
+      x-go-type: models.AccountAddress
+      x-go-type-import:
+        name: models
+        path: github.com/toncenter/ton-indexer/ton-index-go/index/models
+    Hash:
+      type: string
+      description: 256-bit hash in base64.
+      pattern: ^[A-Za-z0-9+/]{43}=$
+    Decimal:
+      type: string
+      pattern: ^-?[0-9]+$
+      description: Decimal integer encoded as a string.
+    BOC:
+      type: string
+      description: Base64-encoded bag of cells.
+    Cursor:
+      type: string
+      description: Opaque delivery position.
+    WebhookID:
+      type: string
+      description: Delivery ID; unchanged across retries.
+      minLength: 1
+    SigningSecret:
+      type: string
+      pattern: ^whsec_[A-Za-z0-9+/]{43}=$
+      description: Webhook signing key, returned only on creation or rotation.
+    EndpointURL:
+      type: string
+      maxLength: 2048
+      format: uri
+      description: Public HTTPS URL without credentials or a fragment.
+    TransactionFilters:
+      type: object
+      properties:
+        in_msg_opcodes:
+          type: array
+          items:
+            type: string
+            pattern: ^0x[0-9a-fA-F]{1,8}$
+          maxItems: 100
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: false
+      required: []
+      additionalProperties: false
+    JettonFilters:
+      type: object
+      properties:
+        direction:
+          type: string
+          enum:
+          - incoming
+          - outgoing
+          - both
+          default: both
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: false
+        jetton_masters:
+          type: array
+          items:
+            $ref: '#/components/schemas/AddressInput'
+          maxItems: 100
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: false
+      required: []
+      additionalProperties: false
+    Filters:
+      anyOf:
+      - $ref: '#/components/schemas/TransactionFilters'
+      - $ref: '#/components/schemas/JettonFilters'
+      description: Filters for the subscription event type. An empty object uses defaults.
+      x-go-type: json.RawMessage
+    StartMCSeqno:
+      oneOf:
+      - type: integer
+        format: int32
+        minimum: 0
+      - type: string
+        enum:
+        - latest
+      description: First masterchain block to include, or latest to start with new blocks. Responses contain
+        the resolved block number.
+      x-go-type: json.RawMessage
+    DeliveryLimitsInput:
+      type: object
+      properties:
+        max_events:
+          type: integer
+          minimum: 1
+          maximum: 500
+          default: 500
+        max_bytes:
+          type: integer
+          minimum: 1024
+          maximum: 1048576
+          default: 1048576
+          description: Target batch size in bytes; a single event may exceed it.
+      required: []
+      additionalProperties: false
+    DeliveryLimits:
+      type: object
+      properties:
+        max_events:
+          type: integer
+          minimum: 1
+          maximum: 500
+        max_bytes:
+          type: integer
+          minimum: 1024
+          maximum: 1048576
+          description: Target batch size in bytes; a single event may exceed it.
+      required:
+      - max_events
+      - max_bytes
+    EmptyCommand:
+      type: object
+      properties: {}
+      required: []
+      additionalProperties: false
+      x-go-type: struct{}
+    CreateSubscriptionRequest:
+      type: object
+      properties:
+        url:
+          $ref: '#/components/schemas/EndpointURL'
+        description:
+          type: string
+          maxLength: 256
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: false
+        event_type:
+          $ref: '#/components/schemas/Stream'
+        filters:
+          $ref: '#/components/schemas/Filters'
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: false
+        addresses:
+          type: array
+          items:
+            $ref: '#/components/schemas/AddressInput'
+          maxItems: 1000
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: false
+        start_mc_seqno:
+          $ref: '#/components/schemas/StartMCSeqno'
+          x-go-name: Start
+        delivery_limits:
+          $ref: '#/components/schemas/DeliveryLimitsInput'
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: false
+          x-go-name: Limits
+      required:
+      - url
+      - event_type
+      - start_mc_seqno
+      additionalProperties: false
+      examples:
+      - url: https://example.com/ton-webhook
+        event_type: transactions
+        start_mc_seqno: latest
+        addresses: []
+      - url: https://example.com/jettons
+        event_type: jetton_transfers
+        start_mc_seqno: 51200000
+        filters:
+          direction: incoming
+        addresses: []
+      allOf:
+      - if:
+          properties:
+            event_type:
+              const: transactions
+        then:
+          properties:
+            filters:
+              $ref: '#/components/schemas/TransactionFilters'
+        else:
+          properties:
+            filters:
+              $ref: '#/components/schemas/JettonFilters'
+    PatchSubscriptionRequest:
+      type: object
+      properties:
+        url:
+          $ref: '#/components/schemas/EndpointURL'
+        description:
+          type: string
+          maxLength: 256
+        filters:
+          $ref: '#/components/schemas/Filters'
+          x-go-type-skip-optional-pointer: true
+        delivery_limits:
+          $ref: '#/components/schemas/DeliveryLimitsInput'
+          x-go-name: Limits
+      required: []
+      additionalProperties: false
+    ChangeAddressesRequest:
+      type: object
+      properties:
+        add:
+          type: array
+          items:
+            $ref: '#/components/schemas/AddressInput'
+          maxItems: 10000
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: false
+        remove:
+          type: array
+          items:
+            $ref: '#/components/schemas/AddressInput'
+          maxItems: 10000
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: false
+      required: []
+      additionalProperties: false
+      description: Update addresses on an active or paused subscription. The combined limit is 10,000 additions and removals per request.
+    Position:
+      type: object
+      properties:
+        mc_seqno:
+          type: integer
+          format: int32
+          minimum: -1
+        block_complete:
+          type: boolean
+        lt:
+          anyOf:
+          - $ref: '#/components/schemas/Decimal'
+          - type: 'null'
+        hash:
+          anyOf:
+          - $ref: '#/components/schemas/Hash'
+          - type: 'null'
+      required:
+      - mc_seqno
+      - block_complete
+      - lt
+      - hash
+    Head:
+      type: object
+      properties:
+        mc_seqno:
+          type: integer
+          format: int32
+          minimum: 0
+      required:
+      - mc_seqno
+    Pending:
+      type: object
+      properties:
+        webhook_id:
+          $ref: '#/components/schemas/WebhookID'
+        from_cursor:
+          $ref: '#/components/schemas/Cursor'
+        cursor:
+          $ref: '#/components/schemas/Cursor'
+        events:
+          type: integer
+          minimum: 1
+        bytes:
+          type: integer
+          format: int64
+          minimum: 1
+        attempt:
+          type: integer
+          minimum: 0
+      required:
+      - webhook_id
+      - from_cursor
+      - cursor
+      - events
+      - bytes
+      - attempt
+    LastError:
+      type: object
+      properties:
+        code:
+          type: string
+        http_status:
+          type: integer
+          minimum: 0
+          maximum: 599
+      required:
+      - code
+    DeliveryState:
+      type: object
+      properties:
+        cursor:
+          $ref: '#/components/schemas/Cursor'
+        position:
+          $ref: '#/components/schemas/Position'
+        head:
+          anyOf:
+          - $ref: '#/components/schemas/Head'
+          - type: 'null'
+        earliest_mc_seqno:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          minimum: 0
+        prepared_through_cursor:
+          $ref: '#/components/schemas/Cursor'
+        pending:
+          anyOf:
+          - $ref: '#/components/schemas/Pending'
+          - type: 'null'
+        blocked_reason:
+          type:
+          - string
+          - 'null'
+          enum:
+          - source_not_ready
+          - null
+          x-go-type: string
+        failing_since:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        next_attempt_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        last_success_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        last_error:
+          anyOf:
+          - $ref: '#/components/schemas/LastError'
+          - type: 'null'
+          x-go-type: json.RawMessage
+      required:
+      - cursor
+      - position
+      - head
+      - earliest_mc_seqno
+      - prepared_through_cursor
+      - pending
+      - blocked_reason
+      - failing_since
+      - next_attempt_at
+      - last_success_at
+      - last_error
+    Subscription:
+      type: object
+      properties:
+        id:
+          $ref: '#/components/schemas/SubscriptionID'
+        network:
+          $ref: '#/components/schemas/Network'
+        event_type:
+          $ref: '#/components/schemas/Stream'
+        url:
+          $ref: '#/components/schemas/EndpointURL'
+        description:
+          type: string
+        filters:
+          $ref: '#/components/schemas/Filters'
+        delivery_limits:
+          $ref: '#/components/schemas/DeliveryLimits'
+        start_mc_seqno:
+          type: integer
+          format: int32
+          minimum: 0
+        config_version:
+          type: integer
+          format: int64
+          minimum: 1
+        status:
+          type: string
+          enum:
+          - paused
+          - active
+          - expired
+          x-go-type: string
+        status_reason:
+          type:
+          - string
+          - 'null'
+        status_changed_at:
+          type: string
+          format: date-time
+        suspended:
+          type: boolean
+        address_count:
+          type: integer
+          format: int64
+          minimum: 0
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        delivery:
+          $ref: '#/components/schemas/DeliveryState'
+      required:
+      - id
+      - network
+      - event_type
+      - url
+      - description
+      - filters
+      - delivery_limits
+      - start_mc_seqno
+      - config_version
+      - status
+      - status_reason
+      - status_changed_at
+      - suspended
+      - address_count
+      - created_at
+      - updated_at
+      - delivery
+      allOf:
+      - if:
+          properties:
+            event_type:
+              const: transactions
+        then:
+          properties:
+            filters:
+              $ref: '#/components/schemas/TransactionFilters'
+        else:
+          properties:
+            filters:
+              $ref: '#/components/schemas/JettonFilters'
+    CreateSubscriptionResponse:
+      type: object
+      properties:
+        subscription:
+          $ref: '#/components/schemas/Subscription'
+        secret:
+          $ref: '#/components/schemas/SigningSecret'
+      required:
+      - subscription
+      - secret
+    PatchSubscriptionResponse:
+      type: object
+      properties:
+        subscription:
+          $ref: '#/components/schemas/Subscription'
+        effective_after_cursor:
+          $ref: '#/components/schemas/Cursor'
+      required:
+      - subscription
+      - effective_after_cursor
+    ListSubscriptionsResponse:
+      type: object
+      properties:
+        subscriptions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Subscription'
+        next:
+          type:
+          - string
+          - 'null'
+      required:
+      - subscriptions
+      - next
+    ChangeAddressesResponse:
+      type: object
+      properties:
+        address_count:
+          type: integer
+          format: int64
+          minimum: 0
+        added:
+          type: integer
+          format: int64
+          minimum: 0
+        removed:
+          type: integer
+          format: int64
+          minimum: 0
+        config_version:
+          type: integer
+          format: int64
+          minimum: 1
+        effective_after_cursor:
+          $ref: '#/components/schemas/Cursor'
+      required:
+      - address_count
+      - added
+      - removed
+      - config_version
+      - effective_after_cursor
+    ListAddressesResponse:
+      type: object
+      properties:
+        addresses:
+          type: array
+          items:
+            type: string
+        config_version:
+          type: integer
+          format: int64
+          minimum: 1
+        next:
+          type:
+          - string
+          - 'null'
+      required:
+      - addresses
+      - config_version
+      - next
+    AddressResponse:
+      type: object
+      properties:
+        address:
+          type: string
+      required:
+      - address
+    RotateSecretResponse:
+      type: object
+      properties:
+        secret:
+          $ref: '#/components/schemas/SigningSecret'
+      required:
+      - secret
+    TestResponse:
+      type: object
+      properties:
+        webhook_id:
+          $ref: '#/components/schemas/WebhookID'
+        result:
+          type: string
+          description: Delivery outcome, or unknown if the result is unavailable.
+        http_status:
+          type:
+          - integer
+          - 'null'
+          minimum: 100
+          maximum: 599
+        duration_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+        error:
+          type:
+          - string
+          - 'null'
+      required:
+      - webhook_id
+      - result
+      - http_status
+      - duration_ms
+      - error
+    DeliveryLog:
+      type: object
+      properties:
+        attempted_at:
+          type: string
+          format: date-time
+        webhook_id:
+          $ref: '#/components/schemas/WebhookID'
+        stream:
+          $ref: '#/components/schemas/Stream'
+        attempt:
+          type: integer
+          minimum: 1
+        from_cursor:
+          $ref: '#/components/schemas/Cursor'
+        cursor:
+          $ref: '#/components/schemas/Cursor'
+        events:
+          type: integer
+          minimum: 1
+        bytes:
+          type: integer
+          format: int64
+          minimum: 1
+        result:
+          type: string
+        http_status:
+          type:
+          - integer
+          - 'null'
+          minimum: 100
+          maximum: 599
+        duration_ms:
+          type:
+          - integer
+          - 'null'
+          minimum: 0
+        error:
+          type:
+          - string
+          - 'null'
+        response_excerpt:
+          type:
+          - string
+          - 'null'
+        applied_to_state:
+          type: boolean
+          x-go-name: Applied
+      required:
+      - attempted_at
+      - webhook_id
+      - stream
+      - attempt
+      - from_cursor
+      - cursor
+      - events
+      - bytes
+      - result
+      - http_status
+      - duration_ms
+      - error
+      - response_excerpt
+      - applied_to_state
+    ListLogsResponse:
+      type: object
+      properties:
+        logs:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeliveryLog'
+        next:
+          type:
+          - string
+          - 'null'
+      required:
+      - logs
+      - next
+    ErrorDetails:
+      type: object
+      properties:
+        earliest_mc_seqno:
+          type: integer
+          format: int32
+      required: []
+    Error:
+      type: object
+      properties:
+        code:
+          type: string
+          description: Machine-readable error code.
+        message:
+          type: string
+        details:
+          anyOf:
+          - $ref: '#/components/schemas/ErrorDetails'
+          - type: 'null'
+      required:
+      - code
+      - message
+      - details
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          $ref: '#/components/schemas/Error'
+      required:
+      - error
+    Transaction:
+      type: object
+      properties:
+        account:
+          $ref: '#/components/schemas/AccountAddress'
+        hash:
+          $ref: '#/components/schemas/Hash'
+        lt:
+          $ref: '#/components/schemas/Decimal'
+        now:
+          type: integer
+          format: int32
+        mc_block_seqno:
+          type: integer
+          format: int32
+        trace_id:
+          $ref: '#/components/schemas/Hash'
+        trace_external_hash:
+          $ref: '#/components/schemas/Hash'
+        prev_trans_hash:
+          $ref: '#/components/schemas/Hash'
+        prev_trans_lt:
+          $ref: '#/components/schemas/Decimal'
+        orig_status:
+          type: string
+        end_status:
+          type: string
+        total_fees:
+          $ref: '#/components/schemas/Decimal'
+        total_fees_extra_currencies:
+          type:
+          - object
+          - 'null'
+          additionalProperties:
+            type: string
+        description:
+          $ref: '#/components/schemas/TransactionDescr'
+        block_ref:
+          $ref: '#/components/schemas/BlockId'
+        in_msg:
+          anyOf:
+          - $ref: '#/components/schemas/Message'
+          - type: 'null'
+        out_msgs:
+          type:
+          - array
+          - 'null'
+          items:
+            anyOf:
+            - $ref: '#/components/schemas/Message'
+            - type: 'null'
+        account_state_before:
+          anyOf:
+          - $ref: '#/components/schemas/AccountState'
+          - type: 'null'
+        account_state_after:
+          anyOf:
+          - $ref: '#/components/schemas/AccountState'
+          - type: 'null'
+        emulated:
+          type: boolean
+        finality:
+          type: string
+          enum:
+          - finalized
+      required:
+      - account
+      - hash
+      - lt
+      - now
+      - mc_block_seqno
+      - prev_trans_hash
+      - prev_trans_lt
+      - orig_status
+      - end_status
+      - total_fees
+      - total_fees_extra_currencies
+      - description
+      - block_ref
+      - in_msg
+      - out_msgs
+      - account_state_before
+      - account_state_after
+      - emulated
+      - finality
+      x-go-type: models.Transaction
+      x-go-type-import:
+        name: models
+        path: github.com/toncenter/ton-indexer/ton-index-go/index/models
+      description: Finalized transaction with messages and account states. Includes failed transactions.
+    Message:
+      type: object
+      properties:
+        hash:
+          $ref: '#/components/schemas/Hash'
+        source:
+          anyOf:
+          - $ref: '#/components/schemas/AccountAddress'
+          - type: 'null'
+        destination:
+          anyOf:
+          - $ref: '#/components/schemas/AccountAddress'
+          - type: 'null'
+        value:
+          anyOf:
+          - $ref: '#/components/schemas/Decimal'
+          - type: 'null'
+        value_extra_currencies:
+          type:
+          - object
+          - 'null'
+          additionalProperties:
+            type: string
+        fwd_fee:
+          anyOf:
+          - $ref: '#/components/schemas/Decimal'
+          - type: 'null'
+        ihr_fee:
+          anyOf:
+          - $ref: '#/components/schemas/Decimal'
+          - type: 'null'
+        extra_flags:
+          type:
+          - string
+          - 'null'
+        created_lt:
+          anyOf:
+          - $ref: '#/components/schemas/Decimal'
+          - type: 'null'
+        created_at:
+          anyOf:
+          - $ref: '#/components/schemas/Decimal'
+          - type: 'null'
+        opcode:
+          type:
+          - string
+          - 'null'
+          pattern: ^0x[0-9a-fA-F]{8}$
+        decoded_opcode:
+          type:
+          - string
+          - 'null'
+        ihr_disabled:
+          type:
+          - boolean
+          - 'null'
+        bounce:
+          type:
+          - boolean
+          - 'null'
+        bounced:
+          type:
+          - boolean
+          - 'null'
+        import_fee:
+          anyOf:
+          - $ref: '#/components/schemas/Decimal'
+          - type: 'null'
+        in_msg_tx_hash:
+          $ref: '#/components/schemas/Hash'
+        out_msg_tx_hash:
+          $ref: '#/components/schemas/Hash'
+        message_content:
+          anyOf:
+          - $ref: '#/components/schemas/MessageContent'
+          - type: 'null'
+        init_state:
+          anyOf:
+          - $ref: '#/components/schemas/MessageContent'
+          - type: 'null'
+        hash_norm:
+          $ref: '#/components/schemas/Hash'
+      required:
+      - hash
+      - source
+      - destination
+      - value
+      - value_extra_currencies
+      - fwd_fee
+      - ihr_fee
+      - extra_flags
+      - created_lt
+      - created_at
+      - opcode
+      - decoded_opcode
+      - ihr_disabled
+      - bounce
+      - bounced
+      - import_fee
+      - message_content
+      - init_state
+      x-go-type: models.Message
+      x-go-type-import:
+        name: models
+        path: github.com/toncenter/ton-indexer/ton-index-go/index/models
+    MessageContent:
+      type: object
+      properties:
+        hash:
+          anyOf:
+          - $ref: '#/components/schemas/Hash'
+          - type: 'null'
+        body:
+          anyOf:
+          - $ref: '#/components/schemas/BOC'
+          - type: 'null'
+        decoded:
+          type: 'null'
+          description: Always null.
+      required:
+      - hash
+      - body
+      - decoded
+      x-go-type: models.MessageContent
+      x-go-type-import:
+        name: models
+        path: github.com/toncenter/ton-indexer/ton-index-go/index/models
+    AccountState:
+      type: object
+      properties:
+        hash:
+          $ref: '#/components/schemas/Hash'
+        balance:
+          type:
+          - string
+          - 'null'
+        extra_currencies:
+          type:
+          - object
+          - 'null'
+          additionalProperties:
+            type: string
+        account_status:
+          type:
+          - string
+          - 'null'
+        frozen_hash:
+          anyOf:
+          - $ref: '#/components/schemas/Hash'
+          - type: 'null'
+        data_hash:
+          anyOf:
+          - $ref: '#/components/schemas/Hash'
+          - type: 'null'
+        code_hash:
+          anyOf:
+          - $ref: '#/components/schemas/Hash'
+          - type: 'null'
+        data_boc:
+          $ref: '#/components/schemas/BOC'
+        code_boc:
+          $ref: '#/components/schemas/BOC'
+      required:
+      - hash
+      - balance
+      - extra_currencies
+      - account_status
+      - frozen_hash
+      - data_hash
+      - code_hash
+      x-go-type: models.AccountState
+      x-go-type-import:
+        name: models
+        path: github.com/toncenter/ton-indexer/ton-index-go/index/models
+    JettonTransfer:
+      type: object
+      properties:
+        query_id:
+          type: string
+          pattern: ^[0-9]+$
+        source:
+          $ref: '#/components/schemas/AccountAddress'
+        destination:
+          $ref: '#/components/schemas/AccountAddress'
+        amount:
+          type: string
+          pattern: ^[0-9]+$
+          description: Amount from the recipient message, or the requested amount if it cannot be decoded.
+            Decimal string in the jetton's smallest units.
+        source_wallet:
+          $ref: '#/components/schemas/AccountAddress'
+        jetton_master:
+          $ref: '#/components/schemas/AccountAddress'
+        transaction_hash:
+          $ref: '#/components/schemas/Hash'
+        transaction_lt:
+          $ref: '#/components/schemas/Decimal'
+        transaction_now:
+          type: integer
+          format: int64
+        transaction_aborted:
+          type: boolean
+        response_destination:
+          anyOf:
+          - $ref: '#/components/schemas/AccountAddress'
+          - type: string
+            enum:
+            - addr_none
+          - type: 'null'
+          description: Response address, or addr_none when the transfer specifies no response destination.
+        custom_payload:
+          anyOf:
+          - $ref: '#/components/schemas/BOC'
+          - type: 'null'
+        decoded_custom_payload:
+          type: 'null'
+          description: Always null.
+        forward_ton_amount:
+          type:
+          - string
+          - 'null'
+          pattern: ^[0-9]+$
+        forward_payload:
+          anyOf:
+          - $ref: '#/components/schemas/BOC'
+          - type: 'null'
+        decoded_forward_payload:
+          type: 'null'
+          description: Always null.
+        trace_id:
+          anyOf:
+          - $ref: '#/components/schemas/Hash'
+          - type: 'null'
+      required:
+      - query_id
+      - source
+      - destination
+      - amount
+      - source_wallet
+      - jetton_master
+      - transaction_hash
+      - transaction_lt
+      - transaction_now
+      - transaction_aborted
+      - response_destination
+      - custom_payload
+      - decoded_custom_payload
+      - forward_ton_amount
+      - forward_payload
+      - decoded_forward_payload
+      - trace_id
+      x-go-type: models.JettonTransfer
+      x-go-type-import:
+        name: models
+        path: github.com/toncenter/ton-indexer/ton-index-go/index/models
+    BlockId:
+      type: object
+      properties:
+        workchain:
+          type: integer
+          format: int32
+        shard:
+          type: string
+          pattern: ^[0-9a-fA-F]{1,16}$
+        seqno:
+          type: integer
+          format: int32
+      required:
+      - workchain
+      - shard
+      - seqno
+      x-go-type: models.BlockId
+      x-go-type-import:
+        name: models
+        path: github.com/toncenter/ton-indexer/ton-index-go/index/models
+    TransactionDescr:
+      type: object
+      properties:
+        type:
+          type: string
+        aborted:
+          type: boolean
+        destroyed:
+          type: boolean
+        credit_first:
+          type: boolean
+        is_tock:
+          type: boolean
+        installed:
+          type: boolean
+        storage_ph:
+          $ref: '#/components/schemas/StoragePhase'
+        credit_ph:
+          $ref: '#/components/schemas/CreditPhase'
+        compute_ph:
+          $ref: '#/components/schemas/ComputePhase'
+        action:
+          $ref: '#/components/schemas/ActionPhase'
+        bounce:
+          $ref: '#/components/schemas/BouncePhase'
+        split_info:
+          $ref: '#/components/schemas/SplitInfo'
+      required:
+      - type
+      x-go-type: models.TransactionDescr
+      x-go-type-import:
+        name: models
+        path: github.com/toncenter/ton-indexer/ton-index-go/index/models
+    StoragePhase:
+      type: object
+      properties:
+        storage_fees_collected:
+          $ref: '#/components/schemas/Decimal'
+        storage_fees_due:
+          $ref: '#/components/schemas/Decimal'
+        status_change:
+          type: string
+      required: []
+      x-go-type: models.StoragePhase
+      x-go-type-import:
+        name: models
+        path: github.com/toncenter/ton-indexer/ton-index-go/index/models
+    CreditPhase:
+      type: object
+      properties:
+        due_fees_collected:
+          $ref: '#/components/schemas/Decimal'
+        credit:
+          $ref: '#/components/schemas/Decimal'
+        credit_extra_currencies:
+          type: object
+          additionalProperties:
+            type: string
+      required: []
+      x-go-type: models.CreditPhase
+      x-go-type-import:
+        name: models
+        path: github.com/toncenter/ton-indexer/ton-index-go/index/models
+    ComputePhase:
+      type: object
+      properties:
+        skipped:
+          type: boolean
+        reason:
+          type: string
+        success:
+          type: boolean
+        msg_state_used:
+          type: boolean
+        account_activated:
+          type: boolean
+        gas_fees:
+          $ref: '#/components/schemas/Decimal'
+        gas_used:
+          $ref: '#/components/schemas/Decimal'
+        gas_limit:
+          $ref: '#/components/schemas/Decimal'
+        gas_credit:
+          $ref: '#/components/schemas/Decimal'
+        mode:
+          type: integer
+          format: int32
+        exit_code:
+          type: integer
+          format: int32
+        exit_arg:
+          type: integer
+          format: int32
+        vm_steps:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 4294967295
+        vm_init_state_hash:
+          $ref: '#/components/schemas/Hash'
+        vm_final_state_hash:
+          $ref: '#/components/schemas/Hash'
+      required: []
+      x-go-type: models.ComputePhase
+      x-go-type-import:
+        name: models
+        path: github.com/toncenter/ton-indexer/ton-index-go/index/models
+    ActionPhase:
+      type: object
+      properties:
+        success:
+          type: boolean
+        valid:
+          type: boolean
+        no_funds:
+          type: boolean
+        status_change:
+          type: string
+        total_fwd_fees:
+          $ref: '#/components/schemas/Decimal'
+        total_action_fees:
+          $ref: '#/components/schemas/Decimal'
+        result_code:
+          type: integer
+          format: int32
+        result_arg:
+          type: integer
+          format: int32
+        tot_actions:
+          type: integer
+          format: int32
+        spec_actions:
+          type: integer
+          format: int32
+        skipped_actions:
+          type: integer
+          format: int32
+        msgs_created:
+          type: integer
+          format: int32
+        action_list_hash:
+          $ref: '#/components/schemas/Hash'
+        tot_msg_size:
+          $ref: '#/components/schemas/MsgSize'
+      required: []
+      x-go-type: models.ActionPhase
+      x-go-type-import:
+        name: models
+        path: github.com/toncenter/ton-indexer/ton-index-go/index/models
+    BouncePhase:
+      type: object
+      properties:
+        type:
+          type:
+          - string
+          - 'null'
+        msg_size:
+          $ref: '#/components/schemas/MsgSize'
+        req_fwd_fees:
+          $ref: '#/components/schemas/Decimal'
+        msg_fees:
+          $ref: '#/components/schemas/Decimal'
+        fwd_fees:
+          $ref: '#/components/schemas/Decimal'
+      required:
+      - type
+      x-go-type: models.BouncePhase
+      x-go-type-import:
+        name: models
+        path: github.com/toncenter/ton-indexer/ton-index-go/index/models
+    SplitInfo:
+      type: object
+      properties:
+        cur_shard_pfx_len:
+          type: integer
+          format: int32
+        acc_split_depth:
+          type: integer
+          format: int32
+        this_addr:
+          $ref: '#/components/schemas/Hash'
+        sibling_addr:
+          $ref: '#/components/schemas/Hash'
+      required: []
+      x-go-type: models.SplitInfo
+      x-go-type-import:
+        name: models
+        path: github.com/toncenter/ton-indexer/ton-index-go/index/models
+    MsgSize:
+      type: object
+      properties:
+        cells:
+          anyOf:
+          - $ref: '#/components/schemas/Decimal'
+          - type: 'null'
+        bits:
+          anyOf:
+          - $ref: '#/components/schemas/Decimal'
+          - type: 'null'
+      required:
+      - cells
+      - bits
+      x-go-type: models.MsgSize
+      x-go-type-import:
+        name: models
+        path: github.com/toncenter/ton-indexer/ton-index-go/index/models
+    TransactionEvent:
+      type: object
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          enum:
+          - transaction
+          x-go-type: string
+        mc_seqno:
+          type: integer
+          format: int32
+          minimum: 0
+        matched_addresses:
+          type: array
+          items:
+            $ref: '#/components/schemas/AccountAddress'
+          minItems: 1
+          uniqueItems: true
+        transaction:
+          $ref: '#/components/schemas/Transaction'
+          x-go-type: '*Transaction'
+      required:
+      - id
+      - type
+      - mc_seqno
+      - matched_addresses
+      - transaction
+      description: A finalized transaction.
+    JettonEvent:
+      type: object
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          enum:
+          - jetton_transfer
+          x-go-type: string
+        mc_seqno:
+          type: integer
+          format: int32
+          minimum: 0
+        matched_addresses:
+          type: array
+          items:
+            $ref: '#/components/schemas/AccountAddress'
+          minItems: 1
+          uniqueItems: true
+        jetton_transfer:
+          $ref: '#/components/schemas/JettonTransfer'
+          x-go-type: '*JettonTransfer'
+        sender_transaction:
+          $ref: '#/components/schemas/Transaction'
+          x-go-type: '*Transaction'
+        receiver_transaction:
+          $ref: '#/components/schemas/Transaction'
+          x-go-type: '*Transaction'
+      required:
+      - id
+      - type
+      - mc_seqno
+      - matched_addresses
+      - jetton_transfer
+      - sender_transaction
+      - receiver_transaction
+      description: A confirmed jetton transfer, emitted after the recipient transaction is finalized.
+    Event:
+      oneOf:
+      - $ref: '#/components/schemas/TransactionEvent'
+      - $ref: '#/components/schemas/JettonEvent'
+      description: Transaction or confirmed jetton transfer.
+      x-go-type: json.RawMessage
+    ScanRange:
+      type: object
+      properties:
+        from_mc_seqno:
+          type: integer
+          format: int32
+          minimum: 0
+        to_mc_seqno:
+          type: integer
+          format: int32
+          minimum: 0
+        partial:
+          type: boolean
+      required:
+      - from_mc_seqno
+      - to_mc_seqno
+      - partial
+    Batch:
+      type: object
+      properties:
+        subscription_id:
+          $ref: '#/components/schemas/SubscriptionID'
+        network:
+          $ref: '#/components/schemas/Network'
+        stream:
+          $ref: '#/components/schemas/Stream'
+        config_version:
+          type: integer
+          format: int64
+          minimum: 1
+        from_cursor:
+          $ref: '#/components/schemas/Cursor'
+        cursor:
+          $ref: '#/components/schemas/Cursor'
+        range:
+          $ref: '#/components/schemas/ScanRange'
+        head_mc_seqno:
+          type: integer
+          format: int32
+          minimum: 0
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/Event'
+          minItems: 1
+          maxItems: 500
+      required:
+      - subscription_id
+      - network
+      - stream
+      - config_version
+      - from_cursor
+      - cursor
+      - range
+      - head_mc_seqno
+      - events
+      allOf:
+      - if:
+          properties:
+            stream:
+              const: transactions
+        then:
+          properties:
+            events:
+              type: array
+              items:
+                $ref: '#/components/schemas/TransactionEvent'
+        else:
+          properties:
+            events:
+              type: array
+              items:
+                $ref: '#/components/schemas/JettonEvent'
+    EventBatch:
+      type: object
+      properties:
+        type:
+          type: string
+          enum:
+          - events.batch
+          x-go-type: string
+        timestamp:
+          type: string
+          format: date-time
+          description: Time the batch was created; unchanged across retries.
+        data:
+          $ref: '#/components/schemas/Batch'
+      required:
+      - type
+      - timestamp
+      - data
+    TestData:
+      type: object
+      properties:
+        subscription_id:
+          $ref: '#/components/schemas/SubscriptionID'
+        network:
+          $ref: '#/components/schemas/Network'
+        stream:
+          $ref: '#/components/schemas/Stream'
+      required:
+      - subscription_id
+      - network
+      - stream
+    WebhookTest:
+      type: object
+      properties:
+        type:
+          type: string
+          enum:
+          - webhook.test
+          x-go-type: string
+        timestamp:
+          type: string
+          format: date-time
+        data:
+          $ref: '#/components/schemas/TestData'
+      required:
+      - type
+      - timestamp
+      - data
+      examples:
+      - type: webhook.test
+        timestamp: '2026-10-31T00:00:00Z'
+        data:
+          subscription_id: 0192f0c4-7d3e-7c4b-9a51-6f2d8e1b4a10
+          network: testnet
+          stream: jetton_transfers
+    WebhookBody:
+      oneOf:
+      - $ref: '#/components/schemas/EventBatch'
+      - $ref: '#/components/schemas/WebhookTest'

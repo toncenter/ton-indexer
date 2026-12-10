@@ -1,0 +1,56 @@
+---
+# Example only: supply real deployment values through your inventory/variable store.
+stack_name: example_testnet
+deploy_path: /opt/ton-indexer
+systemd_service_path: /etc/systemd/system
+services:
+  # Shared proxy, independent of the blockchain network and stack name.
+  smokescreen:
+    bind_ip: 10.20.0.10
+    port: 4750
+  webhooks:
+    network: testnet
+    bind_ip: 10.20.0.20
+    egress_proxy_url: http://10.20.0.10:4750
+    delivery_enabled: false
+    # Optional worker capacity; the values below are the defaults.
+    worker_max_subscriptions: 1024
+    live_http: 32
+    backfill_http: 8
+    worker_service_pool_size: 16
+    service_postgres:
+      hosts: [pg1.example.net, pg2.example.net, pg3.example.net]
+      port: 5432
+      database: webhooks_testnet
+      user: webhooks_app
+      sslmode: require
+    source_postgres:
+      hosts: [pg1.example.net, pg2.example.net, pg3.example.net]
+      port: 5432
+      database: indexed_testnet
+      user: webhooks_reader
+      sslmode: require
+    kvrocks:
+      # Without sentinels, host is a direct node. In Sentinel mode the data URL
+      # provides authentication/DB options; its host is replaced by discovery.
+      host: kvrocks.example.net
+      port: 6668
+      database: 0
+      sentinels: [kv1.example.net:26379, kv2.example.net:26379, kv3.example.net:26379]
+      sentinel_master: kvrocks-main
+    migration:
+      # peer: migration host is the service DB primary, using its Unix socket.
+      # dsn: migration host can be any trusted Linux amd64 host with DB access;
+      # supply webhooks_migration_dsn as an additional secret (including TLS).
+      mode: peer
+      os_user: postgres
+      user: postgres
+      socket_dir: /var/run/postgresql
+      port: 5432
+
+# Separate secret variables (Ansible Vault or your secret store), never commit values:
+# webhooks_service_password
+# webhooks_source_password
+# webhooks_kvrocks_password
+# webhooks_encryption_key   # base64-encoded 32 bytes, preserve across redeploys
+# webhooks_migration_dsn    # required only for migration.mode=dsn

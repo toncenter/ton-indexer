@@ -3,6 +3,7 @@ package crud
 import (
 	"context"
 	"fmt"
+	"github.com/toncenter/ton-indexer/ton-index-go/index/rowdata"
 	"log"
 	"strings"
 
@@ -52,33 +53,13 @@ func buildAccountStatesQuery(account_req models.AccountRequest, settings models.
 }
 
 func queryAccountStatesImpl(query string, conn *pgxpool.Conn, settings models.RequestSettings) ([]models.AccountState, error) {
-	acsts := []models.AccountState{}
-	{
-		ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
-		defer cancel_ctx()
-		rows, err := conn.Query(ctx, query)
-		if err != nil {
-			return nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-		// select {
-		// case <-ctx.Done():
-		// 	return nil, fmt.Errorf("query timeout %v", settings.Timeout)
-		// default:
-		// }
-		defer rows.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), settings.Timeout)
+	defer cancel()
+	return queryAccountStatesContext(ctx, conn, query)
+}
 
-		for rows.Next() {
-			if acst, err := parse.ScanAccountState(rows); err == nil {
-				acsts = append(acsts, *acst)
-			} else {
-				return nil, models.IndexError{Code: 500, Message: err.Error()}
-			}
-		}
-		if rows.Err() != nil {
-			return nil, models.IndexError{Code: 500, Message: rows.Err().Error()}
-		}
-	}
-	return acsts, nil
+func queryAccountStatesContext(ctx context.Context, conn SQLQueryer, query string, args ...any) ([]models.AccountState, error) {
+	return rowdata.QueryAccountStates(ctx, conn, query, args...)
 }
 
 func queryAccountStateFullImpl(query string, conn *pgxpool.Conn, settings models.RequestSettings) ([]models.AccountStateFull, error) {

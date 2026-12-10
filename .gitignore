@@ -350,3 +350,5 @@ tmp/
 
 **/ton-mch-engine/generated/
 **/ton-abi/generated/
+
+/artifacts/

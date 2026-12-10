@@ -1,0 +1,147 @@
+# Load this shared file once per Prometheus, even when scraping multiple environments.
+# environment is supplied by target configuration; network and role by the application.
+groups:
+  - name: ton-webhooks
+    interval: 15s
+    rules:
+      - record: ton_webhooks:state_fresh
+        expr: |
+          max by (environment, network) (ton_webhooks_state_sample_success == 1) and on (environment, network) (max by (environment, network) (time() - ton_webhooks_state_sample_timestamp_seconds) < 90)
+      - record: ton_webhooks:source_fresh
+        expr: |
+          max by (environment, network) (ton_webhooks_source_probe_success == 1) and on (environment, network) (max by (environment, network) (time() - ton_webhooks_source_probe_timestamp_seconds) < 60)
+      - record: ton_webhooks:delivery_enabled
+        expr: |
+          max by (environment, network) (ton_webhooks_delivery_enabled{role="worker"}) == 1
+      - alert: TonWebhooksTargetDown
+        expr: |
+          up{service="ton-webhooks"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Webhook metrics target is unreachable.
+      - alert: TonWebhooksDeliveryDisabled
+        expr: |
+          max by (environment, network) (ton_webhooks_delivery_enabled{role="worker"}) == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Delivery is disabled on every visible worker; check the restore or rollout gate.
+      - alert: TonWebhooksNoMaintenanceLeader
+        expr: |
+          max by (environment, network) (ton_webhooks_maintenance_leader{role="worker"}) == 0 and on (environment, network) ton_webhooks:delivery_enabled
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: No webhook maintenance leader; inspect service database connectivity and worker health.
+      - alert: TonWebhooksStateSampleFailed
+        expr: |
+          (max by (environment, network) (ton_webhooks_state_sample_success) == 0 or max by (environment, network) (time() - ton_webhooks_state_sample_timestamp_seconds) > 90) and on (environment, network) (max by (environment, network) (ton_webhooks_maintenance_leader{role="worker"}) == 1)
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Webhook state sampling failed or is stale; backlog metrics cannot be trusted.
+      - alert: TonWebhooksSourceUnavailable
+        expr: |
+          (max by (environment, network) (ton_webhooks_source_probe_success) == 0 or max by (environment, network) (time() - ton_webhooks_source_probe_timestamp_seconds) > 60) and on (environment, network) ton_webhooks:delivery_enabled
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Webhook source bounds are unavailable; saved pending deliveries can still run.
+      - alert: TonWebhooksSourceStalled
+        expr: |
+          max by (environment, network) (changes(ton_webhooks_source_head_mc_seqno[10m])) == 0 and on (environment, network) ton_webhooks:source_fresh and on (environment, network) ton_webhooks:delivery_enabled
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Ready source head has stopped advancing; inspect indexer and selected Kvrocks watermark.
+      - alert: TonWebhooksKVBehind
+        expr: |
+          max by (environment, network) (ton_webhooks_source_postgres_head_mc_seqno) - max by (environment, network) (ton_webhooks_source_kvrocks_head_mc_seqno) > 100 and on (environment, network) ton_webhooks:source_fresh and on (environment, network) ton_webhooks:delivery_enabled
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Selected Kvrocks node is more than 100 masterchain blocks behind PostgreSQL.
+      - alert: TonWebhooksUnleasedBacklog
+        expr: |
+          max by (environment, network) (ton_webhooks_unleased_oldest_age_seconds) > 120 and on (environment, network) ton_webhooks:state_fresh and on (environment, network) ton_webhooks:delivery_enabled
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Eligible subscriptions have waited without a lease; inspect worker capacity and claim failures.
+      - alert: TonWebhooksDeliveryStalled
+        expr: |
+          max by (environment, network) (ton_webhooks_delivery_due_oldest_age_seconds) > 120 and on (environment, network) ton_webhooks:state_fresh and on (environment, network) ton_webhooks:delivery_enabled
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: An active pending batch has remained overdue; inspect workers, proxy and result commits.
+      - alert: TonWebhooksRetentionRisk
+        expr: |
+          min by (environment, network) (ton_webhooks_retention_headroom_blocks) < 1000 and on (environment, network) ton_webhooks:state_fresh and on (environment, network) ton_webhooks:source_fresh
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: A nonexpired subscription is close to the hot boundary, including paused or suspended subscriptions.
+      - alert: TonWebhooksOutboxStalled
+        expr: |
+          max by (environment, network) (ton_webhooks_outbox_oldest_age_seconds) > 300 and on (environment, network) ton_webhooks:state_fresh
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Unacknowledged control events are older than five minutes; inspect the private consumer.
+      - alert: TonWebhooksScanAdmissionPaused
+        expr: |
+          ton_webhooks_scan_admission_paused{role="worker"} == 1 and on (environment, network, instance) (ton_webhooks_delivery_enabled{role="worker"} == 1)
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Worker scan admission is paused by pending storage pressure or a failed pressure check.
+      - alert: TonWebhooksProxyUnavailable
+        expr: |
+          sum by (environment, network) (rate(ton_webhooks_http_attempts_total{role="worker",outcome="proxy_unavailable"}[5m])) > 0 and on (environment, network) ton_webhooks:delivery_enabled
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Webhook egress proxy is unavailable; these failures are not charged to recipient endpoints.
+      - alert: TonWebhooksSlowCommit
+        expr: |
+          histogram_quantile(0.99, sum by (environment, network, le) (rate(ton_webhooks_sql_duration_seconds_bucket{pool="service",operation="commit"}[5m]))) > 0.25 and on (environment, network) sum by (environment, network) (increase(ton_webhooks_sql_duration_seconds_count{pool="service",operation="commit"}[5m])) > 20
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Service database commit latency is elevated; inspect synchronous replica and WAL latency.
+      - alert: TonWebhooksEndpointErrors
+        expr: |
+          sum by (environment, network) (rate(ton_webhooks_http_attempts_total{role="worker",outcome=~"http_error|connection_error|timeout|blocked"}[5m])) / sum by (environment, network) (rate(ton_webhooks_http_attempts_total{role="worker",outcome=~"success|http_error|connection_error|timeout|blocked"}[5m])) > 0.5
+          and on (environment, network) sum by (environment, network) (increase(ton_webhooks_http_attempts_total{role="worker",outcome=~"success|http_error|connection_error|timeout|blocked"}[5m])) > 20
+          and on (environment, network) ton_webhooks:delivery_enabled
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: More than half of recipient attempts are failing; inspect aggregate delivery logs and egress health.
+      - alert: TonWebhooksSourceBlocked
+        expr: |
+          sum by (environment, network) (ton_webhooks_subscriptions{status="active",suspended="false",blocked_reason="source_not_ready"}) > 0
+          and on (environment, network) ton_webhooks:state_fresh
+          and on (environment, network) ton_webhooks:delivery_enabled
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Active subscriptions remain blocked on source data; inspect blocked reasons even if the global head is healthy.

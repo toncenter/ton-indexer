@@ -23,6 +23,8 @@ TON Indexer stack consists of following services:
 7. `emulate-task-emulator` - emulates trace for given external message and classifies it into Actions in process.
 8. `emulate-api` - API for emulation services.
 
+Webhook delivery of transactions and jetton transfers is a separate optional service deployed outside this stack: see [ton-webhooks](ton-webhooks/README.md).
+
 > [!IMPORTANT]
 > Metadata fetcher and imgproxy services perform requests to external links, such requests may expose your IP, strongly recommended to run this services on a separate machine and set up `IMGPROXY_KEY` and `IMGPROXY_SALT` variables.
 

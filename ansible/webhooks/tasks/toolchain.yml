@@ -1,0 +1,33 @@
+---
+- name: Require a single Linux amd64 builder
+  ansible.builtin.assert:
+    that:
+      - stack_name | default('shared') is match('^[A-Za-z0-9][A-Za-z0-9_-]*$')
+      - groups['builder'] | length == 1
+      - ansible_facts.system == 'Linux'
+      - ansible_facts.architecture == 'x86_64'
+- name: Create isolated toolchain directory
+  become: true
+  ansible.builtin.file:
+    path: "{{ webhooks_go_root }}"
+    state: directory
+    mode: '0755'
+- name: Download pinned Go toolchain
+  ansible.builtin.get_url:
+    url: "https://go.dev/dl/go{{ webhooks_go_version }}.linux-amd64.tar.gz"
+    dest: "/tmp/ton-webhooks-go{{ webhooks_go_version }}.tar.gz"
+    checksum: "sha256:{{ webhooks_go_sha256 }}"
+    mode: '0644'
+- name: Install isolated Go toolchain
+  become: true
+  ansible.builtin.unarchive:
+    src: "/tmp/ton-webhooks-go{{ webhooks_go_version }}.tar.gz"
+    dest: "{{ webhooks_go_root }}"
+    remote_src: true
+    creates: "{{ webhooks_go_root }}/go/bin/go"
+- name: Create controller artifact directory
+  delegate_to: localhost
+  ansible.builtin.file:
+    path: "{{ webhooks_artifacts }}"
+    state: directory
+    mode: '0700'

@@ -1,4 +1,20 @@
 # Created by .ignore support plugin (hsz.mobi)
+.git
+**/.git
+**/target
+**/node_modules
+.env.*
+!.env.example
+.agents
+.codex
+.aws
+# Live webhook E2E runs may use a custom runtime directory.
+**/secrets.json
+**/second-wallet.json
+**/*.private.json
+**/.runtime
+ton-webhooks/e2e/**
+!ton-webhooks/e2e/signer/main.go
 ### Python template
 # Byte-compiled / optimized / DLL files
 __pycache__/

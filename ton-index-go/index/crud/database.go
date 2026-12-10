@@ -3,11 +3,11 @@ package crud
 import (
 	"context"
 	"fmt"
+	"github.com/toncenter/ton-indexer/ton-index-go/index/rowdata"
 	"log"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -20,32 +20,18 @@ type DbClient struct {
 	RouterUtimeMargin uint64
 }
 
-func afterConnectRegisterTypes(ctx context.Context, conn *pgx.Conn) error {
-	text_type_names := []string{
-		"tonaddr",
-		"tonhash",
-		"tonbytes",
-	}
-	for _, type_name := range text_type_names {
-		var oid uint32
-		err := conn.QueryRow(ctx, "select $1::text::regtype::oid", type_name).Scan(&oid)
-		if err != nil {
-			return fmt.Errorf("failed to load type '%s': %v", type_name, err)
-		}
-		conn.TypeMap().RegisterType(&pgtype.Type{Name: type_name, OID: oid, Codec: &pgtype.TextFormatOnlyCodec{Codec: pgtype.TextCodec{}}})
-	}
+// SQLQueryer lets row scanners run on a pool connection or inside a snapshot.
+type SQLQueryer = rowdata.SQLQueryer
 
-	data_type_names := []string{
-		"_tonaddr",
-		"_tonhash",
-		"_tonbytes",
-	}
-	for _, type_name := range data_type_names {
-		data_type, err := conn.LoadType(ctx, type_name)
-		if err != nil {
-			return fmt.Errorf("failed to load type '%s': %v", type_name, err)
-		}
-		conn.TypeMap().RegisterType(data_type)
+// RegisterTONTypes registers only the primitive indexer types and their arrays.
+// Consumers of finalized rows do not need action-classifier composite types.
+func RegisterTONTypes(ctx context.Context, conn *pgx.Conn) error {
+	return rowdata.RegisterTONTypes(ctx, conn)
+}
+
+func afterConnectRegisterTypes(ctx context.Context, conn *pgx.Conn) error {
+	if err := RegisterTONTypes(ctx, conn); err != nil {
+		return err
 	}
 
 	optional_type_names := []string{
