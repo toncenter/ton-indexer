@@ -17,15 +17,12 @@ actions:
     amount: null
     value: null
     opcode: null
-    jetton_swap_data:
-      dex: tonco
+    data:
       dex_incoming_transfer:
         amount: 100000000
-        asset: null
         destination: 0:13D2708EDB4BC2EA0CE9C9425B588EC42E746F0000775472776758D742CC3A28
         destination_jetton_wallet: 0:BB0FCD168F1319666BDD089C56851F97EBDA7E59EB05B11B67F9FBBE86AFCC41
         source: 0:DDF712C0AE830B403F71255E16AE60D67B7B49341DDBCE0B9EB27F0370B46DEE
-        source_jetton_wallet: null
       dex_outgoing_transfer:
         amount: 121703
         asset: 0:B113A994B5024A16719F69139328EB759596C38A25F59028B146FECDC3621DFE
@@ -33,12 +30,13 @@ actions:
         destination_jetton_wallet: 0:EE00AA7887923930CCED420649F001F4AE29895604DB97435858DE393BC3F329
         source: 0:13D2708EDB4BC2EA0CE9C9425B588EC42E746F0000775472776758D742CC3A28
         source_jetton_wallet: 0:E35FCD93A2CC0860829D866F247DAF24E14133693F45D09D10E521BE1BF8C2DA
-      min_out_amount: 121703
+      min_out_amount: 120498
       peer_swaps: []
+      protocol: tonco
       sender: 0:DDF712C0AE830B403F71255E16AE60D67B7B49341DDBCE0B9EB27F0370B46DEE
     tx_hashes:
-      - EGsIcRles3zxFUS343ECIRFThYt1k7mHZ941FTWXoJg=
       - LsNI3MaR7DUlTWA1sr1O9+xE2cC73ICAx9rKCPIBmMg=
+      - EGsIcRles3zxFUS343ECIRFThYt1k7mHZ941FTWXoJg=
       - aowxD1K3q1TVdWZwNp0srjnd+eycKmlonqUxGJf6xtE=
       - bkAIdJBXz8q9HNOO7aFcsK+AqLLvBzt7pMU6vftD3qc=
       - dA3PUE5L03vxbCikwbFulBLvygElNtKdRItJo9j1gk0=

@@ -17,8 +17,8 @@ actions:
     amount: 1039305471
     value: null
     opcode: null
-    nft_listing_data:
-      nft_item_index: "49537395384008057067269537389370493623972960361004178658865782902375040694084"
+    data:
+      nft_index: "49537395384008057067269537389370493623972960361004178658865782902375040694084"
     tx_hashes:
       - 1tbAorc5rHKFzfydwMlogBf/snkLkCWoLBfQoBSjD0g=
       - CzcBFfORBVNBjeqxU55XPoftoVadMFvYXuRS538QusQ=
@@ -45,9 +45,8 @@ actions:
     amount: null
     value: 1039305471
     opcode: null
-    ton_transfer_data:
-      content: null
-      encrypted: false
+    data:
+      comment_encrypted: false
     tx_hashes:
       - 1tbAorc5rHKFzfydwMlogBf/snkLkCWoLBfQoBSjD0g=
       - CzcBFfORBVNBjeqxU55XPoftoVadMFvYXuRS538QusQ=

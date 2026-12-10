@@ -18,8 +18,8 @@ actions:
     value: 975044800
     opcode: 0x132f9a45
     tx_hashes:
-      - RyIHhyYm5nGZc9DLxiovZB2Ryy28RTwMNsCz3FqSqT0=
       - TsGRYhBefgKKZ5+by2fqrKFhJON1gIy8XNP9S8mES9U=
+      - RyIHhyYm5nGZc9DLxiovZB2Ryy28RTwMNsCz3FqSqT0=
     accounts:
       - 0:3BF4FDE700BDEBA0D5D4D2C5579296354C74C265989A2E97B84BD218A6FBEA9B
       - 0:BEF923A5CB77C5BF9EFCD030EBE728F4EFB0877D4B5E4D4AA78EA34E0F891719
@@ -44,9 +44,9 @@ actions:
     amount: 661668285
     value: null
     opcode: null
-    staking_data:
-      provider: liquid_staking
-      ts_nft: 0:3BF4FDE700BDEBA0D5D4D2C5579296354C74C265989A2E97B84BD218A6FBEA9B
+    data:
+      nft_address: 0:3BF4FDE700BDEBA0D5D4D2C5579296354C74C265989A2E97B84BD218A6FBEA9B
+      protocol: liquid_staking
     tx_hashes:
       - AW6qvdOLx4SsHA3KvruPHzeLufrX7Em0ToWUbGyD+IY=
       - R0Ke5DjzvtCqfMbWbaFkzFdY2oXnjZsWKT/P71Yv27o=

@@ -41,7 +41,8 @@ void ensure_latest_version(const std::string& connection_string, bool dry_run) {
     LOG(INFO) << "Set latest version to " << version.major << "." << version.minor << "." << version.patch;
     txn.commit();
   } catch (const std::exception &e) {
-    LOG(WARNING) << "Failed to ensure version: " << e.what();
+    LOG(ERROR) << "Failed to ensure version: " << e.what();
+    std::exit(1);
   }
 }
 
@@ -929,6 +930,7 @@ create table if not exists actions
     cocoon_client_increase_stake_data     cocoon_client_increase_stake_details,
     cocoon_client_withdraw_data           cocoon_client_withdraw_details,
     extra                                 jsonb,
+    payload                               bytea,
     primary key (trace_id, action_id, trace_mc_seqno_end)
 ) partition by range (trace_mc_seqno_end);
 create table if not exists actions_default partition of actions default;
@@ -1230,6 +1232,15 @@ create table if not exists _blocks_classified
 (
     mc_seqno integer not null primary key
 );
+
+create table if not exists _classifier_block_issues
+(
+    id         serial primary key,
+    mc_seqno   integer not null,
+    reason     varchar not null,
+    created_at timestamp not null default now()
+);
+create index if not exists _classifier_block_issues_mc_seqno_idx on _classifier_block_issues (mc_seqno);
 
 create table if not exists _classifier_tasks
 (
@@ -1691,6 +1702,50 @@ $convert$;
   LOG(INFO) << "Migration to version 1.3.3 completed successfully.";
 }
 
+void run_1_3_4_migrations(const std::string& connection_string, bool dry_run) {
+  LOG(INFO) << "Running migrations to version 1.3.4";
+  const auto query = std::string(R"SQL(SET LOCAL lock_timeout = '10s';
+DO $mch$
+BEGIN
+  IF to_regclass('_classifier_progress') IS NOT NULL THEN
+    DELETE FROM _classifier_progress;
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM pg_trigger
+    WHERE tgrelid = to_regclass('blocks') AND tgname = 'on_new_mc_block'
+  ) THEN
+    ALTER TABLE blocks DISABLE TRIGGER on_new_mc_block;
+  END IF;
+  IF to_regclass('actions') IS NOT NULL THEN
+    ALTER TABLE actions ADD COLUMN IF NOT EXISTS payload bytea;
+  END IF;
+END
+$mch$;
+create table if not exists _classifier_block_issues
+(
+    id         serial primary key,
+    mc_seqno   integer not null,
+    reason     varchar not null,
+    created_at timestamp not null default now()
+);
+create index if not exists _classifier_block_issues_mc_seqno_idx on _classifier_block_issues (mc_seqno);
+)SQL") + set_version_query({1, 3, 4});
+  if (dry_run) {
+    std::cout << query << std::endl;
+    return;
+  }
+  try {
+    pqxx::connection c(connection_string);
+    pqxx::work txn(c);
+    txn.exec(query).no_rows();
+    txn.commit();
+  } catch (const std::exception& e) {
+    LOG(ERROR) << "Error while migrating database: " << e.what();
+    std::exit(1);
+  }
+  LOG(INFO) << "Migration to version 1.3.4 completed successfully.";
+}
+
 void create_indexes(std::string connection_string, bool dry_run) {
   try {
     pqxx::connection c(connection_string);
@@ -1898,11 +1953,15 @@ int main(int argc, char *argv[]) {
     std::_Exit(2);
   }
 
-  if (current_version.has_value()) {
-    if (current_version->major != latest_version.major || current_version->minor != latest_version.minor) {
-      LOG(ERROR) << "Migration to a different major.minor version is not supported. Existing DB version: "
-                 << current_version->str() << ", latest version: " << latest_version.str();
-      LOG(ERROR) << "Please create an new empty database to start indexing with the this version of indexer.";
+  if (current_version.has_value() && *current_version != latest_version) {
+    if (*current_version < Version{1, 3, 0}) {
+      LOG(ERROR) << "Database version " << current_version->str() << " cannot be migrated to "
+                 << latest_version.str() << "; a fresh database is required.";
+      std::exit(1);
+    }
+    if (latest_version < *current_version) {
+      LOG(ERROR) << "Database version " << current_version->str() << " is newer than supported version "
+                 << latest_version.str() << ".";
       std::exit(1);
     }
   }
@@ -1918,16 +1977,14 @@ int main(int argc, char *argv[]) {
       run_1_3_1_migrations(pg_connection_string, dry_run);
       current_version = Version{1, 3, 1};
     }
-    if (rerun_last_migration || migration_needed(current_version, Version{1, 3, 3})) {
+    if (migration_needed(current_version, Version{1, 3, 3})) {
       run_1_3_3_migrations(pg_connection_string, dry_run);
       current_version = Version{1, 3, 3};
     }
-
-    // In future, more migrations will be added here
-    // not every version must have migrations
-    // name of a function should have target version of migration,
-    // f.e. run_1_3_1_migrations sets version to 1.3.1
-    // and so on...
+    if (rerun_last_migration || migration_needed(current_version, Version{1, 3, 4})) {
+      run_1_3_4_migrations(pg_connection_string, dry_run);
+      current_version = Version{1, 3, 4};
+    }
 
     // finally, we bump a version to the latest
     ensure_latest_version(pg_connection_string, dry_run);

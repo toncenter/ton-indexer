@@ -98,10 +98,10 @@ td::Status store_lisp_list(vm::CellBuilder &cb, std::size_t count,
   td::Ref<vm::Cell> tail = empty.finalize();  // nil terminator
   for (std::size_t i = 0; i < count; ++i) {
     vm::CellBuilder item;
-    TRY_STATUS(pack_one(item, i));
     if (!item.store_ref_bool(tail)) {
       return td::Status::Error("lisp_list: cannot store tail ref");
     }
+    TRY_STATUS(pack_one(item, i));
     tail = item.finalize();
   }
   if (!cb.store_ref_bool(std::move(tail))) {

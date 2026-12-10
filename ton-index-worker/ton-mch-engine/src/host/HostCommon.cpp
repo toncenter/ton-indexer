@@ -1,14 +1,13 @@
 #include "host/HostCommon.h"
 
 #include "BlockTree.h"
+#include "ExprRuntime.h"
 #include "MsgParse.h"
-#include "TraceLoader.h"
+#include "TraceModel.h"
 #include "btypes_gen.h"
-
 #include "parse/PSlice.h"
 
 #include "block/block.h"
-
 #include "td/utils/base64.h"
 #include "td/utils/crypto.h"
 #include "vm/boc.h"
@@ -98,6 +97,26 @@ bool same_account(const Value &a, const Value &b) {
          a.str == b.str;
 }
 
+// Post-pass spine helpers, shared by ClassifyCore's row filter and the DeDust
+// and STON.fi liquidity post-processors.
+Value pp_field(const Value &d, const std::string &k) {
+  const Value *v = d.field(k);
+  return v != nullptr ? *v : Value::null();
+}
+void set_field(Value::Fields &fields, const std::string &key, Value value) {
+  for (auto &field : fields) {
+    if (field.first == key) {
+      field.second = std::move(value);
+      return;
+    }
+  }
+  fields.emplace_back(key, std::move(value));
+}
+bool pp_eq(const Value &a, const Value &b) {
+  EvalResult r = rt_eq(a, b);
+  return !r.faulted && r.value.t == VType::Bool && r.value.boolean;
+}
+
 td::Result<vm::CellSlice> ordinary_cell_slice(const td::Ref<vm::Cell> &cell) {
   if (cell.is_null()) {
     return td::Status::Error("no cell");
@@ -111,7 +130,7 @@ td::Result<vm::CellSlice> ordinary_cell_slice(const td::Ref<vm::Cell> &cell) {
 }
 
 td::Result<Value> load_std_account(vm::CellSlice &cs) {
-  TRY_RESULT(v, load_address_py(cs));
+  TRY_RESULT(v, load_address_value(cs));
   if (v.t != VType::Account || v.addr_none) {
     return td::Status::Error("not a std address");
   }

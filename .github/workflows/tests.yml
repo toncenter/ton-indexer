@@ -38,7 +38,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ matrix.python-version }}-${{ hashFiles('**/requirements.txt') }}
+          key: ${{ runner.os }}-pip-${{ matrix.python-version }}-${{ hashFiles('**/requirements.txt', '**/requirements-dev.txt') }}
           restore-keys: |
             ${{ runner.os }}-pip-${{ matrix.python-version }}-
 
@@ -91,7 +91,7 @@ jobs:
     - name: Install system libraries
       run: |
         sudo apt-get update
-        sudo apt-get install -y build-essential clang-20 ccache git cmake ninja-build zlib1g-dev libcurl4-openssl-dev libsecp256k1-dev libmicrohttpd-dev libsodium-dev liblz4-dev libjemalloc-dev libhiredis-dev postgresql
+        sudo apt-get install -y build-essential clang-20 ccache git cmake ninja-build zlib1g-dev libcurl4-openssl-dev libsecp256k1-dev libmicrohttpd-dev libsodium-dev liblz4-dev libjemalloc-dev libhiredis-dev python3-yaml postgresql
 
     - name: Restore ccache
       id: ccache
@@ -122,7 +122,7 @@ jobs:
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
     - name: Build C++ libraries
-      run: touch suppression_mappings.txt && cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} --target ton-index-postgres ton-index-postgres-migrate ton-index-clickhouse test-gramstat test-gramstat-postgres test-elector-rounds test-memoized-parsers test-state-update-reader test-index-stage-retry ton-trace-emulator ton-trace-task-emulator ton-index-go ton-streaming-go ton-webhooks ton-mch-engine ton-dex-snapshots-test ton-dex-snapshots-backfill --parallel $(nproc)
+      run: touch suppression_mappings.txt && cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} --target ton-index-postgres ton-index-postgres-migrate ton-index-clickhouse test-gramstat test-gramstat-postgres test-elector-rounds test-memoized-parsers test-state-update-reader test-index-stage-retry ton-trace-emulator ton-trace-task-emulator ton-index-go ton-streaming-go ton-webhooks ton-mch-engine classifier-failure-test task-emulator-with-actions-test test-ton-trace-processor ton-abi-test ton-dex-snapshots-test ton-dex-snapshots-backfill --parallel $(nproc)
 
     - name: Test Gramstat
       run: ctest --test-dir ${{github.workspace}}/build -R '^gramstat_' --output-on-failure
@@ -139,12 +139,13 @@ jobs:
         path: ${{ env.CCACHE_DIR }}
         key: ${{ steps.ccache.outputs.cache-primary-key }}
 
-    # The hermetic mch gates. CMake emits the production IR from the tracked
-    # manifest/specs and compiles its tables into the engine. mch_ir_equivalence
-    # byte-compares two independent build-tree emissions for determinism.
-    - name: Test mch engine
-      working-directory: ${{github.workspace}}/build/ton-index-worker/ton-mch-engine
-      run: ctest --output-on-failure
+    # The hermetic C++ gates, selected by name. CMake emits the production IR from
+    # the tracked manifest/specs and compiles its tables into the engine;
+    # mch_ir_equivalence byte-compares two independent build-tree emissions for
+    # determinism. One step over the whole tree: the root CMakeLists.txt enables
+    # testing, so every add_test() below is reachable here by name.
+    - name: Test C++ gates
+      run: ctest --test-dir ${{github.workspace}}/build -R 'mch_|classifier_failure|task_emulator_with_actions|ton_trace_processor|ton_abi_' --output-on-failure
 
     - name: Test DEX snapshots
       working-directory: ${{github.workspace}}/build/ton-index-worker/ton-dex-snapshots
@@ -152,8 +153,9 @@ jobs:
         DEX_SNAPSHOTS_TEST_DSN: clickhouse://127.0.0.1:9000
       run: ctest --output-on-failure
 
-    # G2: the write-back wire contract, run through ton-index-go's REAL decoder
-    # over bytes the REAL C++ writer produced.
+    # The write-back wire contract, run through ton-index-go's REAL decoder
+    # over the committed engine-produced payload_contract rows, which CI reads
+    # but does not regenerate.
     - name: Test ton-index-go
       working-directory: ${{github.workspace}}/ton-index-go
       run: go test ./...

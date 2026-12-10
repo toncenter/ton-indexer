@@ -1,0 +1,562 @@
+{
+  "main_sha": "c5dda5a4e995d1e86017ec2ae42bac53e617d701",
+  "rows_by_type": {
+    "auction_bid": 3,
+    "auction_outbid": 2,
+    "call_contract": 853,
+    "change_dns": 5,
+    "change_wallet_key": 3,
+    "cocoon_client_change_secret_hash": 1,
+    "cocoon_client_increase_stake": 1,
+    "cocoon_client_register": 1,
+    "cocoon_client_request_refund": 2,
+    "cocoon_client_top_up": 1,
+    "cocoon_client_withdraw": 1,
+    "cocoon_grant_refund": 1,
+    "cocoon_proxy_charge": 1,
+    "cocoon_proxy_payout": 1,
+    "cocoon_register_proxy": 1,
+    "cocoon_unregister_proxy": 1,
+    "cocoon_worker_payout": 2,
+    "coffee_create_pool": 2,
+    "coffee_create_pool_creator": 5,
+    "coffee_create_vault": 1,
+    "coffee_mev_protect_hold_funds": 1,
+    "coffee_staking_claim_rewards": 2,
+    "coffee_staking_deposit": 2,
+    "coffee_staking_withdraw": 1,
+    "contract_deploy": 117,
+    "dedust_v2_claim_fees": 5,
+    "dedust_v2_claim_reward": 3,
+    "delete_dns": 1,
+    "dex_deposit_liquidity": 40,
+    "dex_withdraw_liquidity": 17,
+    "dns_purchase": 9,
+    "dns_release": 5,
+    "election_deposit": 2,
+    "election_recover": 1,
+    "evaa_liquidate": 11,
+    "evaa_supply": 4,
+    "evaa_withdraw": 7,
+    "gasless_request": 8,
+    "jetton_burn": 4,
+    "jetton_mint": 10,
+    "jetton_swap": 55,
+    "jetton_transfer": 68,
+    "jvault_claim": 1,
+    "jvault_stake": 5,
+    "jvault_unstake": 2,
+    "jvault_unstake_request": 4,
+    "layerzero_commit_packet": 2,
+    "layerzero_dvn_verify": 1,
+    "layerzero_receive": 2,
+    "layerzero_send": 3,
+    "layerzero_send_tokens": 1,
+    "multisig_approve": 2,
+    "multisig_create_order": 5,
+    "multisig_execute": 5,
+    "nft_cancel_auction": 1,
+    "nft_cancel_sale": 1,
+    "nft_fixed_sale_cancel": 1,
+    "nft_fixed_sale_create": 2,
+    "nft_fixed_sale_purchase": 1,
+    "nft_fixed_sale_update": 1,
+    "nft_mint": 5,
+    "nft_offer_accept": 1,
+    "nft_offer_cancel": 1,
+    "nft_offer_create": 1,
+    "nft_offer_expire": 1,
+    "nft_offer_signed_cancel": 1,
+    "nft_purchase": 7,
+    "nft_put_on_auction": 1,
+    "nft_put_on_sale": 1,
+    "nft_transfer": 37,
+    "nft_update_sale": 1,
+    "renew_dns": 1,
+    "stake_deposit": 10,
+    "stake_withdrawal": 16,
+    "stake_withdrawal_request": 11,
+    "subscribe": 3,
+    "teleitem_cancel_auction": 4,
+    "teleitem_start_auction": 2,
+    "tgbtc_burn": 4,
+    "tgbtc_burn_fallback": 1,
+    "tgbtc_dkg_log_fallback": 1,
+    "tgbtc_mint": 4,
+    "tgbtc_mint_fallback": 1,
+    "tgbtc_new_key": 2,
+    "tgbtc_new_key_fallback": 1,
+    "ton_transfer": 92,
+    "tonco_deploy_pool": 5,
+    "unknown": 3,
+    "unsubscribe": 2,
+    "vesting_add_whitelist": 1,
+    "vesting_send_message": 3
+  },
+  "type_breakdown": {
+    "auction_bid": {
+      "rows": 3,
+      "payload_bytes": 248,
+      "wire_bytes": 2649
+    },
+    "auction_outbid": {
+      "rows": 2,
+      "payload_bytes": 4,
+      "wire_bytes": 1829
+    },
+    "call_contract": {
+      "rows": 853,
+      "payload_bytes": 1741,
+      "wire_bytes": 589862
+    },
+    "change_dns": {
+      "rows": 5,
+      "payload_bytes": 615,
+      "wire_bytes": 4245
+    },
+    "change_wallet_key": {
+      "rows": 3,
+      "payload_bytes": 644,
+      "wire_bytes": 2234
+    },
+    "cocoon_client_change_secret_hash": {
+      "rows": 1,
+      "payload_bytes": 47,
+      "wire_bytes": 874
+    },
+    "cocoon_client_increase_stake": {
+      "rows": 1,
+      "payload_bytes": 4,
+      "wire_bytes": 845
+    },
+    "cocoon_client_register": {
+      "rows": 1,
+      "payload_bytes": 22,
+      "wire_bytes": 838
+    },
+    "cocoon_client_request_refund": {
+      "rows": 2,
+      "payload_bytes": 20,
+      "wire_bytes": 1778
+    },
+    "cocoon_client_top_up": {
+      "rows": 1,
+      "payload_bytes": 12,
+      "wire_bytes": 936
+    },
+    "cocoon_client_withdraw": {
+      "rows": 1,
+      "payload_bytes": 12,
+      "wire_bytes": 891
+    },
+    "cocoon_grant_refund": {
+      "rows": 1,
+      "payload_bytes": 94,
+      "wire_bytes": 1127
+    },
+    "cocoon_proxy_charge": {
+      "rows": 1,
+      "payload_bytes": 94,
+      "wire_bytes": 916
+    },
+    "cocoon_proxy_payout": {
+      "rows": 1,
+      "payload_bytes": 12,
+      "wire_bytes": 915
+    },
+    "cocoon_register_proxy": {
+      "rows": 1,
+      "payload_bytes": 4,
+      "wire_bytes": 630
+    },
+    "cocoon_unregister_proxy": {
+      "rows": 1,
+      "payload_bytes": 6,
+      "wire_bytes": 634
+    },
+    "cocoon_worker_payout": {
+      "rows": 2,
+      "payload_bytes": 81,
+      "wire_bytes": 2147
+    },
+    "coffee_create_pool": {
+      "rows": 2,
+      "payload_bytes": 284,
+      "wire_bytes": 3961
+    },
+    "coffee_create_pool_creator": {
+      "rows": 5,
+      "payload_bytes": 226,
+      "wire_bytes": 6728
+    },
+    "coffee_create_vault": {
+      "rows": 1,
+      "payload_bytes": 2,
+      "wire_bytes": 1020
+    },
+    "coffee_mev_protect_hold_funds": {
+      "rows": 1,
+      "payload_bytes": 2,
+      "wire_bytes": 798
+    },
+    "coffee_staking_claim_rewards": {
+      "rows": 2,
+      "payload_bytes": 4,
+      "wire_bytes": 2551
+    },
+    "coffee_staking_deposit": {
+      "rows": 2,
+      "payload_bytes": 88,
+      "wire_bytes": 2948
+    },
+    "coffee_staking_withdraw": {
+      "rows": 1,
+      "payload_bytes": 53,
+      "wire_bytes": 1482
+    },
+    "contract_deploy": {
+      "rows": 117,
+      "payload_bytes": 374,
+      "wire_bytes": 79124
+    },
+    "dedust_v2_claim_fees": {
+      "rows": 5,
+      "payload_bytes": 847,
+      "wire_bytes": 6832
+    },
+    "dedust_v2_claim_reward": {
+      "rows": 3,
+      "payload_bytes": 404,
+      "wire_bytes": 3854
+    },
+    "delete_dns": {
+      "rows": 1,
+      "payload_bytes": 37,
+      "wire_bytes": 737
+    },
+    "dex_deposit_liquidity": {
+      "rows": 40,
+      "payload_bytes": 6600,
+      "wire_bytes": 66578
+    },
+    "dex_withdraw_liquidity": {
+      "rows": 17,
+      "payload_bytes": 3703,
+      "wire_bytes": 25585
+    },
+    "dns_purchase": {
+      "rows": 9,
+      "payload_bytes": 698,
+      "wire_bytes": 7823
+    },
+    "dns_release": {
+      "rows": 5,
+      "payload_bytes": 276,
+      "wire_bytes": 3828
+    },
+    "election_deposit": {
+      "rows": 2,
+      "payload_bytes": 4,
+      "wire_bytes": 1289
+    },
+    "election_recover": {
+      "rows": 1,
+      "payload_bytes": 2,
+      "wire_bytes": 644
+    },
+    "evaa_liquidate": {
+      "rows": 11,
+      "payload_bytes": 631,
+      "wire_bytes": 16411
+    },
+    "evaa_supply": {
+      "rows": 4,
+      "payload_bytes": 444,
+      "wire_bytes": 5062
+    },
+    "evaa_withdraw": {
+      "rows": 7,
+      "payload_bytes": 716,
+      "wire_bytes": 7949
+    },
+    "gasless_request": {
+      "rows": 8,
+      "payload_bytes": 51,
+      "wire_bytes": 5362
+    },
+    "jetton_burn": {
+      "rows": 4,
+      "payload_bytes": 8,
+      "wire_bytes": 3524
+    },
+    "jetton_mint": {
+      "rows": 10,
+      "payload_bytes": 20,
+      "wire_bytes": 9848
+    },
+    "jetton_swap": {
+      "rows": 55,
+      "payload_bytes": 21524,
+      "wire_bytes": 103445
+    },
+    "jetton_transfer": {
+      "rows": 68,
+      "payload_bytes": 32740,
+      "wire_bytes": 112144
+    },
+    "jvault_claim": {
+      "rows": 1,
+      "payload_bytes": 47,
+      "wire_bytes": 1304
+    },
+    "jvault_stake": {
+      "rows": 5,
+      "payload_bytes": 220,
+      "wire_bytes": 7857
+    },
+    "jvault_unstake": {
+      "rows": 2,
+      "payload_bytes": 8,
+      "wire_bytes": 2936
+    },
+    "jvault_unstake_request": {
+      "rows": 4,
+      "payload_bytes": 12,
+      "wire_bytes": 4992
+    },
+    "layerzero_commit_packet": {
+      "rows": 2,
+      "payload_bytes": 666,
+      "wire_bytes": 3432
+    },
+    "layerzero_dvn_verify": {
+      "rows": 1,
+      "payload_bytes": 159,
+      "wire_bytes": 1281
+    },
+    "layerzero_receive": {
+      "rows": 2,
+      "payload_bytes": 569,
+      "wire_bytes": 3061
+    },
+    "layerzero_send": {
+      "rows": 3,
+      "payload_bytes": 1583,
+      "wire_bytes": 6659
+    },
+    "layerzero_send_tokens": {
+      "rows": 1,
+      "payload_bytes": 543,
+      "wire_bytes": 2995
+    },
+    "multisig_approve": {
+      "rows": 2,
+      "payload_bytes": 17,
+      "wire_bytes": 1885
+    },
+    "multisig_create_order": {
+      "rows": 5,
+      "payload_bytes": 776,
+      "wire_bytes": 5615
+    },
+    "multisig_execute": {
+      "rows": 5,
+      "payload_bytes": 1858,
+      "wire_bytes": 6178
+    },
+    "nft_cancel_auction": {
+      "rows": 1,
+      "payload_bytes": 38,
+      "wire_bytes": 918
+    },
+    "nft_cancel_sale": {
+      "rows": 1,
+      "payload_bytes": 38,
+      "wire_bytes": 915
+    },
+    "nft_fixed_sale_cancel": {
+      "rows": 1,
+      "payload_bytes": 5,
+      "wire_bytes": 1048
+    },
+    "nft_fixed_sale_create": {
+      "rows": 2,
+      "payload_bytes": 237,
+      "wire_bytes": 2435
+    },
+    "nft_fixed_sale_purchase": {
+      "rows": 1,
+      "payload_bytes": 63,
+      "wire_bytes": 1345
+    },
+    "nft_fixed_sale_update": {
+      "rows": 1,
+      "payload_bytes": 61,
+      "wire_bytes": 944
+    },
+    "nft_mint": {
+      "rows": 5,
+      "payload_bytes": 112,
+      "wire_bytes": 4258
+    },
+    "nft_offer_accept": {
+      "rows": 1,
+      "payload_bytes": 150,
+      "wire_bytes": 1587
+    },
+    "nft_offer_cancel": {
+      "rows": 1,
+      "payload_bytes": 129,
+      "wire_bytes": 1002
+    },
+    "nft_offer_create": {
+      "rows": 1,
+      "payload_bytes": 140,
+      "wire_bytes": 968
+    },
+    "nft_offer_expire": {
+      "rows": 1,
+      "payload_bytes": 82,
+      "wire_bytes": 910
+    },
+    "nft_offer_signed_cancel": {
+      "rows": 1,
+      "payload_bytes": 82,
+      "wire_bytes": 917
+    },
+    "nft_purchase": {
+      "rows": 7,
+      "payload_bytes": 1351,
+      "wire_bytes": 9142
+    },
+    "nft_put_on_auction": {
+      "rows": 1,
+      "payload_bytes": 218,
+      "wire_bytes": 1481
+    },
+    "nft_put_on_sale": {
+      "rows": 1,
+      "payload_bytes": 204,
+      "wire_bytes": 1464
+    },
+    "nft_transfer": {
+      "rows": 37,
+      "payload_bytes": 9876,
+      "wire_bytes": 46310
+    },
+    "nft_update_sale": {
+      "rows": 1,
+      "payload_bytes": 92,
+      "wire_bytes": 893
+    },
+    "renew_dns": {
+      "rows": 1,
+      "payload_bytes": 2,
+      "wire_bytes": 701
+    },
+    "stake_deposit": {
+      "rows": 10,
+      "payload_bytes": 193,
+      "wire_bytes": 9203
+    },
+    "stake_withdrawal": {
+      "rows": 16,
+      "payload_bytes": 364,
+      "wire_bytes": 12576
+    },
+    "stake_withdrawal_request": {
+      "rows": 11,
+      "payload_bytes": 228,
+      "wire_bytes": 9523
+    },
+    "subscribe": {
+      "rows": 3,
+      "payload_bytes": 6,
+      "wire_bytes": 2745
+    },
+    "teleitem_cancel_auction": {
+      "rows": 4,
+      "payload_bytes": 8,
+      "wire_bytes": 3414
+    },
+    "teleitem_start_auction": {
+      "rows": 2,
+      "payload_bytes": 310,
+      "wire_bytes": 1988
+    },
+    "tgbtc_burn": {
+      "rows": 4,
+      "payload_bytes": 8,
+      "wire_bytes": 5186
+    },
+    "tgbtc_burn_fallback": {
+      "rows": 1,
+      "payload_bytes": 2,
+      "wire_bytes": 419
+    },
+    "tgbtc_dkg_log_fallback": {
+      "rows": 1,
+      "payload_bytes": 49,
+      "wire_bytes": 511
+    },
+    "tgbtc_mint": {
+      "rows": 4,
+      "payload_bytes": 148,
+      "wire_bytes": 6983
+    },
+    "tgbtc_mint_fallback": {
+      "rows": 1,
+      "payload_bytes": 37,
+      "wire_bytes": 793
+    },
+    "tgbtc_new_key": {
+      "rows": 2,
+      "payload_bytes": 74,
+      "wire_bytes": 2004
+    },
+    "tgbtc_new_key_fallback": {
+      "rows": 1,
+      "payload_bytes": 37,
+      "wire_bytes": 732
+    },
+    "ton_transfer": {
+      "rows": 92,
+      "payload_bytes": 899,
+      "wire_bytes": 63260
+    },
+    "tonco_deploy_pool": {
+      "rows": 5,
+      "payload_bytes": 896,
+      "wire_bytes": 5401
+    },
+    "unknown": {
+      "rows": 3,
+      "payload_bytes": 6,
+      "wire_bytes": 1122
+    },
+    "unsubscribe": {
+      "rows": 2,
+      "payload_bytes": 4,
+      "wire_bytes": 1702
+    },
+    "vesting_add_whitelist": {
+      "rows": 1,
+      "payload_bytes": 75,
+      "wire_bytes": 776
+    },
+    "vesting_send_message": {
+      "rows": 3,
+      "payload_bytes": 235,
+      "wire_bytes": 2810
+    }
+  },
+  "golden_files": 315,
+  "golden_set_sha256": "22b089609a3753bacfcfff5df1d999ce91b447c1d2fea0c1b72516424e8892df",
+  "payload_sha256": "24e98088c664c6404f5a3b0361c8681f690f84122680062b75501576578c7e08",
+  "payload_bytes": 3364207,
+  "api_sha256": "b7590b8ea54a88da04d9c95afd8fd4a88aec6c2a0efb62492ae43c608250fbb8",
+  "api_bytes": 5139511,
+  "gzip_sha256": "892956c47a4671814e3a75c189d01f0acee59c291ed61ed7bcfec1e9701f0ff2",
+  "gzip_bytes": 894791,
+  "engine_binary_sha256": "93efa4eedeadd05bf7007f9307296bc45b0dab632939516c48b4e7f971402694"
+}
