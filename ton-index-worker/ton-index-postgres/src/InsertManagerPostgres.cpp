@@ -3,6 +3,7 @@
 #include "td/utils/base64.h"
 #include "td/utils/misc.h"
 #include "InsertManagerPostgres.h"
+#include "CreatePqKeys.h"
 #include "ClassifierWriter.h"
 #include "GramstatPostgres.h"
 #include "TokenStatesPostgres.h"
@@ -3803,6 +3804,14 @@ void InsertBatchPostgres::insert_transactions(pqxx::work &txn, bool with_copy) {
 }
 
 void InsertBatchPostgres::insert_messages(pqxx::work &txn, bool with_copy) {
+  // Only a committed outgoing message publishes keys. Buffer this sparse
+  // projection until the messages COPY stream has closed on the same txn.
+  struct Publication {
+    const schema::Message& msg;
+    std::uint32_t mc_seqno;
+    create_pq_keys::Commitments keys;
+  };
+  std::vector<Publication> publications;
   std::initializer_list<std::string_view> columns = {"tx_hash", "tx_lt", "mc_seqno", "msg_hash", "direction", "trace_id", "source", "destination",
                                                 "value", "value_extra_currencies", "fwd_fee", "ihr_fee", "extra_flags", "created_lt", "created_at",
                                                 "opcode", "ihr_disabled", "bounce", "bounced", "import_fee", "body_hash", "init_state_hash", "msg_hash_norm"};
@@ -3860,11 +3869,31 @@ void InsertBatchPostgres::insert_messages(pqxx::work &txn, bool with_copy) {
         }
         for (const auto& msg : transaction.out_msgs) {
           store_message(transaction, msg, "out");
+          if (msg.opcode == create_pq_keys::opcode && msg.bounced == false &&
+              msg.source && msg.source == msg.destination && msg.created_at && msg.created_lt) {
+            auto keys = create_pq_keys::parse(msg.body);
+            if (keys.is_ok() && keys.ok().wallet == *msg.source && keys.ok().network_global_id == blk.global_id) {
+              publications.push_back({msg, transaction.mc_seqno, keys.move_as_ok()});
+            }
+          }
         }
       }
     }
   }
   stream.finish();
+  if (!publications.empty()) {
+    std::initializer_list<std::string_view> fields = {
+        "msg_hash", "wallet", "network_global_id", "created_at", "created_lt", "mc_seqno",
+        "ml_dsa_44_hash", "slh_dsa_sha2_192s_hash"};
+    PopulateTableStream keys_stream(txn, "pq_key_publications", fields, 1000, false);
+    keys_stream.setConflictDoNothing();
+    for (const auto& [msg, mc_seqno, keys] : publications) {
+      keys_stream.insert_row(std::make_tuple(msg.hash, keys.wallet, keys.network_global_id, *msg.created_at,
+                                            *msg.created_lt, mc_seqno, "\\x" + keys.ml_dsa_44_hash,
+                                            "\\x" + keys.slh_dsa_sha2_192s_hash));
+    }
+    keys_stream.finish();
+  }
 }
 
 void InsertBatchPostgres::insert_message_contents(pqxx::work &txn) {
@@ -4645,7 +4674,7 @@ void InsertManagerPostgres::start_up() {
   }
   if (*db_version != latest_version) {
     LOG(ERROR) << "database version " << db_version->str() << ", writer requires "
-               << latest_version.str() << " (payload v2 actions)";
+               << latest_version.str();
     std::_Exit(2);
   }
 

@@ -97,7 +97,7 @@ def main():
                     sql(f"UPDATE ton_db_version SET patch = {reset_patch};")
                 sql("DROP TABLE gramstat.account_deltas; DROP TABLE gramstat.deployments;")
                 run(migrate, "--pg", connection, "--no-create-indexes")
-                assert sql("SELECT major || '.' || minor || '.' || patch FROM ton_db_version") == "1.3.4"
+                assert sql("SELECT major || '.' || minor || '.' || patch FROM ton_db_version") == "1.3.5"
                 assert sql("SELECT count(*) FROM gramstat.account_deltas") == "0"
                 assert sql("SELECT to_regclass('gramstat.total_supply') IS NULL") == "t"
                 assert sql("SELECT count(*) FROM information_schema.columns WHERE table_schema='public' "
@@ -113,10 +113,11 @@ def main():
                 assert sql("SELECT count(*) FROM pg_indexes WHERE schemaname='public' AND tablename='nft_item_states'") == "2"
                 assert sql("SELECT to_regclass('public.nft_item_counts_daily') IS NULL") == "t"
                 assert sql("SELECT to_regclass('public.nft_item_counts_daily_day_idx') IS NULL") == "t"
-            sql("DROP TABLE _classifier_block_issues;")
-            run(migrate, "--pg", connection, "--no-create-indexes", "--rerun-last-migration")
-            assert sql("SELECT major || '.' || minor || '.' || patch FROM ton_db_version") == "1.3.4"
             assert sql("SELECT to_regclass('public._classifier_block_issues') IS NOT NULL") == "t"
+            sql("DROP TABLE pq_key_publications;")
+            run(migrate, "--pg", connection, "--no-create-indexes", "--rerun-last-migration")
+            assert sql("SELECT major || '.' || minor || '.' || patch FROM ton_db_version") == "1.3.5"
+            assert sql("SELECT to_regclass('public.pq_key_publications_wallet_lt_idx') IS NOT NULL") == "t"
 
             fixture = (Path(__file__).resolve().parents[2] / "tondb-scanner/test/jetton-wallet-history.sql").read_text()
             sql("TRUNCATE jetton_wallet_states; TRUNCATE blocks;\n" + fixture)

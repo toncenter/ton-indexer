@@ -449,7 +449,7 @@ services:
         PUBLICATION=ton_hot_to_cold_pub
         SUBSCRIPTION=ton_hot_to_cold_sub
         SUBSCRIPTION_SLOT=ton_hot_to_cold
-        HISTORY_TABLES=(jetton_wallet_states nft_item_states validator_round_results)
+        HISTORY_TABLES=(jetton_wallet_states nft_item_states validator_round_results pq_key_publications)
         TABLES=(blocks shard_state transactions messages jetton_transfers jetton_burns nft_transfers traces actions action_accounts nominator_pool_events nominator_pool_validator_events validator_events "$${HISTORY_TABLES[@]}")
         TABLES_CSV="$$(IFS=,; echo "$${TABLES[*]}")"
         REQUIRED_TABLES=$${#TABLES[@]}
@@ -524,9 +524,10 @@ services:
           if [ -n "$$sub" ]; then
             tracked="$$(psql_cold -Atc "SELECT count(*) FROM pg_subscription_rel
               WHERE srsubid = $$sub AND srrelid IN ('public.jetton_wallet_states'::regclass,
-                'public.nft_item_states'::regclass, 'public.validator_round_results'::regclass);")" || return 1
+                'public.nft_item_states'::regclass, 'public.validator_round_results'::regclass,
+                'public.pq_key_publications'::regclass);")" || return 1
             if [ "$$tracked" != "$${#HISTORY_TABLES[@]}" ]; then
-              echo "Existing subscription requires history reconciliation before REFRESH; see hot-cold.md (1.3.3)."
+              echo "Existing subscription requires history reconciliation before REFRESH; see hot-cold.md."
               return 1
             fi
           else
