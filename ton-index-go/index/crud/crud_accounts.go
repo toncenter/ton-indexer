@@ -202,6 +202,9 @@ func (db *DbClient) QueryWalletStates(
 	account_req models.AccountRequest,
 	settings models.RequestSettings,
 ) ([]models.WalletState, models.AddressBook, models.Metadata, error) {
+	// include_boc controls the accountStates response. Wallet parsing always
+	// needs the data BOC, even though WalletState never returns the BOC itself.
+	account_req.IncludeBOC = new(true)
 	states, book, metadata, err := db.QueryAccountStates(account_req, settings)
 	if err != nil {
 		return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
