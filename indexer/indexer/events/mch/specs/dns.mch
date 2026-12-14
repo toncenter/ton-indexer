@@ -74,6 +74,10 @@ matcher dns_claim {
         btype dns_release @carrier
         btype nft_transfer @carrier
         btype nft_discovery @carrier
+        btype nft_put_on_sale @carrier
+        btype nft_put_on_auction @carrier
+        btype nft_fixed_sale_create @carrier
+        btype nft_offer_accept @carrier
     }
 
     let tx = carrier.msg.transaction
@@ -89,7 +93,7 @@ matcher dns_claim {
         nft_index:                nft.index
         prev_owner:               null
         new_owner:                account(auction.max_bid_address)
-        query_id:                 null
+        query_id:                 carrier.data.query_id
         forward_amount:           null
         response_destination:     null
         custom_payload:           null
@@ -120,6 +124,7 @@ matcher change_dns {
             destination:          dns.msg.destination
             key:                  dns.body.key
             value:                dns.body.value
+            query_id:             dns.body.query_id
             collection_address?:  account(nft.collection_address)
         }
         # A missing value with a key below 2^32 renews the DNS record.
@@ -127,12 +132,14 @@ matcher change_dns {
         when hex(dns.body.key, 32) < "0000000000000000000000000000000000000000000000000000000100000000" => renew_dns out {
             source:               dns.msg.source
             destination:          dns.msg.destination
+            query_id:             dns.body.query_id
             collection_address?:  account(nft.collection_address)
         }
         else => delete_dns out {
             source:               dns.msg.source
             destination:          dns.msg.destination
             key:                  dns.body.key
+            query_id:             dns.body.query_id
             collection_address?:  account(nft.collection_address)
         }
     }
@@ -143,7 +150,7 @@ opcode DnsEditContent = 0x1a0b9d51
 matcher dns_edit_content {
     produces dns_edit_content
 
-    op DnsEditContent @edit -> maybe op Bounce
+    op DnsEditContent @edit as DnsEditContent -> maybe op Bounce
 
     let nft = lookup nft_item(edit.msg.destination)
     reject when not is_dns_item(nft)
@@ -151,6 +158,7 @@ matcher dns_edit_content {
     out {
         source:              edit.msg.source
         destination:         edit.msg.destination
+        query_id:            edit.body.query_id
         collection_address?: account(nft.collection_address)
     }
 }

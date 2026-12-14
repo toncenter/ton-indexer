@@ -1,0 +1,224 @@
+# dns / DNS claim by put on auction
+# note: The winner claims the item by putting it on a GetGems auction and classifies as a DNS purchase plus the auction listing
+# trace: uHEJ0Kf0v2y5TFLWn_QsFjkuw6xzrlVdeopkmJheTKk=
+actions:
+  - type: contract_deploy
+    anchor: contract_deploy#00000000@121620959000019
+    id: fKOv6XExH/xFUxMY3+faUnrslZGInxMVD93WWoEGzoU=
+    success: true
+    source: 0:39D63083E48F46452FF8A04CD0D3733A90C8BE299AA5951B62741759B2C17E0E
+    source_secondary: null
+    destination: 0:D63415A1E4218E581B0DEFB84217A7C752FB2F2B1FF66982D7F676CDA7F91951
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 20000000
+    opcode: 0x00000000
+    tx_hashes:
+      - 6jw7EBgZSyiABzWpmnUWvGkyMMbFcMqDNPTfQxUwnlk=
+      - NPs4z60ZkxPYp2bHUcNYQAs9OkeMp3GUH62qNLkAibg=
+    accounts:
+      - 0:39D63083E48F46452FF8A04CD0D3733A90C8BE299AA5951B62741759B2C17E0E
+      - 0:D63415A1E4218E581B0DEFB84217A7C752FB2F2B1FF66982D7F676CDA7F91951
+    start_lt: 121620959000019
+    end_lt: 121620959000020
+    start_utime: 1796661598
+    end_utime: 1796661598
+    mc_seqno_end: 110313981
+  - type: dns_purchase
+    matcher: dns_claim
+    anchor: dns_claim@121620959000015
+    id: NtLjeTbDtaPWcGQi4hzJzx/J6IGsBG5iA6WWltQYbKM=
+    success: true
+    source: null
+    source_secondary: null
+    destination: 0:DD45CB21BF373554EEE33B3EF52D8E9F0BFE7A52A091FDB7E31D01E73694A80B
+    destination_secondary: null
+    asset: 0:B774D95EB20543F186C06B371AB88AD704F7E256130CAF96189368A7D0CB6CCF
+    asset_secondary: 0:BBCCC4D19372CF8596D4BD0EF289F4119AC8D1874725EF87E350E41DB54794E0
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: null
+    opcode: null
+    data:
+      nft_index: "74630604565556008171085372445664950253667249694639160762685256207159840970892"
+      price: 997143932
+      query_id: 0
+    tx_hashes:
+      - uHEJ0Kf0v2y5TFLWn/QsFjkuw6xzrlVdeopkmJheTKk=
+      - 6jw7EBgZSyiABzWpmnUWvGkyMMbFcMqDNPTfQxUwnlk=
+      - JbZPa8CqKH3G6QdaMSEd/vKkVhFiIgtP5ZhJ4XuQqYg=
+      - NPs4z60ZkxPYp2bHUcNYQAs9OkeMp3GUH62qNLkAibg=
+      - oTqdckk26VeGN9/l4mGZP9MrmFMtdBmWhDQCVZ6xcXU=
+      - sdEsgGFHamZpZze3pQ5526Q0JH5vknE4OaSiaqxzjVM=
+      - v0v2xJDpxwcopsSOzORL+GPvgMg5ZyGo3yJSdiQ0TLY=
+    accounts:
+      - 0:39D63083E48F46452FF8A04CD0D3733A90C8BE299AA5951B62741759B2C17E0E
+      - 0:BBCCC4D19372CF8596D4BD0EF289F4119AC8D1874725EF87E350E41DB54794E0
+      - 0:D63415A1E4218E581B0DEFB84217A7C752FB2F2B1FF66982D7F676CDA7F91951
+      - 0:DD45CB21BF373554EEE33B3EF52D8E9F0BFE7A52A091FDB7E31D01E73694A80B
+    start_lt: 121620959000015
+    end_lt: 121620959000023
+    start_utime: 1796661598
+    end_utime: 1796661598
+    mc_seqno_end: 110313981
+  - type: nft_put_on_auction
+    matcher: nft_put_on_sale
+    anchor: nft_put_on_auction@121620959000015
+    id: dzzxSogslgptoHf/CMwF6ZCY5Z0VPmNsST4yfPNf/eg=
+    success: true
+    source: 0:DD45CB21BF373554EEE33B3EF52D8E9F0BFE7A52A091FDB7E31D01E73694A80B
+    source_secondary: 0:39D63083E48F46452FF8A04CD0D3733A90C8BE299AA5951B62741759B2C17E0E
+    destination: 0:D63415A1E4218E581B0DEFB84217A7C752FB2F2B1FF66982D7F676CDA7F91951
+    destination_secondary: null
+    asset: 0:B774D95EB20543F186C06B371AB88AD704F7E256130CAF96189368A7D0CB6CCF
+    asset_secondary: 0:BBCCC4D19372CF8596D4BD0EF289F4119AC8D1874725EF87E350E41DB54794E0
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: null
+    opcode: null
+    data:
+      marketplace_address: 0:584EE61B2DFF0837116D0FCB5078D93964BCBE9C05FD6A141B1BFCA5D6A43E18
+      marketplace_fee_address: 0:BEE7A3D7B8C06F9552032C3880A56A74B702AD8B224F42BFB1AC1C33BD719080
+      max_bid: 0
+      min_bid: 1000000000
+      mp_fee_base: 100
+      mp_fee_factor: 5
+      nft_index: "74630604565556008171085372445664950253667249694639160762685256207159840970892"
+      royalty_address: 0:B774D95EB20543F186C06B371AB88AD704F7E256130CAF96189368A7D0CB6CCF
+      royalty_fee_base: 100
+    tx_hashes:
+      - uHEJ0Kf0v2y5TFLWn/QsFjkuw6xzrlVdeopkmJheTKk=
+      - 6jw7EBgZSyiABzWpmnUWvGkyMMbFcMqDNPTfQxUwnlk=
+      - JbZPa8CqKH3G6QdaMSEd/vKkVhFiIgtP5ZhJ4XuQqYg=
+      - NPs4z60ZkxPYp2bHUcNYQAs9OkeMp3GUH62qNLkAibg=
+      - oTqdckk26VeGN9/l4mGZP9MrmFMtdBmWhDQCVZ6xcXU=
+      - sdEsgGFHamZpZze3pQ5526Q0JH5vknE4OaSiaqxzjVM=
+      - v0v2xJDpxwcopsSOzORL+GPvgMg5ZyGo3yJSdiQ0TLY=
+    accounts:
+      - 0:39D63083E48F46452FF8A04CD0D3733A90C8BE299AA5951B62741759B2C17E0E
+      - 0:BBCCC4D19372CF8596D4BD0EF289F4119AC8D1874725EF87E350E41DB54794E0
+      - 0:D63415A1E4218E581B0DEFB84217A7C752FB2F2B1FF66982D7F676CDA7F91951
+      - 0:DD45CB21BF373554EEE33B3EF52D8E9F0BFE7A52A091FDB7E31D01E73694A80B
+    start_lt: 121620959000015
+    end_lt: 121620959000023
+    start_utime: 1796661598
+    end_utime: 1796661598
+    mc_seqno_end: 110313981
+  - type: nft_transfer
+    matcher: nft_transfer
+    anchor: nft_transfer@121620959000015
+    id: r02ZDAQ9VcuPnyFT5kY6qd+XI8NrXHhJ8ExU0ah6zyE=
+    success: true
+    source: 0:DD45CB21BF373554EEE33B3EF52D8E9F0BFE7A52A091FDB7E31D01E73694A80B
+    source_secondary: null
+    destination: 0:39D63083E48F46452FF8A04CD0D3733A90C8BE299AA5951B62741759B2C17E0E
+    destination_secondary: null
+    asset: 0:B774D95EB20543F186C06B371AB88AD704F7E256130CAF96189368A7D0CB6CCF
+    asset_secondary: 0:BBCCC4D19372CF8596D4BD0EF289F4119AC8D1874725EF87E350E41DB54794E0
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: null
+    opcode: null
+    data:
+      forward_amount: 200000000
+      forward_payload: cellhash:A77DF1B9A71671E90FFBFA0C8AEBA86CE104B6DE129B1213985AF54AF9E9F54E
+      is_purchase: false
+      nft_index: "74630604565556008171085372445664950253667249694639160762685256207159840970892"
+      query_id: 0
+      response_destination: 0:DD45CB21BF373554EEE33B3EF52D8E9F0BFE7A52A091FDB7E31D01E73694A80B
+    tx_hashes:
+      - uHEJ0Kf0v2y5TFLWn/QsFjkuw6xzrlVdeopkmJheTKk=
+      - 6jw7EBgZSyiABzWpmnUWvGkyMMbFcMqDNPTfQxUwnlk=
+      - sdEsgGFHamZpZze3pQ5526Q0JH5vknE4OaSiaqxzjVM=
+      - v0v2xJDpxwcopsSOzORL+GPvgMg5ZyGo3yJSdiQ0TLY=
+    accounts:
+      - 0:39D63083E48F46452FF8A04CD0D3733A90C8BE299AA5951B62741759B2C17E0E
+      - 0:BBCCC4D19372CF8596D4BD0EF289F4119AC8D1874725EF87E350E41DB54794E0
+      - 0:DD45CB21BF373554EEE33B3EF52D8E9F0BFE7A52A091FDB7E31D01E73694A80B
+    start_lt: 121620959000015
+    end_lt: 121620959000019
+    start_utime: 1796661598
+    end_utime: 1796661598
+    mc_seqno_end: 110313981
+    parent_action_id: dzzxSogslgptoHf/CMwF6ZCY5Z0VPmNsST4yfPNf/eg=
+    ancestor_type:
+      - nft_put_on_auction
+  - type: nft_transfer
+    matcher: nft_transfer
+    anchor: nft_transfer@121620959000020
+    id: GzY9zYIlazj7Jl3OPSiBYOZOQcVSiC+NnRg10MmHK4U=
+    success: true
+    source: 0:39D63083E48F46452FF8A04CD0D3733A90C8BE299AA5951B62741759B2C17E0E
+    source_secondary: null
+    destination: 0:D63415A1E4218E581B0DEFB84217A7C752FB2F2B1FF66982D7F676CDA7F91951
+    destination_secondary: null
+    asset: 0:B774D95EB20543F186C06B371AB88AD704F7E256130CAF96189368A7D0CB6CCF
+    asset_secondary: 0:BBCCC4D19372CF8596D4BD0EF289F4119AC8D1874725EF87E350E41DB54794E0
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: null
+    opcode: null
+    data:
+      forward_amount: 0
+      forward_payload: cellhash:96A296D224F285C67BEE93C30F8A309157F0DAA35DC5B87E410B78630A09CFC7
+      is_purchase: false
+      nft_index: "74630604565556008171085372445664950253667249694639160762685256207159840970892"
+      query_id: 0
+      response_destination: 0:DD45CB21BF373554EEE33B3EF52D8E9F0BFE7A52A091FDB7E31D01E73694A80B
+    tx_hashes:
+      - 6jw7EBgZSyiABzWpmnUWvGkyMMbFcMqDNPTfQxUwnlk=
+      - JbZPa8CqKH3G6QdaMSEd/vKkVhFiIgtP5ZhJ4XuQqYg=
+      - oTqdckk26VeGN9/l4mGZP9MrmFMtdBmWhDQCVZ6xcXU=
+    accounts:
+      - 0:39D63083E48F46452FF8A04CD0D3733A90C8BE299AA5951B62741759B2C17E0E
+      - 0:BBCCC4D19372CF8596D4BD0EF289F4119AC8D1874725EF87E350E41DB54794E0
+      - 0:D63415A1E4218E581B0DEFB84217A7C752FB2F2B1FF66982D7F676CDA7F91951
+      - 0:DD45CB21BF373554EEE33B3EF52D8E9F0BFE7A52A091FDB7E31D01E73694A80B
+    start_lt: 121620959000020
+    end_lt: 121620959000023
+    start_utime: 1796661598
+    end_utime: 1796661598
+    mc_seqno_end: 110313981
+    parent_action_id: dzzxSogslgptoHf/CMwF6ZCY5Z0VPmNsST4yfPNf/eg=
+    ancestor_type:
+      - nft_put_on_auction
+  - type: ton_transfer
+    anchor: ton_transfer@121620959000019
+    id: /0Qljt7IzQmyjliiFMPyoUrW4qomdOuXr/zQ27yBUhI=
+    success: true
+    source: 0:39D63083E48F46452FF8A04CD0D3733A90C8BE299AA5951B62741759B2C17E0E
+    source_secondary: null
+    destination: 0:D63415A1E4218E581B0DEFB84217A7C752FB2F2B1FF66982D7F676CDA7F91951
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 20000000
+    opcode: null
+    data:
+      comment: deploy
+      comment_encrypted: false
+    tx_hashes:
+      - 6jw7EBgZSyiABzWpmnUWvGkyMMbFcMqDNPTfQxUwnlk=
+      - NPs4z60ZkxPYp2bHUcNYQAs9OkeMp3GUH62qNLkAibg=
+    accounts:
+      - 0:39D63083E48F46452FF8A04CD0D3733A90C8BE299AA5951B62741759B2C17E0E
+      - 0:D63415A1E4218E581B0DEFB84217A7C752FB2F2B1FF66982D7F676CDA7F91951
+    start_lt: 121620959000019
+    end_lt: 121620959000020
+    start_utime: 1796661598
+    end_utime: 1796661598
+    mc_seqno_end: 110313981
+    parent_action_id: dzzxSogslgptoHf/CMwF6ZCY5Z0VPmNsST4yfPNf/eg=
+    ancestor_type:
+      - nft_put_on_auction

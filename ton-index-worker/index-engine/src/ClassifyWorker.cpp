@@ -1,7 +1,6 @@
 #include "ClassifyWorker.h"
 
 #include "Classify.h"
-#include "DataParser.h"
 #include "td/utils/Timer.h"
 #include "td/utils/base64.h"
 
@@ -23,16 +22,9 @@ void ClassifyWorker::classify(ClassifyJob job, td::Promise<TraceClassificationRe
     for (const auto &shard : job.block->mc_block_.shard_blocks_) {
       states.push_back(shard.block_state);
     }
-    CelldbTier2Lookup::StateSource state_source;
-    if (auto reader = job.block->cell_db_reader_) {
-      state_source = [reader](const td::Bits256 &hash) -> td::Result<schema::AccountState> {
-        TRY_RESULT(root, reader->load_cell(hash.as_slice()));
-        return ParseQuery::parse_account(std::move(root), 0, td::Bits256{}, 0);
-      };
-    }
     const auto key = td::base64_encode(job.input.trace.trace_id.as_slice());
     auto run = mch::classify(*prep_, key, job.input.txs, job.input.interfaces,
-                             &states, job.block->mc_block_.config_, std::move(state_source));
+                             &states, job.block->mc_block_.config_, job.block->cell_db_reader_);
     auto &r = run.classified;
     TraceClassificationResult result{std::move(job.input.trace), r.outcome, std::move(r.rows), std::move(r.failure_reason), false, std::move(r.rescue)};
     result.stats = std::move(run.stats);

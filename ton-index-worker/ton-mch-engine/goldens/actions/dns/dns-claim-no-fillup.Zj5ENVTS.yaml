@@ -1,5 +1,5 @@
 # dns / DNS claim without fill-up
-# note: The winner claims the item with no fill-up and classifies as a DNS change only
+# note: The winner claims the item with no fill-up and classifies as a DNS purchase plus a DNS change
 # trace: Zj5ENVTS1UB57ixoWk5SzPOXqAxUJQ9SyHMUGf6sLEY=
 actions:
   - type: change_dns
@@ -53,6 +53,7 @@ actions:
     data:
       nft_index: 29436145807915076270064317667432035812838330982962357137004147851562290511872
       price: 997201731
+      query_id: 0
     tx_hashes:
       - Zj5ENVTS1UB57ixoWk5SzPOXqAxUJQ9SyHMUGf6sLEY=
       - et41BbL9Ig7tGfDM+kWcNCQPiDzmtW52PZP03+bHYAE=

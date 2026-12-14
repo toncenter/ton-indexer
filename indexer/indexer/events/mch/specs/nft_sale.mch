@@ -123,6 +123,7 @@ matcher nft_put_on_sale {
             owner:                   account(sale.nft_owner_address) ?? addr_none()
             listing_address:         account(listing.data.new_owner) ?? addr_none()
             sale_address:            sale_init.msg.destination ?? addr_none()
+            query_id:                listing.data.query_id
             full_price:              amount(sd.full_price)
             marketplace_address:     mp(sd.marketplace_address)
             marketplace_fee_address: account(sd.marketplace_fee_address) ?? addr_none()
@@ -137,6 +138,7 @@ matcher nft_put_on_sale {
             owner:               account(auction.nft_owner) ?? addr_none()
             listing_address:     account(listing.data.new_owner) ?? addr_none()
             auction_address:     sale_init.msg.destination ?? addr_none()
+            query_id:            listing.data.query_id
             marketplace_address: mp(auction.mp_addr)
             mp_fee_address:      account(ad.mp_fee_addr)
             mp_fee_factor:       amount(ad.mp_fee_factor)

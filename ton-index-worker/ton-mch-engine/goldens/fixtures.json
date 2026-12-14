@@ -1736,7 +1736,13 @@
    "group": "dns",
    "name": "DNS claim without fill-up",
    "slug": "dns-claim-no-fillup",
-   "note": "The winner claims the item with no fill-up and classifies as a DNS change only"
+   "note": "The winner claims the item with no fill-up and classifies as a DNS purchase plus a DNS change"
+  },
+  "uHEJ0Kf0v2y5TFLWn_QsFjkuw6xzrlVdeopkmJheTKk=": {
+   "group": "dns",
+   "name": "DNS claim by put on auction",
+   "slug": "dns-claim-put-on-auction",
+   "note": "The winner claims the item by putting it on a GetGems auction and classifies as a DNS purchase plus the auction listing"
   }
  }
 }
