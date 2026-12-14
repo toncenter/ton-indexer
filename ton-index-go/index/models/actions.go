@@ -1138,8 +1138,8 @@ type ActionDetailsDnsRelease struct {
 	NftCollection *AccountAddress `json:"nft_collection"`
 	NftItemIndex  *string         `json:"nft_item_index"`
 	Value         *string         `json:"value"`
-	PrevOwner     *AccountAddress `json:"prev_owner"`
-	PayoutAmount  *string         `json:"payout_amount"`
+	PrevOwner     *AccountAddress `json:"prev_owner,omitempty"`
+	PayoutAmount  *string         `json:"payout_amount,omitempty"`
 }
 
 type ActionDetailsDnsEditContent struct {
