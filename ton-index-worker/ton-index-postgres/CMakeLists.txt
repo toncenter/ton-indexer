@@ -1,5 +1,14 @@
 cmake_minimum_required(VERSION 3.16)
 
+find_package(PostgreSQL REQUIRED)
+add_library(pg-connection-actor STATIC src/PgConnectionActor.cpp)
+target_compile_features(pg-connection-actor PUBLIC cxx_std_20)
+target_include_directories(pg-connection-actor PUBLIC src)
+target_link_libraries(pg-connection-actor PUBLIC tdactor tdutils PostgreSQL::PostgreSQL)
+
+add_executable(test-pg-connection-actor test/PgConnectionActorTest.cpp)
+target_link_libraries(test-pg-connection-actor PRIVATE pg-connection-actor)
+
 add_executable(ton-index-postgres
     src/main.cpp
     src/FailoverWatchdog.cpp
@@ -79,5 +88,8 @@ if (Python3_Interpreter_FOUND AND GRAMSTAT_INITDB AND GRAMSTAT_PG_CTL)
         ${CMAKE_CURRENT_SOURCE_DIR}/test/total_supply_pg.py
         $<TARGET_FILE:test-gramstat-postgres> ${GRAMSTAT_INITDB} ${GRAMSTAT_PG_CTL}
         $<TARGET_FILE:ton-index-postgres-migrate>)
-    set_tests_properties(gramstat_postgres PROPERTIES SKIP_RETURN_CODE 77)
+    add_test(NAME pg_connection_actor COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test/pg_connection_actor.py
+        $<TARGET_FILE:test-pg-connection-actor> ${GRAMSTAT_INITDB} ${GRAMSTAT_PG_CTL})
+    set_tests_properties(gramstat_postgres pg_connection_actor PROPERTIES SKIP_RETURN_CODE 77)
 endif()
