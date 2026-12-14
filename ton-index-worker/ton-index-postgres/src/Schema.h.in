@@ -1,0 +1,10 @@
+#pragma once
+
+namespace schema {
+inline constexpr char state[] = R"SQL(@SQL_state@)SQL";
+inline constexpr char history[] = R"SQL(@SQL_history@)SQL";
+inline constexpr char cold[] = R"SQL(@SQL_cold@)SQL";
+inline constexpr char hot[] = R"SQL(@SQL_hot@)SQL";
+inline constexpr char state_indexes[] = R"SQL(@SQL_state_indexes@)SQL";
+inline constexpr char history_indexes[] = R"SQL(@SQL_history_indexes@)SQL";
+}  // namespace schema

@@ -39,9 +39,9 @@ def main():
             result = run(binary, connection)
             print(result.stdout, end="")
 
-            def sql(query):
+            def sql(query, target=connection):
                 return run(psql, "-XqAt", "-F", "\t", "-v", "ON_ERROR_STOP=1",
-                           connection, "-f", "-", input=query).stdout.strip()
+                           target, "-f", "-", input=query).stdout.strip()
 
             points = sql("SET TIME ZONE 'Pacific/Honolulu';\n"
                          "PREPARE accounts(bigint, date, date) AS " + accounts + "\n"
@@ -72,52 +72,48 @@ def main():
                          f"EXECUTE deployments(ARRAY['{code1}', '{code2}']::tonhash[], 1788220800, 1788393600);")
             assert points.splitlines() == ["2026-09-01\t2", "2026-09-02\t1"], points
 
-            sql("CREATE DATABASE hot;")
-            hot = connection.replace("dbname=postgres", "dbname=hot")
-            run(migrate, "--pg", hot, "--no-create-indexes")
-            run(binary, hot, "partitions")
-
-            # Model the two populated 1.3.2 heaps, with an optional MV bound to
-            # one of the old OIDs. Conversion must fail atomically until rebound.
-            for table in ("jetton_wallet_states", "nft_item_states"):
-                sql(f"ALTER TABLE {table} DETACH PARTITION {table}_default;"
-                    f"DROP TABLE {table}; ALTER TABLE {table}_default RENAME TO {table};"
-                    f"ALTER INDEX {table}_default_pkey RENAME TO {table}_pkey;")
-            sql("ALTER INDEX nft_item_states_default_owner_account_idx RENAME TO nft_item_states_owner_account_idx;")
+            # Reject the previous minor even when its tables contain valid history.
             sql("CREATE TABLE ton_db_version (id int PRIMARY KEY, major int, minor int, patch int);"
-                "INSERT INTO ton_db_version VALUES (1, 1, 3, 2);")
-            sql(nft_daily)
-            blocked = subprocess.run([migrate, "--pg", connection, "--no-create-indexes"], capture_output=True, timeout=90)
-            assert blocked.returncode and b"Rebind dependencies" in blocked.stderr, blocked.stderr
-            assert sql("SELECT relkind FROM pg_class WHERE oid='jetton_wallet_states'::regclass") == "r"
-            assert sql("SELECT patch FROM ton_db_version") == "2"
-            sql("DROP MATERIALIZED VIEW nft_item_counts_daily;")
-            for reset_patch in (None, 2):
-                if reset_patch is not None:
-                    sql(f"UPDATE ton_db_version SET patch = {reset_patch};")
-                sql("DROP TABLE gramstat.account_deltas; DROP TABLE gramstat.deployments;")
-                run(migrate, "--pg", connection, "--no-create-indexes")
-                assert sql("SELECT major || '.' || minor || '.' || patch FROM ton_db_version") == "1.3.5"
-                assert sql("SELECT count(*) FROM gramstat.account_deltas") == "0"
-                assert sql("SELECT to_regclass('gramstat.total_supply') IS NULL") == "t"
-                assert sql("SELECT count(*) FROM information_schema.columns WHERE table_schema='public' "
-                           "AND table_name='blocks' AND column_name IN ('global_balance','out_msg_queue_size')") == "2"
-                assert sql("SELECT count(*) FROM gramstat.deployments") == "0"
-                assert sql("SELECT count(*) FROM pg_indexes WHERE schemaname='gramstat' AND tablename='deployments'") == "4"
-                assert sql("SELECT count(*) FROM jetton_wallet_states") == "4"
-                assert sql("SELECT count(*) FROM pg_indexes WHERE schemaname='public' AND tablename='jetton_wallet_states'") == "1"
-                assert sql("SELECT to_regclass('public.jetton_wallet_counts_daily') IS NULL") == "t"
-                assert sql("SELECT to_regclass('public.jetton_wallet_counts_daily_day_idx') IS NULL") == "t"
-                assert sql("SELECT count(*) FROM nft_item_states_p_0_104") == "4"
-                assert sql("SELECT count(*) FROM jetton_wallet_states_p_0_104 WHERE nonzero") == "2"
-                assert sql("SELECT count(*) FROM pg_indexes WHERE schemaname='public' AND tablename='nft_item_states'") == "2"
-                assert sql("SELECT to_regclass('public.nft_item_counts_daily') IS NULL") == "t"
-                assert sql("SELECT to_regclass('public.nft_item_counts_daily_day_idx') IS NULL") == "t"
-            assert sql("SELECT to_regclass('public._classifier_block_issues') IS NOT NULL") == "t"
-            sql("DROP TABLE pq_key_publications;")
-            run(migrate, "--pg", connection, "--no-create-indexes", "--rerun-last-migration")
-            assert sql("SELECT major || '.' || minor || '.' || patch FROM ton_db_version") == "1.3.5"
-            assert sql("SELECT to_regclass('public.pq_key_publications_wallet_lt_idx') IS NOT NULL") == "t"
+                "INSERT INTO ton_db_version VALUES (1, 1, 3, 5);")
+            rejected = subprocess.run([migrate, "--pg", connection, "--role", "cold"],
+                                      capture_output=True, timeout=90)
+            assert rejected.returncode and b"Cannot migrate 1.3.5" in rejected.stderr, rejected.stderr
+            assert sql("SELECT patch FROM ton_db_version") == "5"
+            assert sql("SELECT count(*) FROM jetton_wallet_states") == "4"
+            assert sql("SELECT to_regclass('public.actions') IS NULL") == "t"
+
+            for role in ("hot", "cold", "state"):
+                sql(f"CREATE DATABASE {role};")
+                db = connection.replace("dbname=postgres", f"dbname={role}")
+                args = [migrate, "--pg", db, "--role", role]
+                run(*args, "--dry-run")
+                assert sql("SELECT to_regclass('ton_db_version') IS NULL", db) == "t"
+                run(*args, "--no-create-indexes")
+                run(*args)
+                run(*args)
+                assert sql("SELECT major,minor,patch,role FROM ton_db_version", db) == f"1\t4\t0\t{role}"
+                opposite = "hot" if role == "state" else "state"
+                wrong = subprocess.run([migrate, "--pg", db, "--role", opposite], capture_output=True, timeout=90)
+                assert wrong.returncode and b"role does not match" in wrong.stderr, wrong.stderr
+                if role == "state":
+                    assert sql("SELECT count(*) FROM _ton_state_watermark", db) == "0"
+                    assert sql("SELECT to_regclass('blocks') IS NULL AND to_regclass('mintless_jetton_masters') "
+                               "IS NULL AND to_regclass('account_codes') IS NOT NULL", db) == "t"
+                    sql("INSERT INTO jetton_wallets(address,source_mc_seqno) VALUES ('0:A',1),('0:B',1);"
+                        "UPDATE jetton_wallets SET balance=3,source_mc_seqno=2 WHERE address='0:A';", db)
+                    assert sql("SELECT address FROM jetton_wallets ORDER BY id", db).splitlines() == ["0:A", "0:B"]
+                    continue
+                assert sql("SELECT to_regclass('latest_account_states') IS NULL AND to_regclass('account_states') "
+                           "IS NULL AND to_regclass('_classifier_progress') IS NULL", db) == "t"
+                assert sql("SELECT count(*) FROM information_schema.columns WHERE table_name='actions'", db) == "30"
+                assert sql("SELECT is_nullable FROM information_schema.columns WHERE table_name='actions' "
+                           "AND column_name='payload'", db) == "NO"
+                assert sql("SELECT count(*) FROM information_schema.columns WHERE table_name='traces' "
+                           "AND column_name IN ('tx_count','msg_count')", db) == "2"
+                assert sql("SELECT to_regclass('pq_key_publications_wallet_lt_idx') IS NOT NULL", db) == "t"
+                assert sql("SELECT to_regclass('message_contents_hot') IS NOT NULL", db) == ("t" if role == "hot" else "f")
+                assert sql("SELECT to_regclass('message_contents') IS NOT NULL", db) == ("t" if role == "cold" else "f")
+                run(binary, db, "partitions")
 
             fixture = (Path(__file__).resolve().parents[2] / "tondb-scanner/test/jetton-wallet-history.sql").read_text()
             sql("TRUNCATE jetton_wallet_states; TRUNCATE blocks;\n" + fixture)
@@ -158,7 +154,7 @@ def main():
             assert points.splitlines() == [daily[0], "2026-09-02\t4\t2\t0", "2026-09-03\t5\t2\t0", *daily[3:]], points
             assert sql("SELECT count(*) FROM nft_item_states WHERE existing AND owner IS NULL") == "1"
             print("PostgreSQL NFT owner history, replay and documented optional daily view: OK")
-            print("PostgreSQL partition retention, 1.3.2 heap upgrade and 1.3.3 rerun: OK")
+            print("PostgreSQL 1.4 schemas, hot/cold retention, rerun and 1.3 rejection: OK")
         finally:
             run(pg_ctl, "-D", str(data), "-m", "immediate", "-w", "stop")
     return 0

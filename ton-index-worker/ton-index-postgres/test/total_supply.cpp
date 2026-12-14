@@ -191,7 +191,7 @@ void check_jetton_history(pqxx::connection& connection, pqxx::connection& observ
         repaired.owner = address;
         nft_history::postgres::insert_states(txn, tasks);
         CHECK(txn.query_value<long long>("SELECT count(DISTINCT account) FROM nft_item_states "
-            "WHERE existing IS TRUE AND owner IS NOT NULL AND owner LIKE '0:%'") == 1);
+            "WHERE existing IS TRUE AND owner IS NOT NULL AND owner::text LIKE '0:%'") == 1);
         // Replay changes the owner at the same key, and can represent addr_none.
         repaired.owner.reset();
         nft_history::postgres::insert_states(txn, tasks);
@@ -321,6 +321,8 @@ int main(int argc, char** argv) {
     pqxx::connection observer(argv[1]);
     if (argc == 3) {
         CHECK(std::string_view(argv[2]) == "partitions");
+        const bool hot = pqxx::read_transaction(observer).query_value<bool>(
+            "SELECT role = 'hot' FROM ton_db_version WHERE id = 1");
         {
             pqxx::work txn(connection);
             for (std::string table : {"jetton_wallet_states", "nft_item_states"}) {
@@ -331,6 +333,7 @@ int main(int argc, char** argv) {
         PartitionManagerConfig config{.enabled = true, .partition_size_mc_seqnos = 2, .precreate_count = 0};
         PartitionManagerPostgres(config).ensure_partitions(connection, 100, 103);
         PartitionManagerPostgres(config).ensure_partitions(connection, 99, 99);
+        PartitionManagerPostgres(config).ensure_partitions(connection, 100, 103); // idempotent
         for (std::string table : {"jetton_wallet_states", "nft_item_states"}) {
             CHECK(count(observer, table + "_p_99_100") == 0);
         }
@@ -338,6 +341,17 @@ int main(int argc, char** argv) {
         check_round_results(connection, observer);
         {
             pqxx::work txn(connection);
+            txn.exec0("INSERT INTO messages(tx_hash,tx_lt,mc_seqno,msg_hash,direction,import_fee,created_at) "
+                      "SELECT 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=', n, n, "
+                      "'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=', 'in', "
+                      "1329227995784915872903807060280344575, 4294967295 FROM (VALUES(100),(102)) AS t(n)");
+            if (hot) {
+                txn.exec0("INSERT INTO message_contents_hot "
+                          "SELECT mc_seqno, msg_hash, 'te6ccgEBAQEAAwAAAgE=' FROM messages");
+            } else {
+                txn.exec0("INSERT INTO message_contents SELECT msg_hash, 'te6ccgEBAQEAAwAAAgE=' FROM messages "
+                          "ON CONFLICT DO NOTHING");
+            }
             txn.exec0("INSERT INTO _ton_indexer_progress(id, finalized_mc_seqno) VALUES (1,104)");
             txn.commit();
         }
@@ -350,11 +364,19 @@ int main(int argc, char** argv) {
         config.retention_mc_seqnos = 2;
         PartitionManagerPostgres(config).drop_old_partitions(connection);
         for (std::string table : {"jetton_wallet_states", "nft_item_states"}) {
-            CHECK(count(observer, table) == 2);
+            CHECK(count(observer, table) == (hot ? 2 : 4));
             CHECK(pqxx::read_transaction(observer).query_value<bool>(
-                "SELECT to_regclass('public." + table + "_p_100_102') IS NULL"));
+                "SELECT to_regclass('public." + table + "_p_100_102') IS NULL") == hot);
         }
         CHECK(count(observer, "validator_round_results") == 1);
+        CHECK(count(observer, "messages") == (hot ? 1 : 2));
+        CHECK(count(observer, hot ? "message_contents_hot" : "message_contents") == 1);
+        if (hot) {
+            CHECK(count(observer, "message_contents_hot_p_102_104") == 1);
+            CHECK(pqxx::read_transaction(observer).query_value<bool>(
+                "SELECT to_regclass('public.message_contents_hot_p_100_102') IS NULL "
+                "AND to_regclass('public.messages_p_100_102') IS NULL"));
+        }
         return 0;
     }
     {

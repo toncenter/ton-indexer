@@ -32,10 +32,19 @@ target_link_options(ton-index-postgres PUBLIC -rdynamic)
 
 install(TARGETS ton-index-postgres RUNTIME DESTINATION bin)
 
+# Embed readable SQL in the binary, including for standalone deployment.
+foreach(name state history cold hot state_indexes history_indexes)
+    set(path "${CMAKE_CURRENT_SOURCE_DIR}/src/schema/${name}.sql")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
+    file(READ "${path}" SQL_${name})
+endforeach()
+configure_file(src/Schema.h.in Schema.h @ONLY)
+
 add_executable(ton-index-postgres-migrate
     src/migrate.cpp
 )
 
+target_include_directories(ton-index-postgres-migrate PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_compile_features(ton-index-postgres-migrate PRIVATE cxx_std_20)
 target_link_libraries(ton-index-postgres-migrate pqxx tdutils)
 target_link_options(ton-index-postgres-migrate PUBLIC -rdynamic)

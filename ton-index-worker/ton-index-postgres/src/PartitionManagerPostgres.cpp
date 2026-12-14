@@ -38,11 +38,12 @@ struct PartitionToDrop {
 constexpr int partition_manager_lock_namespace = 0x544f4e;  // "TON"
 constexpr int partition_manager_lock_id = 0x50415254;        // "PART"
 
-constexpr std::array<TableSpec, 15> create_order{{
+constexpr std::array<TableSpec, 16> history_tables{{
     {"blocks", "mc_block_seqno"},
     {"shard_state", "mc_seqno"},
     {"transactions", "mc_block_seqno"},
     {"messages", "mc_seqno"},
+    {"message_contents_hot", "mc_seqno"},
     {"jetton_transfers", "mc_seqno"},
     {"jetton_burns", "mc_seqno"},
     {"nft_transfers", "mc_seqno"},
@@ -56,23 +57,13 @@ constexpr std::array<TableSpec, 15> create_order{{
     {"action_accounts", "trace_mc_seqno_end"},
 }};
 
-constexpr std::array<TableSpec, 15> drop_order{{
-    {"blocks", "mc_block_seqno"},
-    {"shard_state", "mc_seqno"},
-    {"transactions", "mc_block_seqno"},
-    {"messages", "mc_seqno"},
-    {"jetton_transfers", "mc_seqno"},
-    {"jetton_burns", "mc_seqno"},
-    {"nft_transfers", "mc_seqno"},
-    {"nominator_pool_events", "mc_seqno"},
-    {"nominator_pool_validator_events", "mc_seqno"},
-    {"validator_events", "mc_seqno"},
-    {"jetton_wallet_states", "mc_seqno"},
-    {"nft_item_states", "mc_seqno"},
-    {"traces", "mc_seqno_end"},
-    {"actions", "trace_mc_seqno_end"},
-    {"action_accounts", "trace_mc_seqno_end"},
-}};
+bool is_hot(pqxx::work& txn) {
+  const auto role = txn.query_value<std::string>("SELECT role FROM ton_db_version WHERE id = 1");
+  if (role != "hot" && role != "cold") {
+    throw std::runtime_error("History partition management requires a hot or cold database");
+  }
+  return role == "hot";
+}
 
 std::string qualified_name(std::string_view name) {
   return "public." + std::string{name};
@@ -267,7 +258,11 @@ void PartitionManagerPostgres::ensure_partitions(pqxx::connection& c, std::uint3
   std::stringstream query;
   std::size_t created_count = 0;
   std::size_t skipped_count = 0;
-  for (const auto& table : create_order) {
+  const bool hot = is_hot(txn);
+  for (const auto& table : history_tables) {
+    if (!hot && table.name == "message_contents_hot") {
+      continue;
+    }
     auto existing = get_existing_partitions(txn, table.name);
     auto existing_ranges = get_existing_partition_ranges(existing, table.name);
     auto start = skip_existing_covered_ranges(existing_ranges, first_start);
@@ -295,7 +290,7 @@ void PartitionManagerPostgres::ensure_partitions(pqxx::connection& c, std::uint3
       }
       if (default_partition_has_rows_in_range(txn, table, existing, start, end)) {
         std::stringstream error;
-        error << "Cannot create Postgres hot partition " << name << " for " << table.name
+        error << "Cannot create Postgres history partition " << name << " for " << table.name
               << " seqno range [" << start << ", " << end << "): " << default_partition_name(table.name)
               << " contains rows in that range. Migrate or detach the default partition before enabling "
                  "--pg-manage-partitions.";
@@ -311,12 +306,12 @@ void PartitionManagerPostgres::ensure_partitions(pqxx::connection& c, std::uint3
 
   if (created_count > 0) {
     const auto last_end = last_start + partition_size;
-    LOG(INFO) << "Creating " << created_count << " Postgres hot partitions for seqno range ["
+    LOG(INFO) << "Creating " << created_count << " Postgres history partitions for seqno range ["
               << first_start << ", " << last_end << ")";
     txn.exec(query.str()).no_rows();
   }
   if (skipped_count > 0) {
-    LOG(INFO) << "Skipped " << skipped_count << " already covered Postgres hot partition ranges";
+    LOG(INFO) << "Skipped " << skipped_count << " already covered Postgres history partition ranges";
   }
   txn.commit();
 }
@@ -327,8 +322,8 @@ void PartitionManagerPostgres::drop_old_partitions(pqxx::connection& c) const {
   }
 
   pqxx::work txn(c);
-  if (!try_acquire_partition_manager_lock(txn)) {
-    LOG(INFO) << "Skipping old Postgres hot partition drop because another partition manager is active";
+  if (!is_hot(txn) || !try_acquire_partition_manager_lock(txn)) {
+    LOG(INFO) << "Skipping partition drop on cold or while another partition manager is active";
     txn.commit();
     return;
   }
@@ -348,7 +343,7 @@ void PartitionManagerPostgres::drop_old_partitions(pqxx::connection& c) const {
   const auto drop_before = static_cast<std::uint64_t>(finalized_seqno) - config_.retention_mc_seqnos;
   std::stringstream query;
   std::size_t dropped_count = 0;
-  for (const auto& table : drop_order) {
+  for (const auto& table : history_tables) {
     auto existing = get_existing_partitions(txn, table.name);
     std::vector<PartitionToDrop> partitions_to_drop;
     for (const auto& name : existing) {
@@ -374,7 +369,7 @@ void PartitionManagerPostgres::drop_old_partitions(pqxx::connection& c) const {
   }
 
   if (dropped_count > 0) {
-    LOG(WARNING) << "Dropping " << dropped_count << " old Postgres hot partitions before seqno " << drop_before;
+    LOG(WARNING) << "Dropping " << dropped_count << " old Postgres history partitions before seqno " << drop_before;
     txn.exec(query.str()).no_rows();
   }
   txn.commit();
@@ -400,7 +395,7 @@ void PartitionManagerPostgres::publish_split(pqxx::connection &c) const {
   }
 
   pqxx::work txn(c);
-  if (!try_acquire_partition_manager_lock(txn)) {
+  if (!is_hot(txn) || !try_acquire_partition_manager_lock(txn)) {
     txn.commit();
     return;
   }

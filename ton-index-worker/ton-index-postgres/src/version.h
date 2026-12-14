@@ -20,13 +20,12 @@ struct Version {
   }
 
   std::string str() const {
-    auto res = PSLICE() << major << "." << minor << "." << patch;
-    return res.str();
+    return std::to_string(major) + "." + std::to_string(minor) + "." + std::to_string(patch);
   }
 };
 
 // Defines the latest version of the database schema.
-const Version latest_version{1, 3, 5};
+const Version latest_version{1, 4, 0};
 
 inline std::optional<Version> get_current_db_version(const std::string& connection_string) {
   try {
