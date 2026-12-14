@@ -263,7 +263,7 @@ struct Block {
   bool key_block;
   bool vert_seqno_incr;
   int32_t flags;
-  int32_t gen_utime;
+  uint32_t gen_utime;
   uint64_t start_lt;
   uint64_t end_lt;
   int32_t validator_list_hash_short;
@@ -294,7 +294,7 @@ struct Block {
 struct MasterchainBlockShard {
   uint32_t mc_seqno;
   uint64_t mc_block_start_lt;
-  int32_t mc_block_gen_utime;
+  uint32_t mc_block_gen_utime;
 
   int32_t workchain;
   int64_t shard;

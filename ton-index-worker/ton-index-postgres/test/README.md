@@ -7,9 +7,15 @@ configuring CMake. Run as a regular user.
 ```bash
 pg=ton-index-worker/ton-index-postgres
 cmake --build build -j4 --target ton-index-postgres-migrate test-gramstat-postgres \
-    classifier-failure-test test-pg-connection-actor
+    classifier-failure-test test-pg-connection-actor test-archive-history
 ctest --test-dir "build/$pg" --output-on-failure
 ```
+
+The archive test runs the production writer with a lost COMMIT response
+on a sparse batch and an injected SQL failure during COPY. It checks
+out-of-order validator snapshots, PQ commitments, sparse events, COPY
+escaping and integer bounds. For a replay of historical blocks against a
+v1.3 reference, see [cold archive checks](../../../tests/pg-archive/README.md).
 
 The tests start private PostgreSQL instances on Unix sockets. The schema test
 uses text domains to exercise the migrator without installing pgton. It tests

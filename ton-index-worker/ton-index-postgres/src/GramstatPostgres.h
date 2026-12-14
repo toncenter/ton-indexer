@@ -1,14 +1,14 @@
 #pragma once
 
-#include <pqxx/pqxx>
+#include "PostgresBatch.h"
 
 #include "InsertManagerBase.h"
 
 namespace gramstat::postgres {
 
 void ensure_schema(pqxx::work& txn);
-void insert_deployments(pqxx::work& txn, const std::vector<InsertTaskStruct>& tasks);
-void insert_account_deltas(pqxx::work& txn, const std::vector<InsertTaskStruct>& tasks);
+void insert_deployments(PostgresTableTarget txn, const std::vector<InsertTaskStruct>& tasks);
+void insert_account_deltas(PostgresTableTarget txn, const std::vector<InsertTaskStruct>& tasks);
 
 // For bounded backfill and standby acknowledgement, a legacy blocks row alone
 // does not prove that the requested Gramstat metrics were written.

@@ -434,13 +434,14 @@ int main(int argc, char *argv[]) {
   });
 
   // insert manager settings
-  p.add_checked_option('\0', "max-insert-actors", "Number of parallel insert actors (default: 3)", [&](td::Slice fname) { 
+  p.add_checked_option('\0', "max-insert-actors", "Number of parallel insert actors (default: 12)", [&](td::Slice fname) {
     int v;
     try {
       v = std::stoi(fname.str());
     } catch (...) {
       return td::Status::Error(ton::ErrorCode::error, "bad value for --max-insert-actors: not a number");
     }
+    if (v <= 0) return td::Status::Error("Expected a positive --max-insert-actors");
     max_insert_actors = v;
     return td::Status::OK();
   });
@@ -668,6 +669,14 @@ int main(int argc, char *argv[]) {
     LOG(ERROR) << "--pg-manage-partitions cannot be used with bounded archive indexing (--from and --to)";
     std::_Exit(2);
   }
+  std::optional<InsertManagerPostgres::ArchiveRange> archive;
+  if (bounded_archive_range) {
+    if (!no_leader || enable_classifier || kvrocks_config.enabled || pg_no_copy) {
+      LOG(ERROR) << "Cold archive indexing requires --no-leader and COPY, without Kvrocks or --enable-classifier";
+      return 2;
+    }
+    archive = InsertManagerPostgres::ArchiveRange{from_seqno, to_seqno, force_index};
+  }
   if (bounded_archive_range && !db_event_fifo_path.empty()) {
     LOG(WARNING) << "--db-event-fifo is ignored with bounded archive indexing (--from and --to)";
     db_event_fifo_path.clear();
@@ -704,7 +713,7 @@ int main(int argc, char *argv[]) {
   td::actor::Scheduler scheduler({td::actor::Scheduler::NodeInfo{threads, io_workers}});
   if (!mch_task_mode) scheduler.run_in_context([&] {
     insert_manager_ = td::actor::create_actor<InsertManagerPostgres>(
-        "insertmanager", credential, kvrocks_config, partition_config, no_leader, bounded_archive_range,
+        "insertmanager", credential, kvrocks_config, partition_config, no_leader, archive,
         kvrocks_skip_current_tables, pg_no_copy, failover_baseline, gramstat);
   });
   scheduler.run_in_context([&] { parse_manager_ = td::actor::create_actor<ParseManager>("parsemanager"); });

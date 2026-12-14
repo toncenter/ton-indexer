@@ -1,5 +1,6 @@
 """Exercise PgConnectionActor using a temporary server or an explicit scratch DB."""
 import asyncio
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import shlex
@@ -109,16 +110,8 @@ async def suite(binary, env):
         await run(binary, "blocked-connect", dict(env, PGSERVICE="actor_test", PGSERVICEFILE=str(service_file)))
 
 
-def main():
-    if len(sys.argv) == 3 and sys.argv[2] == "--scratch-db":
-        for key in ("PGHOST", "PGUSER", "PGDATABASE"):
-            if not os.environ.get(key):
-                raise ValueError(f"{key} must identify a scratch database")
-        asyncio.run(suite(sys.argv[1], os.environ.copy()))
-        return 0
-    if os.geteuid() == 0:
-        return 77
-    binary, initdb, pg_ctl = sys.argv[1:]
+@contextmanager
+def temporary_server(initdb, pg_ctl):
     with tempfile.TemporaryDirectory(prefix="pg-actor-db-") as root:
         data = Path(root, "data")
         env = {k: v for k, v in os.environ.items() if not k.startswith("PG")}
@@ -129,9 +122,23 @@ def main():
         subprocess.run([pg_ctl, "-D", data, "-l", Path(root, "postgres.log"), "-o", options,
                         "-w", "start"], check=True, env=env)
         try:
-            asyncio.run(suite(binary, env))
+            yield env
         finally:
             subprocess.run([pg_ctl, "-D", data, "-m", "immediate", "-w", "stop"], check=True, env=env)
+
+
+def main():
+    if len(sys.argv) == 3 and sys.argv[2] == "--scratch-db":
+        for key in ("PGHOST", "PGUSER", "PGDATABASE"):
+            if not os.environ.get(key):
+                raise ValueError(f"{key} must identify a scratch database")
+        asyncio.run(suite(sys.argv[1], os.environ.copy()))
+        return 0
+    if os.geteuid() == 0:
+        return 77
+    binary, initdb, pg_ctl = sys.argv[1:]
+    with temporary_server(initdb, pg_ctl) as env:
+        asyncio.run(suite(binary, env))
     return 0
 
 

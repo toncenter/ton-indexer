@@ -4,6 +4,7 @@
 #include <queue>
 #include <utility>
 #include <cstdint>
+#include "ArchiveWriter.h"
 #include "FailoverBaseline.h"
 #include "InsertManagerBase.h"
 #include "KvrocksClient.h"
@@ -13,6 +14,11 @@ class InsertBatchPostgres;
 
 class InsertManagerPostgres: public InsertManagerBase {
 public:
+  struct ArchiveRange {
+    std::uint32_t first, last;
+    bool force;
+  };
+
   struct Credential {
     std::string host = "127.0.0.1";
     int port = 5432;
@@ -35,7 +41,9 @@ private:
   std::int32_t latest_states_prepare_parallelism_{4};
   std::int32_t latest_states_prepare_chunk_size_{128};
   bool no_leader_{false};
-  bool disable_progress_advance_{false};
+  std::optional<ArchiveRange> archive_;
+  std::vector<td::actor::ActorOwn<ArchiveWriter>> idle_writers_;
+  void archive_finished(td::actor::ActorOwn<ArchiveWriter> writer, td::Promise<InsertResult> done);
   bool kvrocks_skip_current_tables_{false};
   bool pg_no_copy_{false};
   bool collect_gramstat_{false};
@@ -43,12 +51,12 @@ private:
   std::optional<std::int64_t> ensure_kvrocks_progress_initialized(std::int64_t pg_finalized_seqno);
 public:
   InsertManagerPostgres(Credential credential, KvrocksConfig kvrocks_config = {}, PartitionManagerConfig partition_config = {},
-                        bool no_leader = false, bool disable_progress_advance = false,
+                        bool no_leader = false, std::optional<ArchiveRange> archive = std::nullopt,
                         bool kvrocks_skip_current_tables = false, bool pg_no_copy = false,
                         std::shared_ptr<FailoverBaseline> failover_baseline = nullptr,
                         bool collect_gramstat = false) :
     credential_(credential), kvrocks_config_(std::move(kvrocks_config)), partition_config_(partition_config),
-    no_leader_(no_leader), disable_progress_advance_(disable_progress_advance),
+    no_leader_(no_leader), archive_(archive),
     kvrocks_skip_current_tables_(kvrocks_skip_current_tables), pg_no_copy_(pg_no_copy),
     collect_gramstat_(collect_gramstat),
     failover_baseline_(std::move(failover_baseline)) {}

@@ -3,6 +3,7 @@
 #include <map>
 #include <vector>
 #include "IndexData.h"
+#include "PostgresBatch.h"
 
 namespace pqxx
 {
@@ -140,9 +141,10 @@ template<> struct string_traits<vm::CellHash>
 
 class PopulateTableStream {
 private:
-    pqxx::work& txn_;
+    PostgresTableTarget target_;
+    CopyTextRows rows_;
     std::string table_name_;
-    std::initializer_list<std::string_view> column_names_;
+    std::vector<std::string_view> column_names_;
     int batch_size_;
     bool with_copy_;
     bool is_first_row_{true};
@@ -171,18 +173,18 @@ public:
     };
 
     PopulateTableStream(
-        pqxx::work& txn,
+        PostgresTableTarget target,
         std::string_view table_name,
         std::initializer_list<std::string_view> column_names,
         int batch_size,
         bool with_copy = false)
-        : txn_(txn)
+        : target_(target)
         , table_name_(table_name)
         , column_names_(column_names)
         , batch_size_(batch_size)
         , with_copy_(with_copy)
     {
-        initializeStream();
+        if (!target_.batch()) initializeStream();
     }
 
     void setConflictDoNothing() {
@@ -195,7 +197,8 @@ public:
 
     void setConflictDoUpdate(std::initializer_list<std::string_view> conflict_columns, std::string_view update_condition,
                              std::map<std::string_view, std::string_view> column_overrides = {}) {
-        setConflictDoUpdate(conflict_columns, column_names_, update_condition, std::move(column_overrides));
+        setConflictUpdateTarget("(" + pqxx::separated_list(", ", conflict_columns) + ")",
+                                column_names_, update_condition, std::move(column_overrides));
     }
 
     void setConflictDoUpdate(std::initializer_list<std::string_view> conflict_columns,
@@ -209,11 +212,13 @@ public:
     void setConflictDoUpdateOnConstraint(std::string_view constraint,
                                          std::initializer_list<std::string_view> update_columns,
                                          std::string_view update_condition) {
-        setConflictUpdateTarget("ON CONSTRAINT " + txn_.quote_name(constraint), update_columns, update_condition, {});
+        const auto name = target_.batch() ? std::string(constraint) : target_.transaction().quote_name(constraint);
+        setConflictUpdateTarget("ON CONSTRAINT " + name, update_columns, update_condition, {});
     }
 
 private:
-    void setConflictUpdateTarget(std::string conflict_target, std::initializer_list<std::string_view> update_columns,
+    template <class Columns>
+    void setConflictUpdateTarget(std::string conflict_target, const Columns& update_columns,
                                  std::string_view update_condition,
                                  std::map<std::string_view, std::string_view> column_overrides) {
         if (with_copy_) {
@@ -273,7 +278,7 @@ private:
 
     void initializeStream() {
         if (with_copy_) {
-            copy_stream_.emplace(pqxx::stream_to::table(txn_, {table_name_}, column_names_));
+            copy_stream_.emplace(pqxx::stream_to::table(target_.transaction(), {table_name_}, column_names_));
             return;
         }
 
@@ -298,6 +303,10 @@ public:
       if (std::tuple_size<decltype(row)>::value != column_names_.size()) {
         throw std::runtime_error("row size doesn't match column names size");
       }
+      if (target_.batch()) {
+        rows_.write(row);
+        return;
+      }
       if (with_copy_) {
         copy_stream_->write_row(row);
         return;
@@ -315,7 +324,7 @@ public:
       insert_stream_ << "(";
       bool first = true;
       std::apply([&](const auto&... args) {
-        ((insert_stream_ << (first ? "" : ",") << txn_.quote(args), first = false), ...);
+        ((insert_stream_ << (first ? "" : ",") << target_.transaction().quote(args), first = false), ...);
       }, row);
       insert_stream_ << ")";
     }
@@ -340,6 +349,10 @@ public:
     }
 
     void finish() {
+      if (auto* batch = target_.batch()) {
+        batch->append(table_name_, pqxx::separated_list(", ", column_names_), conflict_clause_, rows_.take());
+        return;
+      }
       if (with_copy_) {
         copy_stream_->complete();
         return;
@@ -348,7 +361,7 @@ public:
         return;
       }
 
-      txn_.exec0(get_str());
+      target_.transaction().exec0(get_str());
     }
 };
 

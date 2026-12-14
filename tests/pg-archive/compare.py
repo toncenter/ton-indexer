@@ -1,0 +1,106 @@
+"""Compare two isolated archive loads of exactly the reference interval."""
+import base64
+from collections import Counter
+from hashlib import sha256
+import json
+import os
+import subprocess
+
+EMPTY = base64.b64encode(sha256(b"\x00\x00").digest()).decode()
+REFERENCE = (os.environ["REFERENCE_DB"], os.environ["REFERENCE_PORT"])
+COLD = (os.environ["PGDATABASE"], os.environ["PGPORT"])
+
+
+def query(db, sql):
+    result = subprocess.run(["psql", "-XAtq", "-v", "ON_ERROR_STOP=1", "-d", db[0], "-p", db[1],
+                             "-c", sql], check=True, capture_output=True, text=True)
+    return result.stdout.splitlines()
+
+
+def read(db, table):
+    return [json.loads(line) for line in query(db, f"SELECT to_jsonb(t) FROM {table} t")]
+
+
+def compare(table, left, right):
+    def rows(values):
+        return Counter(json.dumps(v, sort_keys=True) for v in values)
+
+    old, new = rows(left), rows(right)
+    if old != new:
+        raise AssertionError(f"{table}: missing {sum((old-new).values())}, extra {sum((new-old).values())}"
+                             f"\n{next(iter(old-new), '')[:500]}\n{next(iter(new-old), '')[:500]}")
+    print(table, len(right))
+
+
+def check_states(transactions):
+    # v1.3 stored one post-state per changed account per shard-block. Check
+    # both sides whenever their hash exists there, including earlier blocks.
+    states = {row["hash"]: row for row in read(REFERENCE, "account_states")}
+    names = ("balance", "balance_extra_currencies", "status", "frozen_hash", "data_hash", "code_hash")
+    missing = {"before": Counter(), "after": Counter()}
+    hits = Counter()
+    observed = set()
+    for tx in transactions:
+        for side in missing:
+            h = tx[f"account_state_hash_{side}"]
+            values = {k: tx.pop(f"account_state_{k}_{side}") for k in names}
+            assert h
+            if h in states:
+                ref = states[h]
+                assert tx["account"] == ref["account"]
+                assert values == {k: ref["account_status" if k == "status" else k] for k in names}, h
+                observed.add(h)
+                hits[side] += 1
+            if values["status"] is None:
+                assert all(value is None for value in values.values())
+                key = (tx["account"], tx["block_shard"], tx["block_seqno"], h,
+                       tx["prev_trans_lt"] if side == "before" else tx["lt"])
+                missing[side][key] += 1
+            else:
+                assert values["balance"] is not None and values["balance_extra_currencies"] is not None
+                assert values["status"] == tx["orig_status" if side == "before" else "end_status"]
+    assert observed == states.keys()
+    assert missing["before"] == missing["after"]
+    print("state matches", dict(hits), "missing intermediate pairs", sum(missing["before"].values()))
+
+
+def main():
+    for table in ("blocks", "shard_state", "transactions", "messages", "message_contents", "traces",
+                  "jetton_transfers", "jetton_burns", "nft_transfers", "jetton_wallet_states", "nft_item_states",
+                  "nominator_pool_events", "nominator_pool_validator_events", "validator_events",
+                  "validator_elections", "validator_election_participants", "validator_cycles",
+                  "validator_cycle_members", "validator_complaints", "validator_round_results", "pq_key_publications"):
+        left, right = read(REFERENCE, table), read(COLD, table)
+        if table == "blocks":
+            seqnos = sorted(b["seqno"] for b in right if b["workchain"] == -1)
+            assert seqnos == list(range(int(os.environ["A"]), int(os.environ["B"]) + 1))
+        elif table == "transactions":
+            # In v1.3 most pre-states predate the interval. Compare these
+            # new fields against a separate cold run as well.
+            if control := os.environ.get("COLD_CONTROL_DB"):
+                compare("all transaction fields", read((control, COLD[1]), table), right)
+            check_states(right)
+        elif table == "traces":
+            left = [t for t in left if t.pop("state") == "complete"]
+            for t in left:
+                t["tx_count"], t["msg_count"] = t.pop("nodes_"), t.pop("edges_")
+                t.pop("pending_edges_")
+                t.pop("classification_state")
+        elif table == "messages":
+            hashes = {m[k] for m in right for k in ("body_hash", "init_state_hash") if m[k]}
+            print("init_state references", sum(m["init_state_hash"] is not None for m in right))
+        elif table == "message_contents":
+            left = [r for r in left if r["hash"] != EMPTY]
+            assert {r["hash"] for r in right} == hashes - {EMPTY}
+        compare(table, left, right)
+    for table in ("_ton_indexer_progress", "_blocks_classified", "actions", "action_accounts"):
+        assert not read(COLD, table), table
+    assert query(COLD, "SELECT leader_worker_id FROM _ton_indexer_leader") == ["none"]
+    defaults = query(COLD, "SELECT oid::regclass FROM pg_class WHERE relispartition "
+                           "AND relname LIKE '%_default' AND relkind='r'")
+    for name in defaults:
+        assert query(COLD, f"SELECT count(*) FROM {name}") == ["0"], name
+
+
+if __name__ == "__main__":
+    main()

@@ -13,6 +13,19 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_options(test-pg-connection-actor PRIVATE "LINKER:--wrap=PQfreemem")
 endif()
 
+add_library(archive-history STATIC
+    src/ArchiveWriter.cpp
+    src/HistoryRows.cpp
+    src/GramstatPostgres.cpp
+    src/TokenStatesPostgres.cpp
+    src/ValidatorRoundResultsPostgres.cpp
+)
+target_include_directories(archive-history PUBLIC src)
+target_link_libraries(archive-history PUBLIC tondb-scanner pqxx pg-connection-actor)
+
+add_executable(test-archive-history EXCLUDE_FROM_ALL test/ArchiveHistoryTest.cpp)
+target_link_libraries(test-archive-history PRIVATE archive-history)
+
 add_executable(ton-index-postgres
     src/main.cpp
     src/FailoverWatchdog.cpp
@@ -22,9 +35,6 @@ add_executable(ton-index-postgres
     src/KvrocksClient.cpp
     src/KvrocksProgress.cpp
     src/PartitionManagerPostgres.cpp
-    src/GramstatPostgres.cpp
-    src/TokenStatesPostgres.cpp
-    src/ValidatorRoundResultsPostgres.cpp
 )
 
 target_include_directories(ton-index-postgres
@@ -33,6 +43,7 @@ target_include_directories(ton-index-postgres
 target_compile_features(ton-index-postgres PRIVATE cxx_std_20)
 target_link_libraries(
     ton-index-postgres
+    archive-history
     index-engine-core
     tondb-scanner
     ton-kvrocks-state
@@ -78,6 +89,7 @@ add_executable(test-gramstat-postgres EXCLUDE_FROM_ALL test/total_supply.cpp src
 target_include_directories(test-gramstat-postgres PRIVATE src)
 target_link_libraries(test-gramstat-postgres PRIVATE tondb-scanner pqxx)
 add_dependencies(test-gramstat-postgres ton-index-postgres-migrate)
+add_dependencies(test-archive-history ton-index-postgres-migrate)
 
 find_package(Python3 COMPONENTS Interpreter QUIET)
 find_program(GRAMSTAT_PG_CONFIG pg_config)
@@ -95,5 +107,9 @@ if (Python3_Interpreter_FOUND AND GRAMSTAT_INITDB AND GRAMSTAT_PG_CTL)
     add_test(NAME pg_connection_actor COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/test/pg_connection_actor.py
         $<TARGET_FILE:test-pg-connection-actor> ${GRAMSTAT_INITDB} ${GRAMSTAT_PG_CTL})
-    set_tests_properties(gramstat_postgres pg_connection_actor PROPERTIES SKIP_RETURN_CODE 77)
+    add_test(NAME archive_history COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test/archive_history.py
+        $<TARGET_FILE:test-archive-history> ${GRAMSTAT_INITDB} ${GRAMSTAT_PG_CTL}
+        $<TARGET_FILE:ton-index-postgres-migrate>)
+    set_tests_properties(gramstat_postgres pg_connection_actor archive_history PROPERTIES SKIP_RETURN_CODE 77)
 endif()

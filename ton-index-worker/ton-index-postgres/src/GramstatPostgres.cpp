@@ -11,7 +11,7 @@ void ensure_schema(pqxx::work& txn) {
     txn.exec0(SCHEMA_SQL);
 }
 
-void insert_deployments(pqxx::work& txn, const std::vector<InsertTaskStruct>& tasks) {
+void insert_deployments(PostgresTableTarget txn, const std::vector<InsertTaskStruct>& tasks) {
     std::initializer_list<std::string_view> columns = {
         "mc_seqno", "gen_utime", "account", "lt", "tx_hash", "init_code_hash", "out_msgs_count"};
     PopulateTableStream stream(txn, "gramstat.deployments", columns, 1000);
@@ -33,7 +33,7 @@ void insert_deployments(pqxx::work& txn, const std::vector<InsertTaskStruct>& ta
     stream.finish();
 }
 
-void insert_account_deltas(pqxx::work& txn, const std::vector<InsertTaskStruct>& tasks) {
+void insert_account_deltas(PostgresTableTarget txn, const std::vector<InsertTaskStruct>& tasks) {
     std::initializer_list<std::string_view> columns = {
         "mc_seqno", "gen_utime", "delta_uninit", "delta_active", "delta_frozen"};
     PopulateTableStream stream(txn, "gramstat.account_deltas", columns, 1000);

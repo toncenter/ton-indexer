@@ -1,7 +1,7 @@
 #include "ValidatorRoundResultsPostgres.h"
 #include "postgresql_tools.h"
 
-void elector::postgres::insert_round_results(pqxx::work& txn, const std::vector<InsertTaskStruct>& tasks) {
+void elector::postgres::insert_round_results(PostgresTableTarget txn, const std::vector<InsertTaskStruct>& tasks) {
   // No FK to validator_cycles: blocks and therefore their batches can finish out of order.
   std::map<uint32_t, const schema::ValidatorRoundResult*> rows;
   for (const auto& task : tasks) {

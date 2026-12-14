@@ -5,7 +5,7 @@
 namespace {
 
 template<class Row, class Payload>
-void insert_history(pqxx::work& txn, const std::vector<InsertTaskStruct>& tasks,
+void insert_history(PostgresTableTarget txn, const std::vector<InsertTaskStruct>& tasks,
                     const char* table, const char* payload_column,
                     std::optional<std::vector<Row>> ParsedBlock::* member, Payload&& payload) {
     std::initializer_list<std::string_view> columns = {
@@ -22,12 +22,12 @@ void insert_history(pqxx::work& txn, const std::vector<InsertTaskStruct>& tasks,
 
 }  // namespace
 
-void jetton_history::postgres::insert_states(pqxx::work& txn, const std::vector<InsertTaskStruct>& tasks) {
+void jetton_history::postgres::insert_states(PostgresTableTarget txn, const std::vector<InsertTaskStruct>& tasks) {
     insert_history(txn, tasks, "public.jetton_wallet_states", "balance", &ParsedBlock::jetton_wallet_states_,
         [](const schema::JettonWalletState& row) { return row.balance; });
 }
 
-void nft_history::postgres::insert_states(pqxx::work& txn, const std::vector<InsertTaskStruct>& tasks) {
+void nft_history::postgres::insert_states(PostgresTableTarget txn, const std::vector<InsertTaskStruct>& tasks) {
     insert_history(txn, tasks, "public.nft_item_states", "owner", &ParsedBlock::nft_item_states_,
         [](const schema::NFTItemState& row) { return row.owner; });
 }
