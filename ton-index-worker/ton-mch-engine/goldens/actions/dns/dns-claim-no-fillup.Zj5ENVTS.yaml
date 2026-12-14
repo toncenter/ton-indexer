@@ -34,3 +34,33 @@ actions:
     start_utime: 1796301069
     end_utime: 1796301069
     mc_seqno_end: 109419570
+  - type: dns_purchase
+    matcher: dns_claim
+    anchor: dns_claim@120718724000011
+    id: uUUeuJSurm5UAuJIqqci5WwTnSDgqmIT7FAGdKmC2MM=
+    success: true
+    source: null
+    source_secondary: null
+    destination: 0:201934596C24402BAA237B7E10C536B9548F8242EC4B7ECF8A071E418EFFE671
+    destination_secondary: null
+    asset: 0:B774D95EB20543F186C06B371AB88AD704F7E256130CAF96189368A7D0CB6CCF
+    asset_secondary: 0:AC0A9CCE9535761D695ED5E5BFECB1EF5D3D4B0FCF6E41780C485CB4BBED84B4
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: null
+    opcode: null
+    data:
+      nft_index: 29436145807915076270064317667432035812838330982962357137004147851562290511872
+      price: 997201731
+    tx_hashes:
+      - Zj5ENVTS1UB57ixoWk5SzPOXqAxUJQ9SyHMUGf6sLEY=
+      - et41BbL9Ig7tGfDM+kWcNCQPiDzmtW52PZP03+bHYAE=
+    accounts:
+      - 0:201934596C24402BAA237B7E10C536B9548F8242EC4B7ECF8A071E418EFFE671
+      - 0:AC0A9CCE9535761D695ED5E5BFECB1EF5D3D4B0FCF6E41780C485CB4BBED84B4
+    start_lt: 120718724000011
+    end_lt: 120718724000012
+    start_utime: 1796301069
+    end_utime: 1796301069
+    mc_seqno_end: 109419570

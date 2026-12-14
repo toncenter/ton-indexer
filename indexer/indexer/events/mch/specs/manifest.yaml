@@ -179,5 +179,8 @@ order:
 
   - create_pq_keys
 
+  # A DNS claim wraps the action that triggered it, after every consumer of that action.
+  - dns_claim
+
   # Claim only change-key calls left by every other matcher.
   - change_wallet_key

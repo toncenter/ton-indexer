@@ -25,6 +25,7 @@ ClassifyRun classify(
     const MchEnginePrep &prep, const std::string &trace_id,
     const std::vector<schema::Transaction> &txs,
     const TieredLookupSource::InterfaceMap &interfaces,
-    const AllShardStates *shard_states, std::shared_ptr<block::ConfigInfo> config);
+    const AllShardStates *shard_states, std::shared_ptr<block::ConfigInfo> config,
+    CelldbTier2Lookup::StateSource state_source = {});
 
 }  // namespace mch

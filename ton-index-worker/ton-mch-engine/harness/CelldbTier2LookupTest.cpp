@@ -620,6 +620,46 @@ void test_lookup_kind_registry() {
               init_price != nullptr && init_price->num->to_dec_string() == "500000000" &&
               fee_bps != nullptr && fee_bps->num->to_dec_string() == "200");
   }
+  {
+    const auto *row = lookup_kind("dns_item_state");
+    check("registry/dns_item_state_tier2_only", row != nullptr && !row->tier1);
+    vm::CellBuilder auction;
+    store_addr(auction, addr_of('1'));
+    block::tlb::t_Grams.store_integer_ref(auction, td::make_refint(4886683878));
+    auction.store_long(1736670309, 64);
+    vm::CellBuilder data;
+    data.store_zeroes(256);
+    store_addr(data, addr_of('C'));
+    store_addr_none(data);
+    data.store_ref(vm::CellBuilder().finalize());
+    data.store_ref(vm::CellBuilder().finalize());
+    data.store_maybe_ref(auction.finalize());
+    data.store_long(1736666709, 64);
+    auto data_cell = data.finalize();
+    td::Bits256 before;
+    before.as_slice().fill('H');
+    Fixture df;
+    auto dt = df.make();
+    int state_reads = 0;
+    dt.set_state_source([&](const td::Bits256 &hash) -> td::Result<schema::AccountState> {
+      state_reads++;
+      if (hash != before) return td::Status::Error("state not in the cell DB");
+      return account_with_data(addr_of('D'), data_cell);
+    });
+    const std::string key = td::base64_encode(before.as_slice());
+    Value res = dt.fetch("dns_item_state", {Value::make_str(key)});
+    Value again = dt.fetch("dns_item_state", {Value::make_str(key)});
+    td::Bits256 other;
+    other.as_slice().fill('O');
+    Value miss = dt.fetch("dns_item_state", {Value::make_str(td::base64_encode(other.as_slice()))});
+    const Value *bidder = res.field("max_bid_address");
+    const Value *bid = res.field("max_bid_amount");
+    const Value *owner = res.field("owner_address");
+    check("registry/dns_item_state_by_state_hash",
+          state_reads == 2 && df.reads == 0 && bidder != nullptr && bidder->str == raw_of('1') &&
+              bid != nullptr && bid->num->to_dec_string() == "4886683878" && owner != nullptr &&
+              owner->is_null() && !again.is_null() && miss.is_null());
+  }
 }
 
 void test_telemint_detector() {

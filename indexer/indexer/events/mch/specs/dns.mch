@@ -1,4 +1,6 @@
 # Matches TON DNS first bids, purchases, record changes, renewals, deletions, content edits, and balance releases.
+# Any message other than op 0 after the auction end hands the item to the highest bidder; the item state
+# the transaction starts from holds that bidder and bid.
 import "lib/common.mch"
 import "lib/opcodes.mch"
 
@@ -36,13 +38,16 @@ matcher dns_purchase {
     let buyer = purchase_parent.msg.source ?? addr_none()
     let nft = lookup nft_item(anchor.msg.source)
     reject when not is_dns_item(nft)
+    # State lookup miss keeps the sender as buyer and the fill-up value, which the item balance caps, as price.
+    let auction = lookup dns_item_state(purchase_parent.msg.transaction.state_hash_before)
+    let winner = account(auction.max_bid_address) if auction != null else null
     failed when tx_failed(purchase_parent)
     out {
         nft_address:              anchor.msg.source
         collection_address:       account(nft.collection_address)
         nft_index:                nft.index
         prev_owner:               null
-        new_owner:                buyer
+        new_owner:                winner ?? buyer
         query_id:                 anchor.body.query_id
         forward_amount:           null
         response_destination:     null
@@ -52,7 +57,48 @@ matcher dns_purchase {
         payout_comment_encrypted: null
         payout_comment_encoded:   null
         payout_comment:           null
-        price:                    amount(anchor.msg.value)
+        price:                    amount(auction.max_bid_amount) if winner != null else amount(anchor.msg.value)
+        real_prev_owner:          null
+        marketplace_address:      null
+    }
+}
+
+matcher dns_claim {
+    produces dns_claim
+
+    xor {
+        btype change_dns @carrier
+        btype renew_dns @carrier
+        btype delete_dns @carrier
+        btype dns_edit_content @carrier
+        btype dns_release @carrier
+        btype nft_transfer @carrier
+        btype nft_discovery @carrier
+    }
+
+    let tx = carrier.msg.transaction
+    # A claim with an AuctionFillUp message is dns_purchase, anchored on that message.
+    reject when tx_failed(carrier) or any(out_messages(carrier) as m => m.opcode == 0x370fec51)
+    let nft = lookup nft_item(carrier.msg.destination)
+    reject when not is_dns_item(nft)
+    require auction = lookup dns_item_state(tx.state_hash_before)
+    reject when auction.max_bid_address == null or tx.now <= auction.auction_end_time
+    out {
+        nft_address:              carrier.msg.destination
+        collection_address:       account(nft.collection_address)
+        nft_index:                nft.index
+        prev_owner:               null
+        new_owner:                account(auction.max_bid_address)
+        query_id:                 null
+        forward_amount:           null
+        response_destination:     null
+        custom_payload:           null
+        forward_payload:          null
+        payout_amount:            null
+        payout_comment_encrypted: null
+        payout_comment_encoded:   null
+        payout_comment:           null
+        price:                    amount(auction.max_bid_amount)
         real_prev_owner:          null
         marketplace_address:      null
     }
@@ -119,6 +165,9 @@ matcher dns_release {
 
     let nft = lookup nft_item(anchor.msg.destination)
     reject when not is_dns_item(nft)
+    # A release with an unclaimed auction first hands the item to the highest bidder.
+    let before = lookup dns_item_state(anchor.msg.transaction.state_hash_before) if payout == null else null
+    let owner = account(before.max_bid_address ?? before.owner_address) if before != null else null
     failed when any_failed(anchor)
     out {
         query_id:      anchor.body.query_id
@@ -127,7 +176,7 @@ matcher dns_release {
         nft_index:     nft.index
         source:        anchor.msg.source
         value:         amount(anchor.msg.value)
-        prev_owner:    payout.msg.destination if payout != null else null
+        prev_owner:    payout.msg.destination if payout != null else owner
         payout_amount: amount(payout.msg.value) if payout != null else null
     }
 }

@@ -65,12 +65,14 @@ ClassifyRun classify(
     const MchEnginePrep &prep, const std::string &trace_id,
     const std::vector<schema::Transaction> &txs,
     const TieredLookupSource::InterfaceMap &interfaces,
-    const AllShardStates *shard_states, std::shared_ptr<block::ConfigInfo> config) {
+    const AllShardStates *shard_states, std::shared_ptr<block::ConfigInfo> config,
+    CelldbTier2Lookup::StateSource state_source) {
   const std::optional<std::int32_t> network_global_id =
       config ? std::optional<std::int32_t>(config->get_global_blockchain_id()) : std::nullopt;
   TieredLookupSource::StableAddressSet status_stable_accounts =
       compute_status_stable_accounts(txs);
   CelldbTier2Lookup tier2(shard_states, std::move(config));
+  tier2.set_state_source(std::move(state_source));
   TieredLookupSource::Tier2Hook hook;
   if (shard_states != nullptr) {
     hook = [&tier2](const std::string &kind, const std::vector<Value> &args) {
