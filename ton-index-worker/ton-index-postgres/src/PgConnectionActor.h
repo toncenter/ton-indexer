@@ -43,6 +43,7 @@ enum Error {
   Timeout,
   SqlError,
   CommitUnknown,
+  OutcomeUnknown,  // Statement outcome is unknown, including a server-reported SQLSTATE 40003.
 };
 
 class Connector;
@@ -51,19 +52,20 @@ class Connector;
 // Use the dedicated request kinds for transaction control and COPY FROM STDIN.
 class PgConnectionActor final : public td::actor::Actor, private td::ObserverBase {
  public:
-  explicit PgConnectionActor(std::string conninfo, double connect_timeout = 5);
+  explicit PgConnectionActor(std::string conninfo, double connect_timeout = 5, double transaction_idle_timeout = 60);
   void execute(Request request, td::Promise<Reply> promise);
 
  private:
   friend class Connector;
-  enum class Phase { Idle, Starting, Connecting, Query, Copy, FinishingCopy };
+  enum class Phase { Connecting, Query, Copy, FinishingCopy };
   struct Operation {
     Request request;
     td::Promise<Reply> promise;
     Reply reply;
+    Phase phase = Phase::Connecting;
     std::size_t chunk = 0;
     std::size_t offset = 0;
-    bool commit_sent = false;
+    bool may_have_committed = false;
     td::Timestamp deadline;
   };
 
@@ -72,7 +74,7 @@ class PgConnectionActor final : public td::actor::Actor, private td::ObserverBas
   void notify() override;
   void loop() override;
   void alarm() override;
-  void connect_step(std::uint64_t attempt, Connection connection, PostgresPollingStatusType status);
+  void connect_step(Connection connection, PostgresPollingStatusType status);
   bool subscribe(td::PollFlags flags);
   void unsubscribe();
   void send_query();
@@ -85,12 +87,12 @@ class PgConnectionActor final : public td::actor::Actor, private td::ObserverBas
 
   const std::string conninfo_;
   const double connect_timeout_;
+  const double transaction_idle_timeout_;
   td::actor::ActorId<PgConnectionActor> self_;
   Connection connection_{nullptr, PQfinish};
   td::PollableFdInfo socket_;
-  Phase phase_ = Phase::Idle;
   std::optional<Operation> op_;
-  std::uint64_t attempt_ = 0;
+  bool connector_running_ = false;
   std::uint64_t next_transaction_ = 0;
   std::uint64_t transaction_ = 0;
 };

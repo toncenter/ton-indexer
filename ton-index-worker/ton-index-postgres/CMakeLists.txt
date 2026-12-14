@@ -8,6 +8,10 @@ target_link_libraries(pg-connection-actor PUBLIC tdactor tdutils PostgreSQL::Pos
 
 add_executable(test-pg-connection-actor test/PgConnectionActorTest.cpp)
 target_link_libraries(test-pg-connection-actor PRIVATE pg-connection-actor)
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # Count notifications released by the actor without depending on allocator/RSS behavior.
+    target_link_options(test-pg-connection-actor PRIVATE "LINKER:--wrap=PQfreemem")
+endif()
 
 add_executable(ton-index-postgres
     src/main.cpp

@@ -1,8 +1,10 @@
 #include "PgConnectionActor.h"
 
 #include <fcntl.h>
+#include <poll.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <string_view>
 
@@ -14,10 +16,10 @@ using Kind = Request::Kind;
 // owns the subscription, deadline and all subsequent query I/O.
 class Connector final : public td::actor::Actor {
  public:
-  Connector(td::actor::ActorId<PgConnectionActor> target, std::uint64_t attempt, std::string conninfo)
-      : target_(target), attempt_(attempt), conninfo_(std::move(conninfo)) {}
-  Connector(td::actor::ActorId<PgConnectionActor> target, std::uint64_t attempt, Connection connection)
-      : target_(target), attempt_(attempt), connection_(std::move(connection)) {}
+  Connector(td::actor::ActorId<PgConnectionActor> target, std::string conninfo)
+      : target_(target), conninfo_(std::move(conninfo)) {}
+  Connector(td::actor::ActorId<PgConnectionActor> target, Connection connection)
+      : target_(target), connection_(std::move(connection)) {}
 
  private:
   void start_up() override {
@@ -27,29 +29,36 @@ class Connector final : public td::actor::Actor {
     } else {
       connection_.reset(PQconnectStart(conninfo_.c_str()));
     }
-    td::actor::send_closure(target_, &PgConnectionActor::connect_step, attempt_, std::move(connection_), status);
+    td::actor::send_closure(target_, &PgConnectionActor::connect_step, std::move(connection_), status);
     stop();
   }
 
   td::actor::ActorId<PgConnectionActor> target_;
-  std::uint64_t attempt_;
   std::string conninfo_;
   Connection connection_{nullptr, PQfinish};
 };
 
-PgConnectionActor::PgConnectionActor(std::string conninfo, double connect_timeout)
-    : conninfo_(std::move(conninfo)), connect_timeout_(connect_timeout) {}
+PgConnectionActor::PgConnectionActor(std::string conninfo, double connect_timeout, double transaction_idle_timeout)
+    : conninfo_(std::move(conninfo)), connect_timeout_(connect_timeout),
+      transaction_idle_timeout_(transaction_idle_timeout) {}
 
 void PgConnectionActor::start_up() {
   self_ = actor_id(this);
 }
 
 void PgConnectionActor::execute(Request request, td::Promise<Reply> promise) {
-  if (!std::isfinite(connect_timeout_) || connect_timeout_ <= 0) {
-    return promise.set_error(td::Status::Error(InvalidRequest, "Invalid PostgreSQL connection timeout"));
+  if (!std::isfinite(connect_timeout_) || connect_timeout_ <= 0 ||
+      !std::isfinite(transaction_idle_timeout_) || transaction_idle_timeout_ <= 0) {
+    return promise.set_error(td::Status::Error(InvalidRequest, "Invalid PostgreSQL actor timeout"));
   }
-  if (op_ || request.transaction != transaction_ || (transaction_ && request.kind == Kind::Begin)) {
-    return promise.set_error(td::Status::Error(Busy, "Connection busy or invalid transaction lease"));
+  if (transaction_ && !op_ && get_alarm_timestamp().is_in_past()) {
+    disconnect();
+  }
+  if (request.transaction && request.transaction != transaction_) {
+    return promise.set_error(td::Status::Error(InvalidRequest, "PostgreSQL transaction lease is no longer valid"));
+  }
+  if (op_ || connector_running_ || (transaction_ && (!request.transaction || request.kind == Kind::Begin))) {
+    return promise.set_error(td::Status::Error(Busy, "PostgreSQL connection busy"));
   }
   const bool control = request.kind != Kind::Query && request.kind != Kind::Copy;
   if ((request.kind == Kind::Copy) != bool(request.chunks) ||
@@ -70,9 +79,9 @@ void PgConnectionActor::execute(Request request, td::Promise<Reply> promise) {
   if (connection_) {
     return send_query();
   }
-  phase_ = Phase::Starting;
+  connector_running_ = true;
   alarm_timestamp().relax(td::Timestamp::in(connect_timeout_));
-  td::actor::create_actor<Connector>("PgConnector", self_, ++attempt_, conninfo_).release();
+  td::actor::create_actor<Connector>("PgConnector", self_, conninfo_).release();
 }
 
 bool PgConnectionActor::subscribe(td::PollFlags flags) {
@@ -96,9 +105,10 @@ void PgConnectionActor::unsubscribe() {
   }
 }
 
-void PgConnectionActor::connect_step(std::uint64_t attempt, Connection connection, PostgresPollingStatusType status) {
-  if (phase_ != Phase::Starting || attempt != attempt_) {
-    return;  // DNS finished after the deadline.
+void PgConnectionActor::connect_step(Connection connection, PostgresPollingStatusType status) {
+  connector_running_ = false;
+  if (!op_) {
+    return;  // Timed out while libpq was on the CPU worker. Safe to accept another attempt now.
   }
   if (get_alarm_timestamp().is_in_past()) {
     return alarm();
@@ -108,7 +118,6 @@ void PgConnectionActor::connect_step(std::uint64_t attempt, Connection connectio
     return fail(td::Status::Error(ConnectionLost, message));
   }
   connection_ = std::move(connection);
-  phase_ = Phase::Connecting;
   auto* conn = connection_.get();
   switch (status) {
     case PGRES_POLLING_READING:
@@ -136,7 +145,7 @@ void PgConnectionActor::notify() {
 }
 
 void PgConnectionActor::loop() {
-  if (op_ && get_alarm_timestamp().is_in_past()) {
+  if ((op_ || transaction_) && get_alarm_timestamp().is_in_past()) {
     return alarm();
   }
   if (socket_.empty()) {
@@ -144,21 +153,37 @@ void PgConnectionActor::loop() {
   }
   const auto flags = socket_.sync_with_poll();
   socket_.clear_flags(flags);
-  if (phase_ == Phase::Connecting) {
+  if (op_ && op_->phase == Phase::Connecting) {
     if (!flags.empty()) {
       unsubscribe();
-      phase_ = Phase::Starting;
-      td::actor::create_actor<Connector>("PgConnectPoll", self_, attempt_, std::move(connection_)).release();
+      connector_running_ = true;
+      td::actor::create_actor<Connector>("PgConnectPoll", self_, std::move(connection_)).release();
     }
     return;
   }
-  if (flags.can_read() || flags.can_close() || flags.has_pending_error()) {
-    if (!PQconsumeInput(connection_.get())) {
-      return fail(td::Status::Error(ConnectionLost, std::string(PQerrorMessage(connection_.get()))));
-    }
+  // TD reports edges. libpq may read only part of a ready socket. Give it
+  // another turn after each positive readiness check, including a final
+  // nonblocking read for data already buffered by the transport.
+  pollfd input{PQsocket(connection_.get()), POLLIN, 0};
+  int ready = poll(&input, 1, 0);
+  if (ready < 0 && errno != EINTR) {
+    return fail(td::Status::Error(ConnectionLost, "Cannot poll PostgreSQL socket"));
+  }
+  if (!PQconsumeInput(connection_.get())) {
+    return fail(td::Status::Error(ConnectionLost, std::string(PQerrorMessage(connection_.get()))));
   }
   if (op_) {
     drive();
+  }
+  if (connection_) {
+    // This SQL/COPY actor has no notification consumer. Release queued
+    // messages both during queries and while the connection is idle.
+    while (auto* notification = PQnotifies(connection_.get())) {
+      PQfreemem(notification);
+    }
+    if (ready != 0) {
+      yield();
+    }
   }
 }
 
@@ -176,8 +201,10 @@ void PgConnectionActor::send_query() {
   for (const auto& value : request.params) {
     params.push_back(value ? value->c_str() : nullptr);
   }
-  phase_ = Phase::Query;
-  op_->commit_sent = request.kind == Kind::Commit;
+  op_->phase = Phase::Query;
+  // A single SQL statement can write even when its command starts with SELECT.
+  op_->may_have_committed = request.kind == Kind::Commit ||
+      (!transaction_ && (request.kind == Kind::Query || request.kind == Kind::Copy));
   if (!PQsendQueryParams(connection_.get(), sql, static_cast<int>(params.size()), nullptr,
                          params.data(), nullptr, nullptr, 0)) {
     return fail(td::Status::Error(ConnectionLost, std::string(PQerrorMessage(connection_.get()))));
@@ -200,7 +227,7 @@ void PgConnectionActor::drive() {
       ++op_->reply.write_waits;
       return;
     }
-    if (phase_ != Phase::Copy) {
+    if (op_->phase != Phase::Copy) {
       return read_results();
     }
     if (budget == 0 || calls-- == 0) {
@@ -213,6 +240,7 @@ void PgConnectionActor::drive() {
     int accepted;
     if (end) {
       accepted = PQputCopyEnd(conn, nullptr);
+      op.may_have_committed = !transaction_ && accepted != 0;
     } else {
       const auto& chunk = chunks[op.chunk];
       n = std::min({chunk.size() - op.offset, budget, std::size_t{65536}});
@@ -226,7 +254,7 @@ void PgConnectionActor::drive() {
       continue;  // flush, then retry this exact chunk or end marker
     }
     if (end) {
-      phase_ = Phase::FinishingCopy;
+      op.phase = Phase::FinishingCopy;
     } else {
       budget -= n;
       op.offset += n;
@@ -246,12 +274,15 @@ void PgConnectionActor::read_results() {
       return complete();
     }
     const auto status = PQresultStatus(result.get());
-    if (status == PGRES_COPY_IN && op_->request.kind == Kind::Copy && phase_ == Phase::Query) {
-      phase_ = Phase::Copy;
-      return drive();
+    if (status == PGRES_COPY_IN) {
+      op_->may_have_committed = false;  // Disconnect aborts COPY until its end marker is sent.
+      if (op_->request.kind == Kind::Copy && op_->phase == Phase::Query) {
+        op_->phase = Phase::Copy;
+        return drive();
+      }
+      return fail(td::Status::Error(InvalidRequest, "COPY FROM STDIN requires a Copy request"));
     }
-    if (status == PGRES_COPY_IN || status == PGRES_COPY_OUT || status == PGRES_COPY_BOTH ||
-        op_->reply.result) {
+    if (status == PGRES_COPY_OUT || status == PGRES_COPY_BOTH || op_->reply.result) {
       return fail(td::Status::Error(InvalidRequest, "Unexpected PostgreSQL result sequence"));
     }
     op_->reply.result = std::move(result);
@@ -274,26 +305,26 @@ void PgConnectionActor::complete() {
     if (kind == Kind::Commit && state == PQTRANS_IDLE) {
       transaction_ = 0;  // e.g. a deferred constraint failed during COMMIT
     }
-    op_->commit_sent = false;  // explicit server rejection
     auto error = td::Status::Error(SqlError, std::string(PQresultErrorMessage(result)));
-    if ((transaction_ && state == PQTRANS_INERROR) || (!transaction_ && state == PQTRANS_IDLE)) {
-      // A drained error is safe to reuse. The owner can still roll back.
-      return finish(std::move(error));
+    // Keep a drained connection if the server and our lease agree. The
+    // transaction owner can still roll back a failed statement.
+    if (state != (transaction_ ? PQTRANS_INERROR : PQTRANS_IDLE)) {
+      disconnect();
     }
-    return fail(std::move(error));
+    return finish(std::move(error));
   }
 
   if (kind == Kind::Begin) {
     transaction_ = ++next_transaction_;
   } else if (kind == Kind::Commit || kind == Kind::Rollback) {
     transaction_ = 0;
-    op_->commit_sent = false;
+    op_->may_have_committed = false;
     if (kind == Kind::Commit && std::string_view(PQcmdStatus(result)) != "COMMIT") {
       return fail(td::Status::Error(SqlError, "PostgreSQL rolled back the transaction"));
     }
   }
   if (state != (transaction_ ? PQTRANS_INTRANS : PQTRANS_IDLE) ||
-      (kind == Kind::Copy && phase_ != Phase::FinishingCopy)) {
+      (kind == Kind::Copy && op_->phase != Phase::FinishingCopy)) {
     return fail(td::Status::Error(InvalidRequest, "Unexpected transaction or COPY state"));
   }
   op_->reply.transaction = transaction_;
@@ -301,10 +332,22 @@ void PgConnectionActor::complete() {
 }
 
 void PgConnectionActor::finish(td::Result<Reply> result) {
+  if (result.is_error()) {
+    // An ErrorResponse can arrive before ReadyForQuery. Preserve a reported
+    // unknown outcome even if the connection drops while draining the reply.
+    auto* response = op_->reply.result.get();
+    const char* sqlstate = response ? PQresultErrorField(response, PG_DIAG_SQLSTATE) : nullptr;
+    bool server_unknown = sqlstate && std::string_view(sqlstate) == "40003";
+    if (server_unknown || (op_->may_have_committed && result.error().code() != SqlError)) {
+      auto code = op_->request.kind == Kind::Commit ? CommitUnknown : OutcomeUnknown;
+      auto detail = server_unknown ? "SQLSTATE 40003: " + std::string(PQresultErrorMessage(response))
+                                   : result.error().message().str();
+      result = td::Status::Error(code, "PostgreSQL outcome unknown. Reconcile before retrying. " + detail);
+    }
+  }
   auto promise = std::move(op_->promise);
   op_.reset();
-  phase_ = Phase::Idle;
-  alarm_timestamp() = td::Timestamp::never();
+  alarm_timestamp() = transaction_ ? td::Timestamp::in(transaction_idle_timeout_) : td::Timestamp::never();
   promise.set_result(std::move(result));
 }
 
@@ -312,16 +355,12 @@ void PgConnectionActor::disconnect() {
   unsubscribe();
   connection_.reset();
   transaction_ = 0;
-  phase_ = Phase::Idle;
   alarm_timestamp() = td::Timestamp::never();
 }
 
 void PgConnectionActor::fail(td::Status error) {
   disconnect();
   if (op_) {
-    if (op_->commit_sent) {
-      error = td::Status::Error(CommitUnknown, "COMMIT outcome unknown. Reconcile before retrying.");
-    }
     finish(std::move(error));
   }
 }
@@ -329,6 +368,8 @@ void PgConnectionActor::fail(td::Status error) {
 void PgConnectionActor::alarm() {
   if (op_) {
     fail(td::Status::Error(Timeout, "PostgreSQL deadline expired"));
+  } else if (transaction_) {
+    disconnect();  // Closing the session rolls back the abandoned lease.
   }
 }
 

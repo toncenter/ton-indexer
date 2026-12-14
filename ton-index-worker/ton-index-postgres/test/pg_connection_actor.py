@@ -3,6 +3,7 @@ import asyncio
 import os
 from pathlib import Path
 import shlex
+import socket
 import subprocess
 import sys
 import tempfile
@@ -25,6 +26,11 @@ async def fault(binary, env, mode):
     port = int(env.get("PGPORT", "5432"))
     host = env["PGHOST"]
     injected = asyncio.Event()
+    drop_tag = {"lost-commit": b"COMMIT\0", "lost-insert": b"INSERT 0 1\0", "timeout-copy": b"COPY 1\0"}.get(mode)
+
+    async def frame(server):
+        header = await server.readexactly(5)
+        return header + await server.readexactly(int.from_bytes(header[1:], "big") - 4)
 
     async def relay(reader, writer):
         upstream = None
@@ -47,14 +53,31 @@ async def fault(binary, env, mode):
 
             pump = asyncio.create_task(forward())
             while True:
-                # Inspect only framed server responses. Drop the connection just
-                # before delivering the successful COMMIT command tag to libpq.
-                header = await server.readexactly(5)
-                body = await server.readexactly(int.from_bytes(header[1:], "big") - 4)
-                if header[:1] == b"C" and body == b"COMMIT\0" and not injected.is_set():
+                msg = await frame(server)
+                if mode == "partial-error" and msg[:1] == b"E" and not injected.is_set():
+                    writer.write(msg)
+                    await writer.drain()
                     injected.set()
+                    await pump  # hold ReadyForQuery until the client closes on timeout
                     return
-                writer.write(header + body)
+                if not injected.is_set() and msg[:1] == b"C" and msg[5:] == drop_tag:
+                    # ReadyForQuery confirms even an implicit transaction has ended.
+                    while msg[:1] != b"Z":
+                        msg = await frame(server)
+                    injected.set()
+                    if mode == "timeout-copy":
+                        await pump  # withhold the reply until the client's deadline
+                    return
+                if mode == "large-reply" and msg[:1] == b"D" and len(msg) > 16384:
+                    # Deliver the whole result on one readiness edge.
+                    writer.get_extra_info("socket").setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 256 * 1024)
+                    batch = bytearray(msg)
+                    while msg[:1] != b"Z":
+                        msg = await frame(server)
+                        batch.extend(msg)
+                    msg = batch
+                    injected.set()
+                writer.write(msg)
                 await writer.drain()
         except (asyncio.IncompleteReadError, ConnectionError):
             pass
@@ -77,8 +100,13 @@ async def fault(binary, env, mode):
 
 async def suite(binary, env):
     await run(binary, "exercise", env)
-    await fault(binary, env, "connect-timeout")
-    await fault(binary, env, "lost-commit")
+    for mode in ("connect-timeout", "large-reply", "lost-commit", "lost-insert", "timeout-copy", "partial-error"):
+        await fault(binary, env, mode)
+    with tempfile.TemporaryDirectory(prefix="pg-actor-service-") as root:
+        service_file = Path(root, "pg_service.conf")
+        os.mkfifo(service_file)
+        Path(root, "pg_service.conf.ready").write_text("[actor_test]\n")
+        await run(binary, "blocked-connect", dict(env, PGSERVICE="actor_test", PGSERVICEFILE=str(service_file)))
 
 
 def main():

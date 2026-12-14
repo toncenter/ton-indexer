@@ -32,11 +32,24 @@ done
 Create `pg::PgConnectionActor` with `ActorOptions().with_poll()`. The actor
 handles one request at a time. Use `Kind::Begin` and pass the returned
 `Reply::transaction` to every subsequent request on that actor, including
-`Kind::Commit` or `Kind::Rollback`. Keep the lease while waiting between
-operations. Use `Kind::Query` for single SQL statements with nullable text
+`Kind::Commit` or `Kind::Rollback`. Between requests the lease expires after
+60 seconds by default (the constructor's third argument). Expiry closes the
+connection, rolls back the transaction and invalidates its token. An active
+request has its own deadline. Use `Kind::Query` for single SQL statements with nullable text
 parameters and `Kind::Copy` for prepared COPY FROM STDIN chunks. The caller
-retains the chunks and decides when to retry. On `pg::CommitUnknown`, check
-durable progress before replay. The actor never automatically resends a request.
+retains the chunks and decides when to retry. Use an explicit transaction for
+indexer writes. Check durable progress before replaying `pg::CommitUnknown`
+(explicit COMMIT) or `pg::OutcomeUnknown` (statement outcome unknown).
+Server SQLSTATE `40003` maps to `CommitUnknown` during COMMIT and to
+`OutcomeUnknown` for other requests, including statements inside a transaction. Any SQL
+statement, including a SELECT calling a function, can have side effects. A
+client deadline can expire while the server is still executing. A definite
+server rejection returns `pg::SqlError`. The actor discards asynchronous
+notifications and never automatically resends a request.
+
+A connect timeout reports `pg::Timeout` before any SQL is sent. While a
+timed-out libpq connection step is still running, new requests return
+`pg::Busy`. After that step finishes the next request can reconnect.
 
 To test an existing **scratch database** use a local endpoint and credentials
 in the environment. The test terminates its own backend. A private Unix socket
