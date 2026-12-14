@@ -1,6 +1,31 @@
-# Matches TON DNS purchases, record changes, renewals, deletions, and balance releases.
+# Matches TON DNS first bids, purchases, record changes, renewals, deletions, content edits, and balance releases.
 import "lib/common.mch"
 import "lib/opcodes.mch"
+
+predicate single_contract_deploy
+
+matcher dns_first_bid {
+    produces       auction_bid
+    include_excess false
+
+    btype ton_transfer @payment where (.msg.opcode == 0)
+      -> pred single_contract_deploy @deploy
+
+    reject when not is_dns_collection(payment.msg.destination) or any_failed(payment)
+    reject when any_failed(deploy)
+
+    let item_addr = deploy.msg.transaction.account
+    let item = lookup nft_item(item_addr)
+    # The item records the deploy message value as its first bid.
+    out {
+        amount:         amount(deploy.msg.value)
+        bidder:         payment.msg.source
+        auction:        account(item_addr)
+        nft_address:    account(item_addr)
+        nft_item_index: item.index if item != null else null
+        nft_collection: account(item.collection_address) if item != null else account(payment.msg.destination)
+    }
+}
 
 matcher dns_purchase {
     produces dns_purchase
@@ -10,8 +35,8 @@ matcher dns_purchase {
 
     let buyer = purchase_parent.msg.source ?? addr_none()
     let nft = lookup nft_item(anchor.msg.source)
-    reject when nft == null or (nft.code_hash != "i1/8nr/TkGTY1fVuRlnIJrt1k5I/XKSHKL5NYK9vUfk=" and nft.collection_address != "0:B774D95EB20543F186C06B371AB88AD704F7E256130CAF96189368A7D0CB6CCF")
-    failed when any_failed(anchor)
+    reject when not is_dns_item(nft)
+    failed when tx_failed(purchase_parent)
     out {
         nft_address:              anchor.msg.source
         collection_address:       account(nft.collection_address)
@@ -51,8 +76,9 @@ matcher change_dns {
             value:                dns.body.value
             collection_address?:  account(nft.collection_address)
         }
-        # A missing value with a key of 256 zero bits renews the DNS record.
-        when b64(dns.body.key) == "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" => renew_dns out {
+        # A missing value with a key below 2^32 renews the DNS record.
+        # dns.ton.org renews with 224 zero bits followed by its 32-bit query id.
+        when hex(dns.body.key, 32) < "0000000000000000000000000000000000000000000000000000000100000000" => renew_dns out {
             source:               dns.msg.source
             destination:          dns.msg.destination
             collection_address?:  account(nft.collection_address)
@@ -66,15 +92,33 @@ matcher change_dns {
     }
 }
 
+opcode DnsEditContent = 0x1a0b9d51
+
+matcher dns_edit_content {
+    produces dns_edit_content
+
+    op DnsEditContent @edit -> maybe op Bounce
+
+    let nft = lookup nft_item(edit.msg.destination)
+    reject when not is_dns_item(nft)
+    failed when any_failed(edit)
+    out {
+        source:              edit.msg.source
+        destination:         edit.msg.destination
+        collection_address?: account(nft.collection_address)
+    }
+}
+
 opcode DnsReleaseBalance = 0x4ed14b65
 
 matcher dns_release {
     produces dns_release
 
     op DnsReleaseBalance @anchor as DnsReleaseBalanceMessage
+      -> maybe op DnsReleaseBalance @payout
 
     let nft = lookup nft_item(anchor.msg.destination)
-    reject when nft == null or (nft.code_hash != "i1/8nr/TkGTY1fVuRlnIJrt1k5I/XKSHKL5NYK9vUfk=" and nft.collection_address != "0:B774D95EB20543F186C06B371AB88AD704F7E256130CAF96189368A7D0CB6CCF")
+    reject when not is_dns_item(nft)
     failed when any_failed(anchor)
     out {
         query_id:      anchor.body.query_id
@@ -83,5 +127,7 @@ matcher dns_release {
         nft_index:     nft.index
         source:        anchor.msg.source
         value:         amount(anchor.msg.value)
+        prev_owner:    payout.msg.destination if payout != null else null
+        payout_amount: amount(payout.msg.value) if payout != null else null
     }
 }

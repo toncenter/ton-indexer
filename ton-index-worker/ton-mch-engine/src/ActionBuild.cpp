@@ -1081,7 +1081,9 @@ void fill_dns_release(const Value &d, Action &a) {
   a.destination = av_addr(dg(d, "nft_address"));
   a.asset = av_addr(dg(d, "nft_collection"));
   a.data = mkdict({{"query_id", dg(d, "query_id")},
-                   {"nft_index", dg(d, "nft_index")}});
+                   {"nft_index", dg(d, "nft_index")},
+                   {"real_prev_owner", av_addr(dg(d, "prev_owner"))},
+                   {"payout_amount", av_amount(dg(d, "payout_amount"))}});
   a.value = av_amount(dg(d, "value"));
 }
 
@@ -1318,7 +1320,7 @@ bool fill_action(Block *b, Action &a) {
   else if (t == "tgbtc_burn") fill_tgbtc_burn(d, a);
   else if (t == "tgbtc_new_key") fill_tgbtc_new_key(d, a);
   else if (t == "tgbtc_dkg_log") fill_tgbtc_dkg_log(d, a);
-  else if (t == "renew_dns") fill_dns_renew(d, a);
+  else if (t == "renew_dns" || t == "dns_edit_content") fill_dns_renew(d, a);
   else if (t == "nominator_pool_deposit") fill_nominator_pool_deposit(d, a);
   else if (t == "nominator_pool_withdraw_request") fill_nominator_pool_withdraw_request(d, a);
   else if (t == "election_deposit" || t == "election_recover") fill_election(d, a);

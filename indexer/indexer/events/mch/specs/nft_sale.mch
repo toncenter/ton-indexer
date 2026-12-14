@@ -207,13 +207,14 @@ matcher getgems_auction_bid {
 }
 
 matcher auction_bid {
-    produces        auction_bid
+    produces        auction_bid | renew_dns
     include_excess  false
 
     xor {
         btype ton_transfer @bid
         btype call_contract @bid
     }
+      -> maybe peek op TeleitemOutbid @outbid
 
     let source = bid.msg.source
     let raw_op = bid.msg.opcode
@@ -223,20 +224,28 @@ matcher auction_bid {
     let nft_addr = bid.msg.destination
     # NFT item lookup miss keeps a Fragment bid row with null item index and collection.
     let item = lookup nft_item(nft_addr)
-    let dns = item != null and (item.code_hash == "i1/8nr/TkGTY1fVuRlnIJrt1k5I/XKSHKL5NYK9vUfk=" or
-                                item.collection_address == "0:B774D95EB20543F186C06B371AB88AD704F7E256130CAF96189368A7D0CB6CCF")
+    let dns = is_dns_item(item)
     let fragment = is_teleitem(nft_addr)
     reject when not (dns or fragment)
     reject when lookup nft_auction(nft_addr) != null
 
+    # Every .ton bid refunds the previous bidder, so a successful payment without the refund renews the item.
+    let dns_renew = dns and outbid == null and not tx_failed(bid)
     failed when bid.failed
-    out {
-        amount:         amount(bid.msg.value)
-        bidder:         source
-        auction:        account(nft_addr)
-        nft_address:    account(nft_addr)
-        nft_item_index: item.index if item != null else null
-        nft_collection: account(item.collection_address) if item != null else null
+    produces switch {
+        when dns_renew => renew_dns out {
+            source:              source
+            destination:         nft_addr
+            collection_address?: account(item.collection_address)
+        }
+        else => auction_bid out {
+            amount:         amount(bid.msg.value)
+            bidder:         source
+            auction:        account(nft_addr)
+            nft_address:    account(nft_addr)
+            nft_item_index: item.index if item != null else null
+            nft_collection: account(item.collection_address) if item != null else null
+        }
     }
 }
 
