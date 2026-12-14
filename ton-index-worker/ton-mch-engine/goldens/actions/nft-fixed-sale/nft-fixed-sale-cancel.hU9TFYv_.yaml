@@ -46,8 +46,8 @@ actions:
     amount: null
     value: null
     opcode: null
-    nft_listing_data:
-      nft_item_index: 2
+    data:
+      nft_index: 2
     tx_hashes:
       - hU9TFYv/X0A7c6UXryMR6F4xnxpnqR9bGwrNWxg/u44=
       - jMHSTT1Uh7ev46rFA5A6+ZbNSuQnzIztkx8mQDJ3RWk=
@@ -79,29 +79,16 @@ actions:
     amount: null
     value: null
     opcode: null
-    nft_listing_data:
-      marketplace_fee_address: null
-      royalty_address: null
-    nft_transfer_data:
-      custom_payload: null
+    data:
       forward_amount: 0
       forward_payload: cellhash:96A296D224F285C67BEE93C30F8A309157F0DAA35DC5B87E410B78630A09CFC7
       is_purchase: false
-      marketplace: null
-      marketplace_address: null
-      nft_item_index: 2
-      payout_amount: null
-      payout_comment: null
-      payout_comment_encoded: null
-      payout_comment_encrypted: null
-      price: null
+      nft_index: 2
       query_id: 302
-      real_prev_owner: null
       response_destination: 0:808200C6F708EF746BDC87B1CBFE6F84642F2CD4CA1251CC55A64EF8ACA7EE18
-      royalty_amount: null
     tx_hashes:
-      - jMHSTT1Uh7ev46rFA5A6+ZbNSuQnzIztkx8mQDJ3RWk=
       - sxpCDz2grj/PpCDzrp0A9Ac3A7Y/V93u+u7sRNXXYd4=
+      - jMHSTT1Uh7ev46rFA5A6+ZbNSuQnzIztkx8mQDJ3RWk=
       - vKyIH8vnnAURTTpWffj7M3+CcdXG8KaRZIozauvXNPA=
     accounts:
       - 0:00AEEB141F57783A155F64AE058FB46C4F41E7C3C9C57FE9D53BE4DA9BEA2548

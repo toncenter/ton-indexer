@@ -45,7 +45,7 @@ td::Result<Value> parse(const td::Bits256 &address, const td::Ref<vm::Cell> &dat
   }
   TRY_RESULT(config, ordinary_cell_slice(storage.prefetch_ref()));
   TRY_RESULT(nft, load_std_account(config));
-  TRY_RESULT(price, load_coins_py(config));
+  TRY_RESULT(price, load_var_uint16(config));
   unsigned long long expires_at = 0;
   if (!config.advance(64) || !config.fetch_uint_to(32, expires_at) || !config.have_refs(2)) {
     return td::Status::Error("nft_offer: config underflow");
@@ -86,8 +86,12 @@ td::Result<Value> parse_nft_offer(const td::Bits256 &address, const td::Ref<vm::
 
 EvalResult nft_offer_init(BuildEnv &env, const std::vector<Value> &args) {
   (void)env;
+  const Block *b = as_block(args[0]);
+  if (b == nullptr) {
+    return rt_ok(Value::null());
+  }
   td::Bits256 address;
-  auto r_data = deploy_data(block_msg(as_block(args[0])), address);
+  auto r_data = deploy_data(block_msg(b), address);
   if (r_data.is_error()) {
     return rt_ok(Value::null());
   }

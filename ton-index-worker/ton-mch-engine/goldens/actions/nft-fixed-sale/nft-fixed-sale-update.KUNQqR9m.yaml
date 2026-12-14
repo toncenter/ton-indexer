@@ -46,11 +46,11 @@ actions:
     amount: null
     value: null
     opcode: null
-    nft_listing_data:
+    data:
       full_price: 150000000
       marketplace_fee: 3000000
       marketplace_fee_address: 0:808200C6F708EF746BDC87B1CBFE6F84642F2CD4CA1251CC55A64EF8ACA7EE18
-      nft_item_index: 2
+      nft_index: 2
     tx_hashes:
       - KUNQqR9mAR18eCM27NSdidXamPylrpP/I29x/VXUMiU=
       - Y7N2AW6wy9R7E7MuKTDOtawZdRVMnE/v5b9IGVzpmdA=

@@ -33,13 +33,21 @@ func afterConnectRegisterTypes(ctx context.Context, conn *pgx.Conn) error {
 	if err := RegisterTONTypes(ctx, conn); err != nil {
 		return err
 	}
-	data_type_names := []string{
+
+	optional_type_names := []string{
 		"peer_swap_details",
 		"liquidity_vault_excess_details",
 		"_peer_swap_details",
 		"_liquidity_vault_excess_details",
 	}
-	for _, type_name := range data_type_names {
+	for _, type_name := range optional_type_names {
+		var regtype *string
+		if err := conn.QueryRow(ctx, "select to_regtype($1)::text", type_name).Scan(&regtype); err != nil {
+			return fmt.Errorf("failed to look up type '%s': %v", type_name, err)
+		}
+		if regtype == nil {
+			continue
+		}
 		data_type, err := conn.LoadType(ctx, type_name)
 		if err != nil {
 			return fmt.Errorf("failed to load type '%s': %v", type_name, err)

@@ -17,26 +17,13 @@ actions:
     amount: null
     value: null
     opcode: null
-    nft_listing_data:
-      marketplace_fee_address: null
-      royalty_address: null
-    nft_transfer_data:
-      custom_payload: null
+    data:
       forward_amount: 5000000
       forward_payload: cellhash:96A296D224F285C67BEE93C30F8A309157F0DAA35DC5B87E410B78630A09CFC7
       is_purchase: false
-      marketplace: null
-      marketplace_address: null
-      nft_item_index: 2
-      payout_amount: null
-      payout_comment: null
-      payout_comment_encoded: null
-      payout_comment_encrypted: null
-      price: null
+      nft_index: 2
       query_id: 305
-      real_prev_owner: null
       response_destination: 0:4C8FC9B86FF27F4B9423F4353DDA56C3F48D8979E815FE11FD3F486DEDDA503B
-      royalty_amount: null
     tx_hashes:
       - GTjh1OEdBF+rDzK0a0ZdDEV1fJka8tZGGysMLBOyqRs=
       - YypCWCeqbk51GSbsJJ/qVzBQinEt33jwAZYqdLoZa1Q=
@@ -67,30 +54,17 @@ actions:
     amount: null
     value: null
     opcode: null
-    nft_listing_data:
-      marketplace_fee_address: null
-      royalty_address: null
-    nft_transfer_data:
-      custom_payload: null
+    data:
       forward_amount: 0
       forward_payload: cellhash:96A296D224F285C67BEE93C30F8A309157F0DAA35DC5B87E410B78630A09CFC7
       is_purchase: false
-      marketplace: null
-      marketplace_address: null
-      nft_item_index: 2
-      payout_amount: null
-      payout_comment: null
-      payout_comment_encoded: null
-      payout_comment_encrypted: null
-      price: null
+      nft_index: 2
       query_id: 305
-      real_prev_owner: null
       response_destination: 0:4C8FC9B86FF27F4B9423F4353DDA56C3F48D8979E815FE11FD3F486DEDDA503B
-      royalty_amount: null
     tx_hashes:
+      - yjwVyQUG8PzTKUaBYyYAvscX+nS/EFbXy6FDZbbtuz4=
       - ODK4zTpb/Kg+WjMrKkQG95rt8U3uNMM3CfUcmC1qYWY=
       - m6WMpXd8C9LYSmjbaql+eeNW/NGYvEroPEe9NUiah/E=
-      - yjwVyQUG8PzTKUaBYyYAvscX+nS/EFbXy6FDZbbtuz4=
     accounts:
       - 0:00AEEB141F57783A155F64AE058FB46C4F41E7C3C9C57FE9D53BE4DA9BEA2548
       - 0:24CF038A8E1655516F68CBE71509715615190225077FCA7BD588F1699475B6C2

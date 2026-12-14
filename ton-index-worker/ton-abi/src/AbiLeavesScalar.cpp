@@ -27,8 +27,7 @@ td::Result<td::RefInt256> load_var_raw(vm::CellSlice &cs, int prefix_bits, bool 
   return v;
 }
 
-// Shared var* writer. Size prefix measures BYTES; unsigned uses ceil(bitlen/8),
-// signed uses ceil((bitlen(|v|)+1)/8) (the +1 is the sign bit, per @ton/core).
+// Shared var* writer: size prefix is the minimum byte count for v (signed uses two's complement).
 td::Status store_var_raw(vm::CellBuilder &cb, const td::RefInt256 &v, int prefix_bits, bool value_signed) {
   if (v.is_null()) {
     return td::Status::Error("var-int: null value");
@@ -44,13 +43,7 @@ td::Status store_var_raw(vm::CellBuilder &cb, const td::RefInt256 &v, int prefix
     }
     return td::Status::OK();
   }
-  int magnitude_bits;
-  if (value_signed) {
-    td::RefInt256 absv = sign < 0 ? -v : v;
-    magnitude_bits = absv->bit_size(false) + 1;  // +1 sign bit, per @ton/core
-  } else {
-    magnitude_bits = v->bit_size(false);
-  }
+  int magnitude_bits = v->bit_size(value_signed);
   int size_bytes = (magnitude_bits + 7) / 8;
   // The byte count must be representable in the prefix width.
   if (prefix_bits < 31 && static_cast<long long>(size_bytes) >= (1LL << prefix_bits)) {

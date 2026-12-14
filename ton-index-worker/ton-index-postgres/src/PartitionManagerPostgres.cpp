@@ -216,6 +216,33 @@ bool try_acquire_partition_manager_lock(pqxx::work& txn) {
 
 }  // namespace
 
+std::pair<std::uint32_t, std::uint32_t> PartitionManagerPostgres::get_action_seqno_bounds(
+    pqxx::connection& c) {
+  pqxx::work txn(c);
+  const auto existing = get_existing_partitions(txn, "actions");
+  const auto ranges = get_existing_partition_ranges(existing, "actions");
+  if (ranges.empty()) {
+    // Unpartitioned deployments store all seqnos in actions_default; once numbered
+    // range partitions exist, stay bounded to them so dropped windows stay refused.
+    if (existing.count(default_partition_name("actions")) > 0) {
+      return {1, UINT32_MAX};
+    }
+    return {1, 0};
+  }
+  auto end = ranges.front().end;
+  for (const auto& range : ranges) {
+    if (range.start > end) {
+      throw std::runtime_error("Actions partitions contain a gap");
+    }
+    end = std::max(end, range.end);
+  }
+  if (ranges.front().start > UINT32_MAX) {
+    return {1, 0};
+  }
+  return {static_cast<std::uint32_t>(ranges.front().start),
+          static_cast<std::uint32_t>(std::min<std::uint64_t>(end - 1, UINT32_MAX))};
+}
+
 void PartitionManagerPostgres::ensure_partitions(pqxx::connection& c, std::uint32_t min_seqno,
                                                  std::uint32_t max_seqno) const {
   if (!config_.enabled) {

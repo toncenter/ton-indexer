@@ -17,8 +17,8 @@ actions:
     value: 10000000
     opcode: 0x69cc5721
     tx_hashes:
-      - 9/bue3YyKj3gX/SY2BcESbDB6Kk1Q8pECyeVmEp1tYw=
       - Vt3cwywuvqFlHaas6McJC9tCNZ40rQzoRLjwssVZIZw=
+      - 9/bue3YyKj3gX/SY2BcESbDB6Kk1Q8pECyeVmEp1tYw=
     accounts:
       - 0:5B4A6DD3B87E390499490A489059693663A9A9AFD0AF0A6B1405FF1A3778D7FF
       - 0:A1D462D9CBBB1CE3237865E24A5429936453A7A9E66F54640679E558F10C6F0E
@@ -46,14 +46,14 @@ actions:
     amount: 549172909
     value: null
     opcode: null
-    nft_listing_data:
+    data:
       marketplace_fee: 500000000
       marketplace_fee_address: 0:858AB43F7B45346421AB244722A673483738E00696B20CC8EF706F6CF22591DB
-      nft_item_index: "49537395384008057067269537389370493623972960361004178658865782902375040694084"
+      nft_index: "49537395384008057067269537389370493623972960361004178658865782902375040694084"
     tx_hashes:
+      - Vt3cwywuvqFlHaas6McJC9tCNZ40rQzoRLjwssVZIZw=
       - 9/bue3YyKj3gX/SY2BcESbDB6Kk1Q8pECyeVmEp1tYw=
       - FGWnXTlUp6lnF32nIOjQ0KrAtzNNlYWlM8Zlj0QBUqA=
-      - Vt3cwywuvqFlHaas6McJC9tCNZ40rQzoRLjwssVZIZw=
     accounts:
       - 0:5B4A6DD3B87E390499490A489059693663A9A9AFD0AF0A6B1405FF1A3778D7FF
       - 0:A1D462D9CBBB1CE3237865E24A5429936453A7A9E66F54640679E558F10C6F0E
@@ -77,12 +77,11 @@ actions:
     amount: null
     value: 500000000
     opcode: null
-    ton_transfer_data:
-      content: null
-      encrypted: false
+    data:
+      comment_encrypted: false
     tx_hashes:
-      - 7Jd57K7tV6xKk+9eCkkgcrk8BCb93ev1oHYD5czCCgc=
       - 9/bue3YyKj3gX/SY2BcESbDB6Kk1Q8pECyeVmEp1tYw=
+      - 7Jd57K7tV6xKk+9eCkkgcrk8BCb93ev1oHYD5czCCgc=
     accounts:
       - 0:5B4A6DD3B87E390499490A489059693663A9A9AFD0AF0A6B1405FF1A3778D7FF
       - 0:858AB43F7B45346421AB244722A673483738E00696B20CC8EF706F6CF22591DB
@@ -106,9 +105,8 @@ actions:
     amount: null
     value: 549172909
     opcode: null
-    ton_transfer_data:
-      content: null
-      encrypted: false
+    data:
+      comment_encrypted: false
     tx_hashes:
       - 9/bue3YyKj3gX/SY2BcESbDB6Kk1Q8pECyeVmEp1tYw=
       - FGWnXTlUp6lnF32nIOjQ0KrAtzNNlYWlM8Zlj0QBUqA=

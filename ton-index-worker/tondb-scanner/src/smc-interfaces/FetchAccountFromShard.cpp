@@ -7,8 +7,8 @@
 
 namespace {
 
-td::Result<schema::AccountState> lookup_impl(const AllShardStates& shard_states,
-                                          const block::StdAddress& address)
+td::Result<std::optional<schema::AccountState>> lookup_optional_impl(const AllShardStates& shard_states,
+                                                                     const block::StdAddress& address)
 {
     auto addr_prefix = ton::extract_addr_prefix(address.workchain, address.addr);
     for (const auto& root : shard_states)
@@ -30,7 +30,7 @@ td::Result<schema::AccountState> lookup_impl(const AllShardStates& shard_states,
         auto shard_account_csr = accounts_dict.lookup(address.addr);
         if (shard_account_csr.is_null())
         {
-            return td::Status::Error("Account not found in accounts_dict");
+            return std::optional<schema::AccountState>{};
         }
 
         block::gen::ShardAccount::Record acc_info;
@@ -43,15 +43,26 @@ td::Result<schema::AccountState> lookup_impl(const AllShardStates& shard_states,
         switch (account_tag)
         {
         case block::gen::Account::account_none:
-            return td::Status::Error("Account is empty");
-        case block::gen::Account::account:
-            return ParseQuery::parse_account(acc_info.account, sstate.gen_utime, acc_info.last_trans_hash,
-                                             acc_info.last_trans_lt);
+            return std::optional<schema::AccountState>{};
+        case block::gen::Account::account: {
+            TRY_RESULT(account, ParseQuery::parse_account(acc_info.account, sstate.gen_utime,
+                                                         acc_info.last_trans_hash, acc_info.last_trans_lt));
+            return std::optional<schema::AccountState>{std::move(account)};
+        }
         default:
             return td::Status::Error("Unknown account tag");
         }
     }
     return td::Status::Error("Account not found in shards");
+}
+
+td::Result<schema::AccountState> lookup_impl(const AllShardStates& shard_states,
+                                             const block::StdAddress& address) {
+    TRY_RESULT(account, lookup_optional_impl(shard_states, address));
+    if (!account) {
+        return td::Status::Error("Account not found in accounts_dict");
+    }
+    return std::move(*account);
 }
 
 td::Result<schema::AccountState> lookup_uncached(const AllShardStates& roots, const block::StdAddress& address) {
@@ -140,6 +151,11 @@ td::Result<schema::AccountState> lookup_account(const AllShardStates& roots, con
     // account state into this lookup. Existing direct callers also use this path.
     g_statistics.record_count(LOOKUP_ACCOUNT_BYPASS);
     return lookup_uncached(roots, address);
+}
+
+td::Result<std::optional<schema::AccountState>> try_lookup_account(const AllShardStates& shard_states,
+                                                                   const block::StdAddress& address) {
+    return safe_parse::guard("Shard account lookup", [&] { return lookup_optional_impl(shard_states, address); });
 }
 
 void FetchAccountFromShardV2::start_up()

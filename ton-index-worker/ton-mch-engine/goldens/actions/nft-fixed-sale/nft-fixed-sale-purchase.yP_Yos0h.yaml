@@ -17,8 +17,8 @@ actions:
     value: 127200000
     opcode: 0x474d0001
     tx_hashes:
-      - eR/qvJRbp/H9TOxetrOj9EHxN62OOxOGNyJnuDOpiuM=
       - yP/Yos0hs4BFWKUhwJcyi+esSS1Ate5DPfb68dBeevc=
+      - eR/qvJRbp/H9TOxetrOj9EHxN62OOxOGNyJnuDOpiuM=
     accounts:
       - 0:808200C6F708EF746BDC87B1CBFE6F84642F2CD4CA1251CC55A64EF8ACA7EE18
       - 0:8291DFE296E67CD254AF921BD77027F4C7BA40BD92FF02FAA4D8C399086D464A
@@ -46,19 +46,18 @@ actions:
     amount: 80000000
     value: null
     opcode: null
-    nft_listing_data:
+    data:
       marketplace_fee: 1600000
       marketplace_fee_address: 0:808200C6F708EF746BDC87B1CBFE6F84642F2CD4CA1251CC55A64EF8ACA7EE18
-    nft_transfer_data:
-      nft_item_index: 1
+      nft_index: 1
       price: 80000000
       query_id: 202
     tx_hashes:
+      - yP/Yos0hs4BFWKUhwJcyi+esSS1Ate5DPfb68dBeevc=
       - 9bwTVRzpzgCi1N0Ia5apIjpkScLAjgMqIROq61hZPag=
       - JuOXXdARRY5BdIQCzcjMRn8Xjb6u/u1Mz5cUunq13ck=
       - T82oA6E6PPgf8d2pxFjS4mZ3Z2l+XsKZRvdOcBcD4rs=
       - eR/qvJRbp/H9TOxetrOj9EHxN62OOxOGNyJnuDOpiuM=
-      - yP/Yos0hs4BFWKUhwJcyi+esSS1Ate5DPfb68dBeevc=
     accounts:
       - 0:4C8FC9B86FF27F4B9423F4353DDA56C3F48D8979E815FE11FD3F486DEDDA503B
       - 0:808200C6F708EF746BDC87B1CBFE6F84642F2CD4CA1251CC55A64EF8ACA7EE18
@@ -85,30 +84,17 @@ actions:
     amount: null
     value: null
     opcode: null
-    nft_listing_data:
-      marketplace_fee_address: null
-      royalty_address: null
-    nft_transfer_data:
-      custom_payload: null
+    data:
       forward_amount: 0
       forward_payload: cellhash:96A296D224F285C67BEE93C30F8A309157F0DAA35DC5B87E410B78630A09CFC7
       is_purchase: false
-      marketplace: null
-      marketplace_address: null
-      nft_item_index: 1
-      payout_amount: null
-      payout_comment: null
-      payout_comment_encoded: null
-      payout_comment_encrypted: null
-      price: null
+      nft_index: 1
       query_id: 202
-      real_prev_owner: null
       response_destination: 0:808200C6F708EF746BDC87B1CBFE6F84642F2CD4CA1251CC55A64EF8ACA7EE18
-      royalty_amount: null
     tx_hashes:
+      - eR/qvJRbp/H9TOxetrOj9EHxN62OOxOGNyJnuDOpiuM=
       - 9bwTVRzpzgCi1N0Ia5apIjpkScLAjgMqIROq61hZPag=
       - JuOXXdARRY5BdIQCzcjMRn8Xjb6u/u1Mz5cUunq13ck=
-      - eR/qvJRbp/H9TOxetrOj9EHxN62OOxOGNyJnuDOpiuM=
     accounts:
       - 0:808200C6F708EF746BDC87B1CBFE6F84642F2CD4CA1251CC55A64EF8ACA7EE18
       - 0:8291DFE296E67CD254AF921BD77027F4C7BA40BD92FF02FAA4D8C399086D464A
@@ -136,12 +122,11 @@ actions:
     amount: null
     value: 80000000
     opcode: null
-    ton_transfer_data:
-      content: null
-      encrypted: false
+    data:
+      comment_encrypted: false
     tx_hashes:
-      - T82oA6E6PPgf8d2pxFjS4mZ3Z2l+XsKZRvdOcBcD4rs=
       - eR/qvJRbp/H9TOxetrOj9EHxN62OOxOGNyJnuDOpiuM=
+      - T82oA6E6PPgf8d2pxFjS4mZ3Z2l+XsKZRvdOcBcD4rs=
     accounts:
       - 0:4C8FC9B86FF27F4B9423F4353DDA56C3F48D8979E815FE11FD3F486DEDDA503B
       - 0:8291DFE296E67CD254AF921BD77027F4C7BA40BD92FF02FAA4D8C399086D464A
@@ -168,12 +153,11 @@ actions:
     amount: null
     value: 18426325
     opcode: null
-    ton_transfer_data:
-      content: null
-      encrypted: false
+    data:
+      comment_encrypted: false
     tx_hashes:
-      - 6MDzS8ZA3RxeMAJJWAjbCl6sqhd3rZWBwKt4YR/fbCE=
       - eR/qvJRbp/H9TOxetrOj9EHxN62OOxOGNyJnuDOpiuM=
+      - 6MDzS8ZA3RxeMAJJWAjbCl6sqhd3rZWBwKt4YR/fbCE=
     accounts:
       - 0:808200C6F708EF746BDC87B1CBFE6F84642F2CD4CA1251CC55A64EF8ACA7EE18
       - 0:8291DFE296E67CD254AF921BD77027F4C7BA40BD92FF02FAA4D8C399086D464A

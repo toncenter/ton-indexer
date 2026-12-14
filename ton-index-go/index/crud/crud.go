@@ -606,20 +606,23 @@ func (db *DbClient) QueryBalanceChanges(
 		if req.ActionId != nil {
 			var query string
 			var args []any
+			var actionId models.HashType
+			var actionType *string
 			if req.TraceId != nil {
-				query = `SELECT trace_id, tx_hashes FROM actions WHERE action_id = $1 AND trace_id = $2 ORDER BY trace_mc_seqno_end DESC LIMIT 1`
+				query = `SELECT trace_id, action_id, type, tx_hashes FROM actions WHERE action_id = $1 AND trace_id = $2 ORDER BY trace_mc_seqno_end DESC LIMIT 1`
 				args = []any{*req.ActionId, *req.TraceId}
 			} else {
-				query = `SELECT trace_id, tx_hashes FROM actions WHERE action_id = $1 ORDER BY trace_mc_seqno_end DESC LIMIT 1`
+				query = `SELECT trace_id, action_id, type, tx_hashes FROM actions WHERE action_id = $1 ORDER BY trace_mc_seqno_end DESC LIMIT 1`
 				args = []any{*req.ActionId}
 			}
-			if e := conn.QueryRow(ctx, query, args...).Scan(&traceId, &actionTxHashes); e != nil {
+			if e := conn.QueryRow(ctx, query, args...).Scan(&traceId, &actionId, &actionType, &actionTxHashes); e != nil {
 				if errors.Is(e, pgx.ErrNoRows) {
 					return nil, false, nil
 				}
 				return nil, false, e
 			}
-			if len(actionTxHashes) == 0 {
+			// A capped trace is stored as one unknown action without transactions; it covers the whole trace.
+			if len(actionTxHashes) == 0 && (actionType == nil || *actionType != "unknown" || actionId != traceId) {
 				return nil, false, nil
 			}
 		} else {

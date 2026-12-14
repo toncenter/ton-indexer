@@ -17,8 +17,8 @@ actions:
     value: 4533122
     opcode: 0x73896e74
     tx_hashes:
-      - TOhPnASnfnLZ7MwH4diBP2KYYKlfxBmLYAH64oU7XDY=
       - qOIXPuEgib6XJlfpEcNHrqvaYNcn7/xcjqBYPJE3eFU=
+      - TOhPnASnfnLZ7MwH4diBP2KYYKlfxBmLYAH64oU7XDY=
     accounts:
       - 0:A0D39802D5FC0A16EE762238A1BEC76B7246864C50C5DF1F0475B637730B2D02
       - 0:A1D462D9CBBB1CE3237865E24A5429936453A7A9E66F54640679E558F10C6F0E
@@ -42,11 +42,11 @@ actions:
     amount: null
     value: 1000000
     opcode: null
-    extra:
+    data:
       parent_gasless_action: nwfbQNi4HfkPOZI1XSw0bZAwjtV7O0ZWnuF43/BZMAA=
     tx_hashes:
-      - 2jDugP7G9xqtbQO+ju/63r5v33/4waCMmF+LpBX4rzo=
       - TOhPnASnfnLZ7MwH4diBP2KYYKlfxBmLYAH64oU7XDY=
+      - 2jDugP7G9xqtbQO+ju/63r5v33/4waCMmF+LpBX4rzo=
     accounts:
       - 0:32C511B515F6351C90AA9A2BBF910E93F0FCDBC7574E914C945FD453FAD47438
       - 0:A1D462D9CBBB1CE3237865E24A5429936453A7A9E66F54640679E558F10C6F0E
@@ -71,8 +71,8 @@ actions:
     value: 4533122
     opcode: null
     tx_hashes:
-      - TOhPnASnfnLZ7MwH4diBP2KYYKlfxBmLYAH64oU7XDY=
       - qOIXPuEgib6XJlfpEcNHrqvaYNcn7/xcjqBYPJE3eFU=
+      - TOhPnASnfnLZ7MwH4diBP2KYYKlfxBmLYAH64oU7XDY=
     accounts:
       - 0:A0D39802D5FC0A16EE762238A1BEC76B7246864C50C5DF1F0475B637730B2D02
       - 0:A1D462D9CBBB1CE3237865E24A5429936453A7A9E66F54640679E558F10C6F0E
@@ -97,17 +97,16 @@ actions:
     amount: null
     value: null
     opcode: null
-    extra:
-      parent_gasless_action: nwfbQNi4HfkPOZI1XSw0bZAwjtV7O0ZWnuF43/BZMAA=
-    nft_listing_data:
+    data:
       full_price: 1000000000
       marketplace_fee: 20000000
       marketplace_fee_address: 0:29E2FA234170E6B1CA7C0D24F131424623C0022C3FD0106EDE2B295E44EB281F
-      nft_item_index: "113767982291985943500950735753710910581163143763646641053666845279995168703930"
+      nft_index: "113767982291985943500950735753710910581163143763646641053666845279995168703930"
+      parent_gasless_action: nwfbQNi4HfkPOZI1XSw0bZAwjtV7O0ZWnuF43/BZMAA=
     tx_hashes:
+      - TOhPnASnfnLZ7MwH4diBP2KYYKlfxBmLYAH64oU7XDY=
       - CYiTMlSjm1OYMId5YqJDXe4C96a11cUD/6OKeK+RpYY=
       - P0EUxruVxOkbVec1zYScvQgNSW2HL9O8786TUmH0Y8I=
-      - TOhPnASnfnLZ7MwH4diBP2KYYKlfxBmLYAH64oU7XDY=
       - l1rIzUWt3rlAfJvhy1blt79PIrWxNLcZPFE1GOSbFjA=
     accounts:
       - 0:2152D265F85AFBFE12B4DCC0C97F46B8433BBA5F08D4B9545F158FA5FC3D1026
@@ -135,32 +134,18 @@ actions:
     amount: null
     value: null
     opcode: null
-    extra:
-      parent_gasless_action: nwfbQNi4HfkPOZI1XSw0bZAwjtV7O0ZWnuF43/BZMAA=
-    nft_listing_data:
-      marketplace_fee_address: null
-      royalty_address: null
-    nft_transfer_data:
-      custom_payload: null
+    data:
       forward_amount: 250000
       forward_payload: cellhash:96A296D224F285C67BEE93C30F8A309157F0DAA35DC5B87E410B78630A09CFC7
       is_purchase: false
-      marketplace: null
-      marketplace_address: null
-      nft_item_index: "113767982291985943500950735753710910581163143763646641053666845279995168703930"
-      payout_amount: null
-      payout_comment: null
-      payout_comment_encoded: null
-      payout_comment_encrypted: null
-      price: null
+      nft_index: "113767982291985943500950735753710910581163143763646641053666845279995168703930"
+      parent_gasless_action: nwfbQNi4HfkPOZI1XSw0bZAwjtV7O0ZWnuF43/BZMAA=
       query_id: 1489655559762276488
-      real_prev_owner: null
       response_destination: 0:A0D39802D5FC0A16EE762238A1BEC76B7246864C50C5DF1F0475B637730B2D02
-      royalty_amount: null
     tx_hashes:
+      - TOhPnASnfnLZ7MwH4diBP2KYYKlfxBmLYAH64oU7XDY=
       - CYiTMlSjm1OYMId5YqJDXe4C96a11cUD/6OKeK+RpYY=
       - P0EUxruVxOkbVec1zYScvQgNSW2HL9O8786TUmH0Y8I=
-      - TOhPnASnfnLZ7MwH4diBP2KYYKlfxBmLYAH64oU7XDY=
       - l1rIzUWt3rlAfJvhy1blt79PIrWxNLcZPFE1GOSbFjA=
     accounts:
       - 0:2152D265F85AFBFE12B4DCC0C97F46B8433BBA5F08D4B9545F158FA5FC3D1026
@@ -190,14 +175,12 @@ actions:
     amount: null
     value: 1000000
     opcode: null
-    extra:
+    data:
+      comment_encrypted: false
       parent_gasless_action: nwfbQNi4HfkPOZI1XSw0bZAwjtV7O0ZWnuF43/BZMAA=
-    ton_transfer_data:
-      content: null
-      encrypted: false
     tx_hashes:
-      - 2jDugP7G9xqtbQO+ju/63r5v33/4waCMmF+LpBX4rzo=
       - TOhPnASnfnLZ7MwH4diBP2KYYKlfxBmLYAH64oU7XDY=
+      - 2jDugP7G9xqtbQO+ju/63r5v33/4waCMmF+LpBX4rzo=
     accounts:
       - 0:32C511B515F6351C90AA9A2BBF910E93F0FCDBC7574E914C945FD453FAD47438
       - 0:A1D462D9CBBB1CE3237865E24A5429936453A7A9E66F54640679E558F10C6F0E

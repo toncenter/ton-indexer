@@ -17,11 +17,11 @@ actions:
     amount: 1039294482
     value: null
     opcode: null
-    nft_listing_data:
-      nft_item_index: "49537395384008057067269537389370493623972960361004178658865782902375040694084"
+    data:
+      nft_index: "49537395384008057067269537389370493623972960361004178658865782902375040694084"
     tx_hashes:
-      - W+LoUd3s3t7t5J6JmWGN3FEpuwTaJ2Qs8MUxIqV76oI=
       - dBheL4eVn//cyuCbmLu7V6Sf9cAiHwUYeLMs+cR8BFY=
+      - W+LoUd3s3t7t5J6JmWGN3FEpuwTaJ2Qs8MUxIqV76oI=
     accounts:
       - 0:081093E0B25DAA48AFC5BC0F2CAC0AAAEF515C2872F1E40C1A4AFBD33B88AE81
       - 0:A1D462D9CBBB1CE3237865E24A5429936453A7A9E66F54640679E558F10C6F0E
@@ -45,12 +45,11 @@ actions:
     amount: null
     value: 1039294482
     opcode: null
-    ton_transfer_data:
-      content: null
-      encrypted: false
+    data:
+      comment_encrypted: false
     tx_hashes:
-      - W+LoUd3s3t7t5J6JmWGN3FEpuwTaJ2Qs8MUxIqV76oI=
       - dBheL4eVn//cyuCbmLu7V6Sf9cAiHwUYeLMs+cR8BFY=
+      - W+LoUd3s3t7t5J6JmWGN3FEpuwTaJ2Qs8MUxIqV76oI=
     accounts:
       - 0:081093E0B25DAA48AFC5BC0F2CAC0AAAEF515C2872F1E40C1A4AFBD33B88AE81
       - 0:A1D462D9CBBB1CE3237865E24A5429936453A7A9E66F54640679E558F10C6F0E

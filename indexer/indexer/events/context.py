@@ -10,4 +10,3 @@ session: ContextVar[AsyncSession] = ContextVar('db_session', default=None)
 dedust_pools: ContextVar[dict] = ContextVar('dedust_pools', default={})
 # noinspection PyTypeChecker
 interface_repository: ContextVar[InterfaceRepository] = ContextVar('interface_repository', default=None)
-dns_auction_events: ContextVar[dict[str, dict]] = ContextVar('dns_auction_events', default={})

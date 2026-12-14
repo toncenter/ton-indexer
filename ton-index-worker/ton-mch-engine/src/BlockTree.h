@@ -3,7 +3,7 @@
 // first-seen order.
 #pragma once
 
-#include "TraceLoader.h"
+#include "TraceModel.h"
 #include "Value.h"
 
 #include "td/utils/Status.h"
@@ -106,6 +106,9 @@ struct Block {
 
   bool failed{false};
   bool broken{false};
+  // True when next_blocks is deduplicated, sorted by min_lt, and contains only
+  // unparented direct children whose previous_block == this.
+  bool next_blocks_compacted{false};
 
   std::int64_t min_lt{0};
   std::int64_t min_lt_without_initiating_tx{0};
@@ -114,6 +117,7 @@ struct Block {
   void connect(Block *other) {
     next_blocks.push_back(other);
     other->previous_block = this;
+    next_blocks_compacted = false;
   }
 
   Block *topmost_parent() {

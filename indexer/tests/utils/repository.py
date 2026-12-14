@@ -10,12 +10,8 @@ from tests.utils.trace_deserializer import (
 
 
 class TestInterfaceRepository(InterfaceRepository):
-    def __init__(self, interfaces=None, dns_auction_events=None):
+    def __init__(self, interfaces=None):
         self.interfaces = interfaces or {}
-        self.dns_auction_events = dns_auction_events or {}
-
-    async def get_dns_auction_events(self, tx_hashes: list[str]) -> dict[str, dict]:
-        return {h: self.dns_auction_events[h] for h in tx_hashes if h in self.dns_auction_events}
 
     async def get_jetton_wallet(self, address: str):
         if address in self.interfaces and 'JettonWallet' in self.interfaces[address]:

@@ -17,8 +17,7 @@ actions:
     amount: null
     value: null
     opcode: null
-    jetton_swap_data:
-      dex: tonco
+    data:
       dex_incoming_transfer:
         amount: 249994060
         asset: 0:B113A994B5024A16719F69139328EB759596C38A25F59028B146FECDC3621DFE
@@ -28,13 +27,11 @@ actions:
         source_jetton_wallet: 0:BEAED9C742C1560BFDC2DB90B6F813B85979B8789B2C0ECFD0CC66A5050845C8
       dex_outgoing_transfer:
         amount: 204497525235
-        asset: null
         destination: 0:638E626EB24B9AE5975395A349832E6F9D2EB4E6A0AFCA513AF6B80239187B5C
-        destination_jetton_wallet: null
         source: 0:13D2708EDB4BC2EA0CE9C9425B588EC42E746F0000775472776758D742CC3A28
-        source_jetton_wallet: null
-      min_out_amount: 204497525235
+      min_out_amount: 204472043814
       peer_swaps: []
+      protocol: tonco
       sender: 0:638E626EB24B9AE5975395A349832E6F9D2EB4E6A0AFCA513AF6B80239187B5C
     tx_hashes:
       - 6yApnZMI3QtIQhJ6gYKrA8Yi9XJ9qCp51ttDJAtWtw8=
