@@ -42,6 +42,7 @@ private:
   };
   std::unordered_map<std::uint32_t, AssembledSeqno> assembled_seqnos_;
   std::set<std::uint32_t> indexed_seqnos_;
+  std::uint32_t live_insert_from_{0};
   std::unordered_set<std::uint32_t> skip_insert_seqnos_;
 
   td::actor::ActorId<DbScanner> db_scanner_;

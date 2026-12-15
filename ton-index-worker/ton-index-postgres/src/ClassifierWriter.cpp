@@ -1,4 +1,5 @@
 #include "ClassifierWriter.h"
+#include "LeaderLease.h"
 
 #include "ActionJson.h"
 #include "ClassifierFailure.h"

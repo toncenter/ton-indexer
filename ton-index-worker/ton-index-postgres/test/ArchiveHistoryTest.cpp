@@ -1,4 +1,5 @@
-#include "ArchiveWriter.h"
+#include "HistoryWriter.h"
+#include "LeaderLease.h"
 #include "ClassifyCore.h"
 #include "CreatePqKeys.h"
 #include "convert-utils.h"
@@ -43,11 +44,11 @@ InsertTaskStruct fixture(std::uint32_t seqno) {
   block.gen_utime = UINT32_MAX;
   block.root_hash = block.file_hash = block.rand_seed = block.created_by = td::base64_encode(hash(seqno).as_slice());
   block.global_balance = coins;
-  if (seqno == 11) {
+  if (seqno == 11 || seqno == 12) {
     schema::Transaction tx{};
-    tx.lt = 50;
+    tx.lt = seqno == 11 ? 50 : 51;
     tx.mc_seqno = seqno;
-    tx.hash = hash(50);
+    tx.hash = hash(tx.lt);
     tx.now = UINT32_MAX;
     tx.account = block::StdAddress::parse(wallet).move_as_ok();
     tx.orig_status = tx.end_status = schema::AccountStatus::nonexist;
@@ -119,19 +120,69 @@ InsertTaskStruct fixture(std::uint32_t seqno) {
 }
 
 class Test : public td::actor::Actor {
+ public:
+  explicit Test(std::string mode) : mode_(std::move(mode)) {}
+
+ private:
+  std::string mode_;
+
+  td::actor::Task<td::Unit> live_test() {
+    using namespace td::actor;
+    auto progress = create_actor<ProgressTracker>("Progress", "");
+    if (mode_ == "track") {
+      for (int i = 0; i < 100; ++i) send_closure(progress.get(), &ProgressTracker::notify);
+      auto f = co_await ask(progress.get(), &ProgressTracker::catch_up);
+      LOG(INFO) << "Caught up to " << f;
+      co_return td::Unit{};
+    }
+    const auto bodies = mode_ == "hot" ? storage::Bodies::ByBlock : storage::Bodies::ByHash;
+    auto lease = create_actor<LeaderLease>("Lease", "", "test-leader");
+    co_await ask(lease.get(), &LeaderLease::acquire);
+    LiveHistory live{progress.get(), "test-leader", [this](std::uint32_t last) -> Task<td::Unit> {
+      CHECK(last == 12);
+      pqxx::connection c;
+      pqxx::work txn(c);
+      // A second connection can still see neither block nor the pending
+      // classification. No leader lock may be held during the wait.
+      CHECK(!txn.query_value<bool>("SELECT EXISTS (SELECT FROM blocks)"));
+      CHECK(!txn.query_value<bool>("SELECT EXISTS (SELECT FROM _classifier_block_issues)"));
+      txn.exec("SET LOCAL lock_timeout = '2s'");
+      txn.exec("SELECT * FROM _ton_indexer_leader FOR UPDATE");
+      if (mode_ == "fenced") txn.exec("UPDATE _ton_indexer_leader SET leader_worker_id='successor'");
+      txn.commit();
+      co_return td::Unit{};
+    }};
+    auto writer = create_actor<HistoryWriter>("Writer", "", true, false, bodies, std::move(live));
+    std::vector<InsertTaskStruct> batch;
+    batch.push_back(fixture(12));
+    batch.push_back(fixture(11));
+    co_await ask(writer.get(), &HistoryWriter::write, std::move(batch));
+    if (mode_ == "crash") {
+      // Only the writer's own notification can start the blocked UPDATE.
+      co_await coro_sleep(td::Timestamp::in(40));
+    }
+    CHECK((co_await ask(progress.get(), &ProgressTracker::catch_up)) == 12);
+    co_return td::Unit{};
+  }
+
   void start_up() override {
     run().start_immediate().detach();
   }
 
   td::actor::Task<td::Unit> run() {
+    if (mode_ != "lost-commit") {
+      (co_await live_test().wrap()).ensure();
+      td::actor::SchedulerContext::get().stop();
+      co_return td::Unit{};
+    }
     // Deliberately out of order. Participant in 11 has the same values
     // as in 9, but must still protect against an older snapshot from 10.
-    auto writer = td::actor::create_actor<ArchiveWriter>("Writer", "", false, false);
+    auto writer = td::actor::create_actor<HistoryWriter>("Writer", "", false, false);
     for (auto seqno : {9u, 11u, 10u}) {
       std::vector<InsertTaskStruct> batch;
       batch.push_back(fixture(seqno));
       if (seqno == 9) batch.push_back(fixture(5));  // sparse batch with a lost COMMIT response
-      co_await td::actor::ask(writer.get(), &ArchiveWriter::write, std::move(batch));
+      co_await td::actor::ask(writer.get(), &HistoryWriter::write, std::move(batch));
     }
     td::actor::SchedulerContext::get().stop();
     co_return td::Unit{};
@@ -139,8 +190,10 @@ class Test : public td::actor::Actor {
 };
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
   td::actor::Scheduler scheduler({2});
-  scheduler.run_in_context([] { td::actor::create_actor<Test>("ArchiveTest").release(); });
+  scheduler.run_in_context([&] {
+    td::actor::create_actor<Test>("HistoryTest", argc > 1 ? argv[1] : "lost-commit").release();
+  });
   scheduler.run();
 }

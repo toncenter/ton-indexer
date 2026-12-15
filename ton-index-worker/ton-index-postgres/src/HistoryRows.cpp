@@ -666,7 +666,8 @@ void insert_transactions(PostgresTableTarget txn, const std::vector<InsertTaskSt
   stream.finish();
 }
 
-void insert_messages(PostgresTableTarget txn, const std::vector<InsertTaskStruct>& tasks, bool with_copy) {
+void insert_messages(PostgresTableTarget txn, const std::vector<InsertTaskStruct>& tasks, bool with_copy,
+                     storage::Bodies layout) {
   // Only a committed outgoing message publishes keys. Buffer this sparse
   // projection until the messages COPY stream has closed on the same txn.
   struct Publication {
@@ -677,7 +678,8 @@ void insert_messages(PostgresTableTarget txn, const std::vector<InsertTaskStruct
   std::vector<Publication> publications;
   // Views point into the parsed messages. A uniform key order also prevents
   // concurrent batches from taking shared content keys in opposite order.
-  std::map<td::Bits256, std::string_view> contents;
+  const bool by_block = layout == storage::Bodies::ByBlock;
+  std::map<std::pair<std::uint32_t, td::Bits256>, std::string_view> contents;
   std::initializer_list<std::string_view> columns = {"tx_hash", "tx_lt", "mc_seqno", "msg_hash", "direction", "trace_id", "source", "destination",
                                                 "value", "value_extra_currencies", "fwd_fee", "ihr_fee", "extra_flags", "created_lt", "created_at",
                                                 "opcode", "ihr_disabled", "bounce", "bounced", "import_fee", "body_hash", "init_state_hash", "msg_hash_norm"};
@@ -692,7 +694,7 @@ void insert_messages(PostgresTableTarget txn, const std::vector<InsertTaskStruct
       auto remember = [&](const td::Ref<vm::Cell>& cell, std::string_view boc) {
         if (cell->get_hash() == empty) return;
         if (boc.empty()) throw std::runtime_error("Missing BOC for message " + msg.hash.to_hex());
-        contents.emplace(cell->get_hash().bits(), boc);
+        contents.try_emplace(std::make_pair(by_block ? tx.mc_seqno : 0u, cell->get_hash().bits()), boc);
       };
       remember(msg.body, msg.body_boc);
       if (msg.init_state.not_null()) {
@@ -750,9 +752,15 @@ void insert_messages(PostgresTableTarget txn, const std::vector<InsertTaskStruct
   }
   stream.finish();
   if (!contents.empty()) {
-    PopulateTableStream bodies(txn, "message_contents", {"hash", "body"}, 1000, false);
+    std::initializer_list<std::string_view> hot_columns = {"mc_seqno", "hash", "body"};
+    std::initializer_list<std::string_view> retained_columns = {"hash", "body"};
+    PopulateTableStream bodies(txn, by_block ? "message_contents_hot" : "message_contents",
+                               by_block ? hot_columns : retained_columns, 1000, false);
     bodies.setConflictDoNothing();
-    for (const auto& [hash, boc] : contents) bodies.insert_row(std::tie(hash, boc));
+    for (const auto& [key, boc] : contents) {
+      if (by_block) bodies.insert_row(std::tie(key.first, key.second, boc));
+      else bodies.insert_row(std::tie(key.second, boc));
+    }
     bodies.finish();
   }
   if (!publications.empty()) {
@@ -1219,7 +1227,7 @@ void insert_traces(PostgresTableTarget txn, const HistoryEvents& events, bool wi
 }  // namespace
 
 void populate_history(PostgresTableTarget txn, const std::vector<InsertTaskStruct>& tasks,
-                      const HistoryEvents& events, bool direct_copy, bool gramstat) {
+                      const HistoryEvents& events, bool direct_copy, bool gramstat, storage::Bodies bodies) {
   insert_blocks(txn, tasks, direct_copy);
   jetton_history::postgres::insert_states(txn, tasks);
   nft_history::postgres::insert_states(txn, tasks);
@@ -1230,7 +1238,7 @@ void populate_history(PostgresTableTarget txn, const std::vector<InsertTaskStruc
   }
   insert_shard_state(txn, tasks, direct_copy);
   insert_transactions(txn, tasks, direct_copy);
-  insert_messages(txn, tasks, direct_copy);
+  insert_messages(txn, tasks, direct_copy, bodies);
   insert_jetton_transfers(txn, events, direct_copy);
   insert_jetton_burns(txn, events, direct_copy);
   insert_nft_transfers(txn, events, direct_copy);
@@ -1241,9 +1249,10 @@ void populate_history(PostgresTableTarget txn, const std::vector<InsertTaskStruc
   insert_validator_snapshots(txn, tasks);
 }
 
-PreparedCopyBatch prepare_cold_history(const std::vector<InsertTaskStruct>& tasks, bool replay, bool gramstat) {
+PreparedCopyBatch prepare_history(const std::vector<InsertTaskStruct>& tasks, bool replay, bool gramstat,
+                                  storage::Bodies bodies) {
   PreparedCopyBatch batch;
   auto events = prepare_history_events(tasks);
-  populate_history(batch, tasks, *events, !replay, gramstat);
+  populate_history(batch, tasks, *events, !replay, gramstat, bodies);
   return batch;
 }

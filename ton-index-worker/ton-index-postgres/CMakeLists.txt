@@ -14,7 +14,9 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 add_library(archive-history STATIC
-    src/ArchiveWriter.cpp
+    src/HistoryWriter.cpp
+    src/LeaderLease.cpp
+    src/ProgressTracker.cpp
     src/ClassifierWriter.cpp
     src/HistoryRows.cpp
     src/GramstatPostgres.cpp
@@ -111,5 +113,9 @@ if (Python3_Interpreter_FOUND AND GRAMSTAT_INITDB AND GRAMSTAT_PG_CTL)
         ${CMAKE_CURRENT_SOURCE_DIR}/test/archive_history.py
         $<TARGET_FILE:test-archive-history> ${GRAMSTAT_INITDB} ${GRAMSTAT_PG_CTL}
         $<TARGET_FILE:ton-index-postgres-migrate>)
-    set_tests_properties(gramstat_postgres pg_connection_actor archive_history PROPERTIES SKIP_RETURN_CODE 77)
+    add_test(NAME live_history COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test/live_history.py
+        $<TARGET_FILE:test-archive-history> ${GRAMSTAT_INITDB} ${GRAMSTAT_PG_CTL}
+        $<TARGET_FILE:ton-index-postgres-migrate> $<TARGET_FILE:ton-index-postgres>)
+    set_tests_properties(gramstat_postgres pg_connection_actor archive_history live_history PROPERTIES SKIP_RETURN_CODE 77)
 endif()

@@ -79,6 +79,22 @@ def compare_classification(expect_deferred=False):
     assert len(read(COLD, "_classifier_tasks")) == int(expect_deferred)
 
 
+def compare_live(mch):
+    # Live can commit past B before the test stops it. Compare only the
+    # completed interval against an uninterrupted 1.4 archive.
+    control = (os.environ["LIVE_CONTROL_DB"], COLD[1])
+    bounds = (int(os.environ["A"]), int(os.environ["B"]))
+    keys = {"blocks": "mc_block_seqno", "transactions": "mc_block_seqno",
+            "messages": "mc_seqno", "traces": "mc_seqno_end"}
+    if mch:
+        keys.update(actions="trace_mc_seqno_end", action_accounts="trace_mc_seqno_end",
+                    _blocks_classified="mc_seqno")
+    for table, column in keys.items():
+        sql = f"SELECT to_jsonb(t) FROM {table} t WHERE {column} BETWEEN {bounds[0]} AND {bounds[1]}"
+        compare(table, [json.loads(line) for line in query(control, sql)],
+                [json.loads(line) for line in query(COLD, sql)])
+
+
 def main():
     for table in ("blocks", "shard_state", "transactions", "messages", "message_contents", "traces",
                   "jetton_transfers", "jetton_burns", "nft_transfers", "jetton_wallet_states", "nft_item_states",

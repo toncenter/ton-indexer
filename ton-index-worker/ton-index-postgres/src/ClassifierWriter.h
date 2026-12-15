@@ -17,19 +17,6 @@
 
 namespace mch {
 
-inline constexpr auto kCheckLeader = R"(
-    WITH ts AS (
-      SELECT clock_timestamp() AS checked_at
-    )
-    UPDATE _ton_indexer_leader
-    SET last_heartbeat = ts.checked_at
-    FROM ts
-    WHERE id = 1
-      AND leader_worker_id = $1
-      AND last_heartbeat >= ts.checked_at - INTERVAL '20 seconds'
-    RETURNING 1;
-  )";
-
 using PgId = td::actor::ActorId<pg::PgConnectionActor>;
 pg::Request pending_blocks_request(const std::vector<std::uint32_t>& seqnos);
 void record_pending_blocks(pqxx::dbtransaction &txn, const std::vector<std::uint32_t> &seqnos);

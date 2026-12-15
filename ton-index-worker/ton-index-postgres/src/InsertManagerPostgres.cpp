@@ -1,9 +1,11 @@
 #include "td/utils/JsonBuilder.h"
+#include "td/utils/Random.h"
 #include "td/utils/crypto.h"
 #include "td/utils/base64.h"
 #include "td/utils/misc.h"
 #include "InsertManagerPostgres.h"
-#include "ArchiveWriter.h"
+#include "HistoryWriter.h"
+#include "LeaderLease.h"
 #include "HistoryRows.h"
 #include "ClassifierWriter.h"
 #include "GramstatPostgres.h"
@@ -11,6 +13,7 @@
 #include "Statistics.h"
 #include "version.h"
 #include "postgresql_tools.h"
+#include "KvrocksClient.h"
 #include "KvrocksState.h"
 #include "KvrocksProgress.h"
 
@@ -27,6 +30,9 @@
 #include <vector>
 
 
+// Legacy state preparation and Kvrocks batch implementation. Keep the CPU
+// preparation helpers here until StateWriter takes over. No v1.4 history
+// batch is dispatched to InsertBatchPostgres.
 class PostgresLeaderHeartbeat: public td::actor::Actor {
 public:
   PostgresLeaderHeartbeat(std::string connection_string, std::string worker_id) :
@@ -102,7 +108,6 @@ public:
                       std::int32_t latest_states_prepare_chunk_size = 128,
                       PartitionManagerConfig partition_config = {},
                       bool no_leader = false,
-                      bool disable_progress_advance = false,
                       bool kvrocks_skip_current_tables = false,
                       bool pg_no_copy = false,
                       bool collect_gramstat = false) :
@@ -112,7 +117,6 @@ public:
     latest_states_prepare_chunk_size_(latest_states_prepare_chunk_size),
     partition_config_(partition_config),
     no_leader_(no_leader),
-    disable_progress_advance_(disable_progress_advance),
     kvrocks_skip_current_tables_(kvrocks_skip_current_tables),
     collect_gramstat_(collect_gramstat),
     with_copy_(!pg_no_copy) {
@@ -137,7 +141,6 @@ private:
   std::int32_t latest_states_prepare_chunk_size_;
   PartitionManagerConfig partition_config_;
   bool no_leader_;
-  bool disable_progress_advance_;
   bool kvrocks_skip_current_tables_;
   bool collect_gramstat_;
   bool with_copy_{true};
@@ -187,7 +190,6 @@ private:
   void ensure_inserted();
   std::optional<std::pair<std::uint32_t, std::uint32_t>> get_batch_seqno_range() const;
   void ensure_batch_partitions(pqxx::connection& c);
-  void advance_progress_after_commit(pqxx::connection& c);
   void drop_old_partitions_after_commit(pqxx::connection& c);
   void publish_split_after_commit(pqxx::connection &c);
 };
@@ -314,7 +316,7 @@ auto get_ordered_values(const Container& values, KeyFn key_fn) {
 }
 
 void ensure_still_leader(pqxx::work& txn, const std::string& worker_id) {
-  auto result = txn.exec(mch::kCheckLeader, pqxx::params{worker_id});
+  auto result = txn.exec(kCheckLeader, pqxx::params{worker_id});
   if (result.empty()) {
     throw std::runtime_error("Lost Postgres leader lease before commit");
   }
@@ -2552,11 +2554,12 @@ std::string get_worker_id() {
 #define HOST_NAME_MAX 64
 #endif
 
-  char hostname[HOST_NAME_MAX];
+  char hostname[HOST_NAME_MAX + 1]{};
   if (gethostname(hostname, HOST_NAME_MAX) != 0) {
     throw std::runtime_error("Failed to get hostname");
   }
-  std::string worker_id = std::string{hostname} + "_" + std::to_string(getpid());
+  std::string worker_id = std::string{hostname} + "_" + std::to_string(getpid()) + "_" +
+                          std::to_string(td::Random::secure_uint64());
   return worker_id;
 }
 
@@ -2722,20 +2725,6 @@ void InsertBatchPostgres::publish_split_after_commit(pqxx::connection& c) {
   }
 }
 
-
-void InsertBatchPostgres::advance_progress_after_commit(pqxx::connection& c) {
-  if (disable_progress_advance_) {
-    return;
-  }
-
-  try {
-    pqxx::work txn(c);
-    txn.exec("SELECT advance_ton_indexer_progress(1000, false)");
-    txn.commit();
-  } catch (const std::exception& e) {
-    LOG(WARNING) << "Failed to advance Postgres indexer progress after commit: " << e.what();
-  }
-}
 
 void InsertBatchPostgres::do_insert() {
   bool preparing = false;
@@ -2930,10 +2919,6 @@ void InsertBatchPostgres::commit_prepared_batch() {
   td::Timer data_timer;
   pqxx::work txn(c);
   auto classifications = collect_classifications();
-  if (disable_progress_advance_) {
-    txn.exec0("SET LOCAL ton_indexer.advance_progress = 'off'");
-  }
-
   populate_history(txn, insert_tasks_, *prepared_batch_->history_events, with_copy_, collect_gramstat_);
   if (write_postgres_state_tables) {
     insert_account_states(txn, with_copy_);
@@ -2983,7 +2968,6 @@ void InsertBatchPostgres::commit_prepared_batch() {
   raw_committed_ = true;
   reset_prepare_state();
 
-  advance_progress_after_commit(c);
   publish_split_after_commit(c);
   drop_old_partitions_after_commit(c);
 
@@ -3429,177 +3413,69 @@ void InsertBatchPostgres::insert_contract_methods(pqxx::work &txn) {
 //
 
 void InsertManagerPostgres::start_up() {
-  std::optional<Version> db_version{};
-  try {
-    db_version = get_current_db_version(credential_.get_connection_string());
-  } catch (const std::exception &e) {
-    LOG(ERROR) << "Error getting database version: " << e.what();
-    std::_Exit(2);
-  }
-
-  if (!db_version.has_value()) {
-    LOG(ERROR) << "Database version is not set, run `ton-index-postgres-migrate` to prepare the database";
-    std::_Exit(2);
-  }
-  if (*db_version != latest_version) {
-    LOG(ERROR) << "database version " << db_version->str() << ", writer requires "
-               << latest_version.str();
-    std::_Exit(2);
-  }
-
-  try {
-    pqxx::connection c(credential_.get_connection_string());
-    const auto role = pqxx::read_transaction(c).query_value<std::string>(
-        "SELECT role FROM ton_db_version WHERE id = 1");
-    if (archive_) {
-      if (role != "cold" && role != "standalone") throw std::runtime_error("Invalid archive target");
-      if (!partition_config_.partition_size_mc_seqnos) throw std::runtime_error("Invalid partition size");
-      // Prepare only the requested range before the first insert. No live
-      // maintenance, retention or split publication in an archive worker.
-      auto config = partition_config_;
-      config.enabled = true;
-      config.precreate_count = 0;
-      PartitionManagerPostgres partitions(config);
-      // Bound the number of relation locks held in a single DDL transaction.
-      const std::uint64_t size = config.partition_size_mc_seqnos;
-      for (std::uint64_t start = archive_->first; start <= archive_->last; ) {
-        auto end = std::min<std::uint64_t>(archive_->last, (start / size + 8) * size - 1);
-        partitions.ensure_partitions(c, start, end);
-        start = end + 1;
-      }
-    } else if (role != "hot") {
-      throw std::runtime_error("Expected hot database. For cold use --from, --to and --no-leader");
-    }
-  } catch (const std::exception& e) {
-    LOG(ERROR) << "Cannot initialize PostgreSQL writer: " << e.what();
-    std::_Exit(2);
-  }
-
-  if (collect_gramstat_) {
-    try {
-      pqxx::connection c(credential_.get_connection_string());
-      pqxx::work txn(c);
-      gramstat::postgres::ensure_schema(txn);
-      txn.commit();
-      LOG(INFO) << "Gramstat enabled: writing deployments and account_deltas";
-    } catch (const std::exception& e) {
-      LOG(ERROR) << "Error preparing Gramstat schema: " << e.what();
-      std::_Exit(2);
-    }
-  }
-
+  const auto dsn = credential_.get_connection_string();
   if (archive_) {
-    LOG(INFO) << "Cold archive " << archive_->first << ".." << archive_->last << " (history only)";
-    InsertManagerBase::start_up();
-    return;
+    partition_config_.enabled = true;
+    partition_config_.precreate_count = 0;
+    ensure_partitions(archive_->first, archive_->last);
+  } else {
+    const auto worker = get_worker_id();
+    lease_ = td::actor::create_actor<LeaderLease>("LeaderLease", dsn, worker);
+    progress_ = td::actor::create_actor<ProgressTracker>("ProgressTracker", dsn);
+    live_.emplace(LiveHistory{progress_.get(), worker, {}});
   }
+  InsertManagerBase::start_up();
+}
 
-  if (kvrocks_config_.enabled) {
-    try {
-      KvrocksClient kvrocks(kvrocks_config_);
-      kvrocks_ = kvrocks.make_redis();
-      auto ping_response = kvrocks_->ping();
-      if (ping_response != "PONG") {
-        throw std::runtime_error("unexpected Kvrocks PING response: " + ping_response);
-      }
-      kvrocks_state::load_kvrocks_scripts(*kvrocks_);
-      LOG(INFO) << "Kvrocks connection ready: " << kvrocks_config_.describe()
-                << "; state and kv tables will be written to Kvrocks only";
-    } catch (const std::exception &e) {
-      LOG(ERROR) << "Error connecting to Kvrocks: " << e.what();
-      std::_Exit(2);
+// DDL is administrative. Run it only on reaching an unprepared partition,
+// before assigning a writer slot. Never do catalog work per live batch.
+void InsertManagerPostgres::ensure_partitions(std::uint32_t first, std::uint32_t last) {
+  if (!partition_config_.enabled) return;
+  if (partitions_ && first >= partitions_->first && last < partitions_->second) return;
+  const std::uint64_t size = partition_config_.partition_size_mc_seqnos;
+  CHECK(size > 0);
+  try {
+    pqxx::connection db(credential_.get_connection_string());
+    PartitionManagerPostgres manager(partition_config_);
+    for (std::uint64_t start = first; start <= last;) {
+      const auto end = std::min<std::uint64_t>(last, (start / size + 8) * size - 1);
+      manager.ensure_partitions(db, start, end);
+      start = end + 1;
     }
-  } else {
-    LOG(INFO) << "Kvrocks connection is not configured; Postgres-only state writes remain enabled";
+    partitions_ = {first / size * size, (last / size + 1 + partition_config_.precreate_count) * size};
+  } catch (const std::exception& e) {
+    LOG(FATAL) << "Cannot prepare history partitions: " << e.what();
   }
-
-  if (partition_config_.enabled) {
-    LOG(INFO) << "Postgres hot partition management enabled: partition_size_mc_seqnos="
-              << partition_config_.partition_size_mc_seqnos
-              << ", retention_mc_seqnos=" << partition_config_.retention_mc_seqnos
-              << ", precreate_count=" << partition_config_.precreate_count;
-  }
-  if (kvrocks_skip_current_tables_) {
-    LOG(INFO) << "Kvrocks current/upsert table writes are disabled for this writer";
-  }
-  if (pg_no_copy_) {
-    LOG(INFO) << "Postgres COPY is disabled; historical tables will use INSERT ... ON CONFLICT";
-  }
-  
-  worker_id_ = get_worker_id();
-  if (no_leader_) {
-    LOG(WARNING) << "Postgres leader/standby coordination is disabled";
-  } else {
-    leader_heartbeat_ = td::actor::create_actor<PostgresLeaderHeartbeat>(
-        td::actor::ActorOptions().with_name("postgres_leader_heartbeat").with_poll(), credential_.get_connection_string(), worker_id_);
-  }
-  alarm_timestamp() = td::Timestamp::in(1.0);
 }
 
-void InsertManagerPostgres::set_max_data_depth(std::int32_t value) {
-  LOG(INFO) << "InsertManagerPostgres max_data_depth set to " << value; 
-  max_data_depth_ = value;
-}
-
-void InsertManagerPostgres::set_latest_states_prepare_parallelism(std::int32_t value) {
-  latest_states_prepare_parallelism_ = std::max<std::int32_t>(1, value);
-  LOG(INFO) << "InsertManagerPostgres latest_states_prepare_parallelism set to " << latest_states_prepare_parallelism_;
-}
-
-void InsertManagerPostgres::set_latest_states_prepare_chunk_size(std::int32_t value) {
-  latest_states_prepare_chunk_size_ = std::max<std::int32_t>(1, value);
-  LOG(INFO) << "InsertManagerPostgres latest_states_prepare_chunk_size set to " << latest_states_prepare_chunk_size_;
-}
-
-void InsertManagerPostgres::archive_finished(td::actor::ActorOwn<ArchiveWriter> writer,
+void InsertManagerPostgres::history_finished(td::actor::ActorOwn<HistoryWriter> writer,
                                              td::Promise<InsertResult> done) {
   idle_writers_.push_back(std::move(writer));
   done.set_result(InsertResult{});
 }
 
-void InsertManagerPostgres::create_insert_actor(std::vector<InsertTaskStruct> insert_tasks,
-                                                td::Promise<InsertManagerInterface::InsertResult> promise) {
-  if (archive_) {
-    if (idle_writers_.empty()) {
-      idle_writers_.push_back(td::actor::create_actor<ArchiveWriter>(
-          "ColdHistory", credential_.get_connection_string(), archive_->force || collect_gramstat_, collect_gramstat_));
-    }
-    auto writer = std::move(idle_writers_.back());
-    idle_writers_.pop_back();
-    auto id = writer.get();
-    auto done = td::PromiseCreator::lambda(
-        [self = actor_id(this), writer = std::move(writer), promise = std::move(promise)](td::Result<td::Unit> result) mutable {
-          result.ensure();
-          td::actor::send_closure(self, &InsertManagerPostgres::archive_finished, std::move(writer), std::move(promise));
-        });
-    td::actor::send_closure_later(id, &ArchiveWriter::write, std::move(insert_tasks), std::move(done));
-    return;
+void InsertManagerPostgres::create_insert_actor(std::vector<InsertTaskStruct> tasks, td::Promise<InsertResult> promise) {
+  if (live_ && partition_config_.enabled) {
+    const auto [first, last] = std::minmax_element(tasks.begin(), tasks.end(),
+        [](const auto& a, const auto& b) { return a.mc_seqno_ < b.mc_seqno_; });
+    ensure_partitions(first->mc_seqno_, last->mc_seqno_);
   }
-  td::actor::ActorId<PostgresLeaderHeartbeat> leader_heartbeat;
-  if (!no_leader_) {
-    if (leader_heartbeat_.empty() || !leader_heartbeat_.is_alive()) {
-      leader_heartbeat_ = td::actor::create_actor<PostgresLeaderHeartbeat>(
-          td::actor::ActorOptions().with_name("postgres_leader_heartbeat").with_poll(), credential_.get_connection_string(), worker_id_);
-    }
-    leader_heartbeat = td::actor::actor_dynamic_cast<PostgresLeaderHeartbeat>(leader_heartbeat_.get());
+  if (idle_writers_.empty()) {
+    // Live batches may contain an already durable suffix after a gap or a
+    // pending MCH replay. Staged COPY keeps the writes idempotent.
+    const bool replay = !archive_ || archive_->force || collect_gramstat_;
+    idle_writers_.push_back(td::actor::create_actor<HistoryWriter>(
+        "HistoryWriter", credential_.get_connection_string(), replay, collect_gramstat_, bodies_, live_));
   }
-  td::actor::create_actor<InsertBatchPostgres>(
-      "insert_batch_postgres",
-      credential_,
-      kvrocks_,
-      leader_heartbeat,
-      worker_id_,
-      std::move(insert_tasks),
-      std::move(promise),
-      max_data_depth_,
-      latest_states_prepare_parallelism_,
-      latest_states_prepare_chunk_size_,
-      partition_config_,
-      no_leader_,
-      false,
-      kvrocks_skip_current_tables_,
-      pg_no_copy_,
-      collect_gramstat_).release();
+  auto writer = std::move(idle_writers_.back());
+  idle_writers_.pop_back();
+  auto id = writer.get();
+  auto done = td::PromiseCreator::lambda(
+      [self = actor_id(this), writer = std::move(writer), promise = std::move(promise)](td::Result<td::Unit> result) mutable {
+        result.ensure();
+        td::actor::send_closure(self, &InsertManagerPostgres::history_finished, std::move(writer), std::move(promise));
+      });
+  td::actor::send_closure_later(id, &HistoryWriter::write, std::move(tasks), std::move(done));
 }
 
 void InsertManagerPostgres::get_existing_seqnos(td::Promise<std::vector<std::uint32_t>> promise, std::int32_t from_seqno, std::int32_t to_seqno) {
@@ -3626,173 +3502,55 @@ void InsertManagerPostgres::get_existing_seqnos(td::Promise<std::vector<std::uin
   }
 }
 
-std::optional<std::int64_t> InsertManagerPostgres::ensure_kvrocks_progress_initialized(
-    std::int64_t pg_finalized_seqno) {
-  if (!kvrocks_ || kvrocks_skip_current_tables_) {
-    return std::nullopt;
-  }
-
-  auto watermark = kvrocks_progress::get_watermark(*kvrocks_);
-  if (!watermark.has_value()) {
-    LOG(ERROR) << "Kvrocks progress watermark is missing while Postgres progress is at " << pg_finalized_seqno
-               << ". If this is the first run with the watermark feature or Kvrocks was rebuilt on purpose, "
-               << "ignore this message; otherwise Kvrocks has lost its data and must be rebuilt manually. "
-               << "Initializing the watermark at " << pg_finalized_seqno;
-    kvrocks_progress::initialize_watermark_if_missing(*kvrocks_, pg_finalized_seqno);
-    watermark = pg_finalized_seqno;
-  }
-
-  if (failover_baseline_) {
-    failover_baseline_->kvrocks_watermark.store(*watermark, std::memory_order_relaxed);
-  }
-  return watermark;
+void InsertManagerPostgres::ensure_resume_state_initialized(td::Promise<bool> promise, std::int32_t) {
+  promise.set_error(td::Status::Error("Forced reindexing requires a bounded archive range"));
 }
 
-void InsertManagerPostgres::ensure_resume_state_initialized(td::Promise<bool> promise, std::int32_t from_seqno) {
-  LOG(INFO) << "Ensuring Postgres resume state is initialized";
-  try {
-    pqxx::connection c(credential_.get_connection_string());
-    pqxx::work txn(c);
-    constexpr std::int32_t first_indexable_mc_seqno = 1;
-    const auto initial_from_seqno = from_seqno >= first_indexable_mc_seqno ? from_seqno : first_indexable_mc_seqno;
-    const auto initial_finalized_seqno = initial_from_seqno - 1;
-    auto inserted = txn.exec(
-        "INSERT INTO _ton_indexer_progress(id, finalized_mc_seqno, updated_at) "
-        "VALUES (1, $1, NOW()) "
-        "ON CONFLICT (id) DO NOTHING "
-        "RETURNING finalized_mc_seqno",
-        pqxx::params{initial_finalized_seqno});
-
-    std::int32_t finalized_seqno = initial_finalized_seqno;
-    const auto initialized = !inserted.empty();
-    if (initialized) {
-      finalized_seqno = inserted[0][0].as<std::int32_t>();
-    } else {
-      auto rows = txn.exec("SELECT finalized_mc_seqno FROM _ton_indexer_progress WHERE id = 1");
-      if (rows.empty()) {
-        throw std::runtime_error("_ton_indexer_progress row is missing");
-      }
-      finalized_seqno = rows[0][0].as<std::int32_t>();
-    }
-    txn.commit();
-
-    if (initialized) {
-      LOG(INFO) << "Initialized Postgres resume state with finalized_mc_seqno " << initial_finalized_seqno;
-    }
-    ensure_kvrocks_progress_initialized(finalized_seqno);
-    if (failover_baseline_) {
-      failover_baseline_->finalized_mc_seqno.store(finalized_seqno, std::memory_order_relaxed);
-    }
-    promise.set_result(initialized);
-  } catch (const std::exception &e) {
-    promise.set_error(td::Status::Error(ErrorCode::DB_ERROR, PSLICE() << "Error initializing Postgres resume state: " << e.what()));
-  }
+void InsertManagerPostgres::get_resume_seqno(td::Promise<ResumeState> promise, std::int32_t from, std::int32_t) {
+  CHECK(live_);
+  resume(std::move(promise), from).start_immediate().detach();
 }
 
-// Returns the next seqno for normal indexing. The first process that sees an
-// empty _ton_indexer_progress table seeds it from --from, then fast-forwards it
-// through the already present contiguous masterchain blocks. Later restarts
-// always resume from persisted finalized_mc_seqno + 1 and do not trust --from.
-void InsertManagerPostgres::get_resume_seqno(td::Promise<InsertManagerInterface::ResumeState> promise,
-                                             std::int32_t from_seqno, std::int32_t to_seqno) {
-  LOG(INFO) << "Reading Postgres resume seqno";
+td::actor::Task<td::Unit> InsertManagerPostgres::resume(td::Promise<ResumeState> promise, std::int32_t from) {
+  (co_await td::actor::ask(lease_.get(), &LeaderLease::acquire).wrap()).ensure();
+  bool initialized = false;
   try {
-    pqxx::connection c(credential_.get_connection_string());
-    pqxx::work txn(c);
-    constexpr std::int32_t first_indexable_mc_seqno = 1;
-    const auto initial_from_seqno = from_seqno >= first_indexable_mc_seqno ? from_seqno : first_indexable_mc_seqno;
-    const auto initial_finalized_seqno = initial_from_seqno - 1;
-    auto inserted = txn.exec(
-        "INSERT INTO _ton_indexer_progress(id, finalized_mc_seqno, updated_at) "
-        "VALUES (1, $1, NOW()) "
-        "ON CONFLICT (id) DO NOTHING "
-        "RETURNING finalized_mc_seqno",
-        pqxx::params{initial_finalized_seqno});
-
-    std::int32_t finalized_seqno = initial_finalized_seqno;
-    const auto initialized_from_cli = !inserted.empty();
-    if (initialized_from_cli) {
-      finalized_seqno = inserted[0][0].as<std::int32_t>();
-    } else {
-      auto rows = txn.exec("SELECT finalized_mc_seqno FROM _ton_indexer_progress WHERE id = 1");
-      if (rows.empty()) {
-        throw std::runtime_error("_ton_indexer_progress row is missing");
+    pqxx::connection db(credential_.get_connection_string());
+    pqxx::work txn(db);
+    // An imported archive must have been checked and explicitly initialized.
+    // Never reconstruct a lost row from CLI arguments or max(seqno).
+    if (!txn.query_value<bool>("SELECT EXISTS (SELECT FROM _ton_indexer_progress WHERE id=1)")) {
+      if (txn.query_value<bool>("SELECT EXISTS (SELECT FROM blocks)")) {
+        throw std::runtime_error("Missing progress on populated history. Verify the archive before live startup");
       }
-      finalized_seqno = rows[0][0].as<std::int32_t>();
+      txn.exec("INSERT INTO _ton_indexer_progress(id,finalized_mc_seqno) VALUES (1,$1)",
+               pqxx::params{std::max(from, 1) - 1});
+      initialized = true;
     }
-
-    const auto finalized_before_fast_forward = finalized_seqno;
-    auto advanced = txn.exec("SELECT advance_ton_indexer_progress()");
-    if (advanced.empty() || advanced[0][0].is_null()) {
-      throw std::runtime_error("advance_ton_indexer_progress returned no finalized seqno");
-    }
-    finalized_seqno = advanced[0][0].as<std::int32_t>();
     txn.commit();
-
-    std::optional<std::uint32_t> pending_write_seqno;
-    if (finalized_seqno >= first_indexable_mc_seqno) {
-      const auto floor_seqno = static_cast<std::uint32_t>(
-          initialized_from_cli ? initial_from_seqno : first_indexable_mc_seqno);
-      const auto max_seqno = static_cast<std::uint32_t>(finalized_seqno);
-      const auto min_seqno = std::max(floor_seqno, max_seqno > 10000 ? max_seqno - 10000 : floor_seqno);
-      pqxx::read_transaction pending_txn(c);
-      pending_write_seqno = mch::find_recent_pending_seqno(pending_txn, min_seqno, max_seqno);
-    }
-
-    const auto pg_resume_seqno = finalized_seqno < first_indexable_mc_seqno
-        ? static_cast<std::uint32_t>(first_indexable_mc_seqno)
-        : static_cast<std::uint32_t>(finalized_seqno + 1);
-    if (to_seqno > 0 && pg_resume_seqno > static_cast<std::uint32_t>(to_seqno)) {
-      LOG(INFO) << "Postgres resume seqno " << pg_resume_seqno << " is above --to " << to_seqno;
-    } else if (initialized_from_cli && finalized_seqno > finalized_before_fast_forward) {
-      LOG(INFO) << "Initialized Postgres resume seqno from --from " << from_seqno
-                << " and fast-forwarded through existing blocks to " << pg_resume_seqno;
-    } else if (initialized_from_cli) {
-      LOG(INFO) << "Initialized Postgres resume seqno from --from " << from_seqno;
-    } else if (finalized_seqno > finalized_before_fast_forward) {
-      LOG(INFO) << "Fast-forwarded Postgres resume seqno through existing blocks from "
-                << (finalized_before_fast_forward + 1) << " to " << pg_resume_seqno;
-    } else if (from_seqno > 0 && pg_resume_seqno != static_cast<std::uint32_t>(from_seqno)) {
-      LOG(INFO) << "Using Postgres resume seqno " << pg_resume_seqno << " instead of --from " << from_seqno;
-    }
-
-    // Resume from the lower durable frontier: Postgres truth or surviving
-    // Kvrocks projection. Replayed blocks are idempotent on both sides.
-    auto resume_seqno = pg_resume_seqno;
-    bool kvrocks_rewind = false;
-    std::optional<std::uint32_t> kvrocks_next_seqno;
-    auto watermark = ensure_kvrocks_progress_initialized(finalized_seqno);
-    if (watermark.has_value()) {
-      kvrocks_next_seqno = static_cast<std::uint32_t>(*watermark + 1);
-      const auto floor_seqno = static_cast<std::int64_t>(initialized_from_cli ? initial_from_seqno
-                                                                              : first_indexable_mc_seqno);
-      auto kvrocks_resume_seqno = *watermark + 1;
-      if (kvrocks_resume_seqno < floor_seqno) {
-        kvrocks_resume_seqno = floor_seqno;
-      }
-      if (kvrocks_resume_seqno < static_cast<std::int64_t>(pg_resume_seqno)) {
-        resume_seqno = static_cast<std::uint32_t>(kvrocks_resume_seqno);
-        kvrocks_rewind = true;
-        LOG(WARNING) << "Kvrocks progress watermark " << *watermark << " is below Postgres resume seqno "
-                     << pg_resume_seqno << "; rewinding by " << (pg_resume_seqno - resume_seqno)
-                     << " blocks to re-index data missing from Kvrocks";
-      } else {
-        LOG(INFO) << "Kvrocks progress watermark " << *watermark << " covers Postgres resume seqno "
-                  << pg_resume_seqno;
-      }
-    }
-    if (failover_baseline_) {
-      failover_baseline_->finalized_mc_seqno.store(finalized_seqno, std::memory_order_relaxed);
-    }
-
-    const auto starts_exactly_from_cli =
-        initialized_from_cli && finalized_seqno == finalized_before_fast_forward && !kvrocks_rewind;
-    promise.set_result(InsertManagerInterface::ResumeState{resume_seqno, starts_exactly_from_cli,
-                                                         pg_resume_seqno, kvrocks_next_seqno,
-                                                         pending_write_seqno});
-  } catch (const std::exception &e) {
-    promise.set_error(td::Status::Error(ErrorCode::DB_ERROR, PSLICE() << "Error reading resume state: " << e.what()));
+  } catch (const std::exception& e) {
+    LOG(ERROR) << "Cannot initialize history: " << e.what();
+    std::_Exit(2);
   }
+  auto caught_up = co_await td::actor::ask(progress_.get(), &ProgressTracker::catch_up).wrap();
+  caught_up.ensure();
+  const auto finalized = caught_up.move_as_ok();
+  const auto next = static_cast<std::uint32_t>(finalized) + 1;
+  if (failover_baseline_) failover_baseline_->finalized_mc_seqno.store(finalized);
+  std::optional<std::uint32_t> pending;
+  if (!initialized && finalized > 0) {
+    try {
+      pqxx::connection db(credential_.get_connection_string());
+      pqxx::read_transaction txn(db);
+      pending = mch::find_recent_pending_seqno(txn, std::max(1, finalized - 10000), finalized);
+    } catch (const std::exception& e) {
+      LOG(ERROR) << "Cannot read pending classification: " << e.what();
+      std::_Exit(2);
+    }
+  }
+  LOG(INFO) << "Resuming history at " << next << " (finalized_mc_seqno=" << finalized << ")";
+  promise.set_value(ResumeState{next, initialized, next, std::nullopt, pending});
+  co_return td::Unit{};
 }
 
 void InsertManagerPostgres::get_trace_inventory(std::uint32_t from_seqno, std::uint32_t to_seqno,

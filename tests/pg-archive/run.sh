@@ -25,11 +25,13 @@ worker() {
     -v /usr/bin/time:/usr/bin/time:ro --tmpfs "/work:rw,uid=${owner%:*},gid=${owner#*:}" -w /work)
   if [[ -n $lib ]]; then opts+=(-v "$lib:/usr/lib/x86_64-linux-gnu/libjemalloc.so.2:ro"); fi
   local args=(--db /tondb --working-dir /work/"$name" --pg "$dsn" --threads 5
-    --max-active-tasks 5 --max-batch-blocks 8 --no-leader)
+    --max-active-tasks 5 --max-batch-blocks 8)
   if [[ $first == tasks ]]; then
-    args+=(--mch-task-mode --mch-task-once)
+    args+=(--mch-task-mode --mch-task-once --no-leader)
+  elif [[ $last == live ]]; then
+    args+=(--from "$first")
   else
-    args+=(--from "$first" --to "$last")
+    args+=(--from "$first" --to "$last" --no-leader)
   fi
   if [[ ${TESTNET:-0} == 1 ]]; then args+=(--testnet); fi
   docker run --rm --cidfile "$out/$name.cid" "${opts[@]}" --entrypoint /usr/bin/time "$IMAGE" \
@@ -80,10 +82,71 @@ SQL
   return 1
 }
 
+live() {
+  local middle=$(((A+B)/2)) mch=false job
+  local opts=()
+  if [[ $1 == live-mch ]]; then
+    mch=true
+    opts+=(--enable-classifier)
+  fi
+  worker prefix "$A" "$middle" "${opts[@]}"
+  sql -v first="$A" -v last="$middle" -v mch="$mch" -f ton-index-worker/ton-index-postgres/init-archive-progress.sql
+  # --from must not override persisted progress. Keep the following live
+  # tail small and stop only our own disposable worker after reaching B.
+  if [[ $mch == true ]]; then
+    opts+=(--pg-manage-partitions --pg-partition-retention-mc-seqnos 0)
+  fi
+  worker follow "$A" live "${opts[@]}" &
+  job=$!
+  trap 'if [[ -s $out/follow.cid ]]; then docker kill "$(cat "$out/follow.cid")" >/dev/null 2>&1 || true; fi' EXIT
+  for ((i=0; i<240; i++)); do
+    kill -0 "$job" || { tail -20 "$out/follow.log"; return 1; }
+    if [[ $(sql -c "SELECT finalized_mc_seqno >= $B AND
+        (NOT $mch OR (SELECT count(*) FROM _blocks_classified WHERE mc_seqno BETWEEN $A AND $B)=$((B-A+1)))
+        FROM _ton_indexer_progress") == t ]]; then
+      docker kill "$(cat "$out/follow.cid")" >/dev/null
+      wait "$job" || true
+      trap - EXIT
+      grep "Resuming history at $((middle+1)) " "$out/follow.log"
+      [[ $(sql -c "SELECT min(seqno)=$A AND count(DISTINCT seqno) FILTER (WHERE seqno <= $B)=$((B-A+1))
+                            FROM blocks WHERE workchain=-1") == t ]]
+      [[ $(sql -c "SELECT count(*) FROM blocks_default") == 0 ]]
+      [[ $(sql -c "SELECT count(*) FROM _classifier_block_issues WHERE mc_seqno <= $B") == 0 ]]
+      if [[ -n ${LIVE_CONTROL_DB:-} ]]; then
+        MCH="$mch" PYTHONPATH="$dir" python3 -c 'import compare,os; compare.compare_live(os.environ["MCH"] == "true")'
+      fi
+      sql -c "SELECT finalized_mc_seqno, (SELECT count(*) FROM _blocks_classified) AS markers FROM _ton_indexer_progress"
+      return
+    fi
+    sleep .25
+  done
+  echo "Live worker did not reach $B" >&2
+  return 1
+}
+
 (( A > 0 && B >= A+8 ))
-[[ $2 =~ ^(single|resume|parallel|mixed|mch)$ ]]
+[[ $2 =~ ^(single|resume|parallel|mixed|mch|live|live-mch|hot-tasks)$ ]]
+if [[ $2 == hot-tasks ]]; then ROLE=hot; fi
 init
 case $2 in
+  hot-tasks)
+    # A hot live worker requires StateWriter. Seed only the metadata needed
+    # for the production task path from a verified scratch archive.
+    : "${COLD_CONTROL_DB:?}"
+    for table in blocks traces; do
+      sql -p "${COLD_PORT:-5010}" -d "$COLD_CONTROL_DB" -c "COPY (SELECT * FROM $table) TO STDOUT" |
+        sql -c "COPY $table FROM STDIN"
+    done
+    "$binary" --pg "$dsn" --mch-enqueue-range "$A" "$B"
+    worker tasks tasks -
+    PYTHONPATH="$dir" python3 -c 'import compare; compare.compare_classification()'
+    [[ $(sql -c 'SELECT count(*) FROM _ton_indexer_progress') == 0 ]]
+    exit
+    ;;
+  live|live-mch)
+    live "$2"
+    exit
+    ;;
   mch)
     export MCH=1 PYTHONDONTWRITEBYTECODE=1
     worker clean "$A" "$B" --enable-classifier

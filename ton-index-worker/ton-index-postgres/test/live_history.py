@@ -1,0 +1,175 @@
+"""Exercise the live writer and progress actor on a private PostgreSQL server."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+from pg_connection_actor import temporary_server
+
+
+def run_suite(env, binary, migrate, worker, psql):
+    def run(*args, db="postgres", error=None):
+        result = subprocess.run(args, env=dict(env, PGDATABASE=db), capture_output=True, text=True,
+                                timeout=20, cwd=env["PGHOST"])
+        if error is None:
+            assert result.returncode == 0, result.stderr
+        else:
+            assert result.returncode != 0 and error in result.stderr, result.stderr
+        return result.stdout.strip()
+
+    def sql(query, db="postgres"):
+        return run(psql, "-XqAt", "-v", "ON_ERROR_STOP=1", "-c", query, db=db)
+
+    def init(mch=True, error=None):
+        run(psql, "-Xq", "-v", "first=101", "-v", "last=104", "-v", f"mch={mch}",
+            "-f", Path(__file__).resolve().parents[1] / "init-archive-progress.sql", error=error)
+
+    for role in ("cold", "hot", "standalone", "state"):
+        sql("CREATE DATABASE " + role)
+        run(migrate, "--role", role, db=role)
+
+    # Exercise the real CLI before any database writes or node access.
+    for manage in ([], ["--pg-manage-partitions"]):
+        for role, separate, error in [
+            ("hot", None, "hot requires --state-pg"),
+            ("standalone", "state", "already contains state"),
+            ("standalone", None, "local StateWriter"),
+            ("cold", "state", "external StateWriter"),
+            ("hot", "state", "external StateWriter"),
+            ("cold", "hot", "requires a state database"),
+            ("state", None, "must point to a history database"),
+            ("state", "state", "must point to a history database"),
+        ]:
+            args = ["--state-pg", "dbname=" + separate] if separate else []
+            run(worker, "--pg", "dbname=" + role, "--working-dir", "work", *args, *manage, error=error)
+    sql("UPDATE ton_db_version SET patch=99", "state")
+    run(worker, "--pg", "dbname=cold", "--state-pg", "dbname=state", "--working-dir", "work",
+        error="schema version")
+    for role in ("hot", "cold", "standalone"):
+        assert sql("SELECT count(*) FROM _ton_indexer_progress", role) == "0"
+        run(worker, "--pg", "dbname=" + role, "--mch-enqueue-range", "1", "2")
+        assert sql("SELECT count(*) FROM _classifier_tasks", role) == "2"
+
+    run(migrate, "--role", "cold")
+    progress = "SELECT finalized_mc_seqno FROM _ton_indexer_progress"
+    insert = "INSERT INTO blocks(workchain,shard,seqno,mc_block_seqno) "
+    sql(insert + "VALUES (-1,1,101,101),(-1,1,103,103),(-1,1,104,104),(0,1,102,102)")
+    init(False, "Missing masterchain")
+    sql(insert + "VALUES (-1,1,102,102)")
+    init(True, "Incomplete classification")
+    sql("INSERT INTO _blocks_classified SELECT generate_series(101,104); "
+        "INSERT INTO _classifier_block_issues(mc_seqno,reason) VALUES(102,'live_write_pending')")
+    init(True, "Incomplete classification")
+    assert not sql(progress)
+    sql("DELETE FROM _classifier_block_issues")
+    init()
+    assert sql(progress) == "104"
+    init(False, "already initialized")
+    sql("TRUNCATE _blocks_classified, _ton_indexer_progress")
+    init(False)
+
+    sql("UPDATE _ton_indexer_progress SET finalized_mc_seqno=100; "
+        "DELETE FROM blocks WHERE workchain=-1 AND seqno=102; "
+        "CREATE TABLE advances(f integer); "
+        "CREATE FUNCTION audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
+        "INSERT INTO advances VALUES(NEW.finalized_mc_seqno); RETURN NEW; END $$; "
+        "CREATE TRIGGER audit AFTER UPDATE ON _ton_indexer_progress FOR EACH ROW EXECUTE FUNCTION audit()")
+    run(binary, "track")
+    assert sql(progress) == "101"
+    stamp = sql("SELECT updated_at FROM _ton_indexer_progress")
+    run(binary, "track")
+    assert sql("SELECT updated_at FROM _ton_indexer_progress") == stamp
+    # Commit, then lose the process before the post-commit notification.
+    sql(insert + "VALUES (-1,1,102,102)")
+    assert sql(progress) == "101"
+    run(binary, "track")
+    assert sql("SELECT array_agg(f ORDER BY f) FROM advances") == "{101,104}"
+    sql(insert + "SELECT -1,1,n,n FROM generate_series(105,2205) n")
+    run(binary, "track")
+    assert sql("SELECT array_agg(f ORDER BY f) FROM advances") == "{101,104,1104,2104,2205}"
+
+    # Block an old CAS at the row lock, publish a newer frontier and release.
+    sql(insert + "VALUES (-1,1,2206,2206)")
+    with subprocess.Popen([psql, "-XqAt"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          env=env, text=True) as lock:
+        lock.stdin.write("BEGIN; SELECT id FROM _ton_indexer_progress FOR UPDATE;\n")
+        lock.stdin.flush()
+        assert lock.stdout.readline().strip() == "1"
+        with subprocess.Popen([binary, "track"], env=env) as proc:
+            try:
+                for _ in range(100):
+                    if sql("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock' "
+                           "AND query LIKE '%WITH present AS%'") == "1":
+                        break
+                    time.sleep(.025)
+                else:
+                    raise AssertionError("CAS never reached the locked progress row")
+                lock.communicate(insert + "VALUES (-1,1,2207,2207); "
+                                 "UPDATE _ton_indexer_progress SET finalized_mc_seqno=2207; COMMIT;\n", timeout=5)
+                assert proc.wait(timeout=10) == 0
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+    assert sql(progress) == "2207" and sql("SELECT count(*) FROM advances WHERE f=2206") == "0"
+
+    # A transient failure must be retried even without another commit.
+    sql(insert + "VALUES(-1,1,2208,2208); CREATE SEQUENCE retries; "
+        "CREATE FUNCTION transient() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
+        "IF nextval('retries')=1 THEN RAISE EXCEPTION 'retry' USING ERRCODE='40001'; END IF; RETURN NEW; END $$;"
+        "CREATE TRIGGER transient BEFORE UPDATE ON _ton_indexer_progress FOR EACH ROW EXECUTE FUNCTION transient()")
+    run(binary, "track")
+    assert sql(progress) == "2208" and sql("SELECT last_value FROM retries") == "2"
+
+    # Verify the history COMMIT fence, both body layouts, and notification
+    # even when classification is incomplete for an earlier block.
+    for role in ("cold", "hot", "standalone"):
+        sql("INSERT INTO _ton_indexer_progress(id,finalized_mc_seqno) VALUES(1,10)", role)
+        if role == "cold":
+            run(binary, "fenced", db=role, error="Lost leadership before history COMMIT")
+            assert sql("SELECT count(*) FROM blocks", role) == "0"
+            assert sql("SELECT count(*) FROM _classifier_block_issues", role) == "0"
+            sql("UPDATE _ton_indexer_leader SET last_heartbeat=now()-interval '1 minute'", role)
+            # Kill a writer after the actual COMMIT and before the tracker
+            # can publish it. Its independent lease must keep ticking.
+            sql("CREATE FUNCTION stall() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
+                "PERFORM pg_sleep(60); RETURN NEW; END $$; CREATE TRIGGER stall BEFORE UPDATE "
+                "ON _ton_indexer_progress FOR EACH ROW EXECUTE FUNCTION stall()", role)
+            with subprocess.Popen([binary, "crash"], env=dict(env, PGDATABASE=role), cwd=env["PGHOST"]) as proc:
+                try:
+                    for _ in range(140):
+                        pid = sql("SELECT pid FROM pg_stat_activity WHERE datname=current_database() "
+                                  "AND wait_event='PgSleep' AND query LIKE '%WITH present AS%' "
+                                  "AND EXISTS(SELECT FROM _ton_indexer_leader "
+                                  "WHERE last_heartbeat > started_at + interval '3 seconds')", role)
+                        if pid:
+                            break
+                        time.sleep(.05)
+                    else:
+                        raise AssertionError("Writer notification or independent heartbeat missing")
+                    assert sql(progress, role) == "10"
+                    assert sql("SELECT count(*) FROM blocks", role) == "2"
+                finally:
+                    proc.kill()
+                    proc.wait(timeout=5)
+                sql(f"SELECT pg_terminate_backend({int(pid)})", role)
+            sql("DROP TRIGGER stall ON _ton_indexer_progress", role)
+            assert sql(progress, role) == "10"
+            run(binary, "track", db=role)
+        else:
+            run(binary, role, db=role)
+        assert sql(progress, role) == "12"
+        assert sql("SELECT mc_seqno FROM _blocks_classified", role) == "12"
+        if role == "hot":
+            assert sql("SELECT count(*),count(DISTINCT hash) FROM message_contents_hot", role) == "4|2"
+        else:
+            assert sql("SELECT count(*) FROM message_contents", role) == "2"
+    print("Live configuration, archive checks, progress recovery, leader fencing and message bodies OK")
+
+
+if __name__ == "__main__":
+    if os.geteuid() == 0:
+        sys.exit(77)
+    binary, initdb, pg_ctl, migrate, worker = sys.argv[1:]
+    with temporary_server(initdb, pg_ctl) as env:
+        run_suite(env, binary, migrate, worker, str(Path(initdb).with_name("psql")))

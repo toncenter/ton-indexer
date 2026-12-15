@@ -130,8 +130,8 @@ jobs:
     - name: Test PostgreSQL connection actor
       run: ctest --test-dir ${{github.workspace}}/build --no-tests=error -R '^pg_connection_actor$' --output-on-failure
 
-    - name: Test PostgreSQL archive writer
-      run: ctest --test-dir ${{github.workspace}}/build --no-tests=error -R '^archive_history$' --output-on-failure
+    - name: Test PostgreSQL archive and live writers
+      run: ctest --test-dir ${{github.workspace}}/build --no-tests=error -R '^(archive_history|live_history)$' --output-on-failure
 
     - name: Show ccache statistics
       if: always()

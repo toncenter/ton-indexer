@@ -6,7 +6,7 @@ configuring CMake. Run as a regular user.
 
 ```bash
 pg=ton-index-worker/ton-index-postgres
-cmake --build build -j4 --target ton-index-postgres-migrate test-gramstat-postgres \
+cmake --build build -j4 --target ton-index-postgres ton-index-postgres-migrate test-gramstat-postgres \
     classifier-failure-test test-pg-connection-actor test-archive-history
 ctest --test-dir "build/$pg" --output-on-failure
 ```
@@ -19,9 +19,15 @@ out-of-order validator snapshots, PQ commitments, sparse events, COPY
 escaping and integer bounds. For a replay of historical blocks against a
 v1.3 reference, see [cold archive checks](../../../tests/pg-archive/README.md).
 
+The live test checks startup roles, explicit archive initialization, leader
+fencing, per-block versus global body deduplication, and progress after
+out-of-order commits. It stalls a progress update on the private server,
+checks the heartbeat, kills the writer, then reconciles without new blocks.
+It also exercises concurrent updates, transient errors and the window limit.
+
 The tests start private PostgreSQL instances on Unix sockets. The schema test
 uses text domains to exercise the migrator without installing pgton. It tests
-all three schemas, rejects 1.3, and exercises the production partition manager.
+all four schemas, rejects 1.3, and exercises the production partition manager.
 To repeat the partition tests with pgton, use **new, empty scratch databases**
 for hot and cold. The test inserts fixtures and drops old hot partitions.
 

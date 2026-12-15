@@ -154,12 +154,10 @@ const ton::BlockSeqno FIRST_INDEXABLE_MC_SEQNO = 1;
 //   from blocks and only writes missing ones; with --force it writes the whole
 //   range. In both cases --prewarm only extends the read/TraceAssembler start,
 //   not the insert range.
-// - Normal mode uses _ton_indexer_progress as the durable source of truth.
-//   If the row is missing, it is initialized from --from and indexing starts
-//   exactly there. Once the row exists, --from is only a deployment default and
-//   is ignored on restart.
-// - Without ReplayRun, forced mode starts from CLI --from, but first ensures that the
-//   progress row exists so the Postgres trigger can keep advancing it.
+// - In normal mode the backend supplies the durable resume frontier.
+//   PostgreSQL seeds an empty database from --from. On restart it first
+//   reconciles _ton_indexer_progress against committed masterchain blocks.
+// - Backends supporting live --force initialize progress before indexing.
 // - Masterchain seqno 0 is not readable from the node DB, so all starts are
 //   clamped to FIRST_INDEXABLE_MC_SEQNO.
 // - Live ReplayRun restores an assembler snapshot and warms the payload buffer from retained history.
@@ -264,6 +262,8 @@ void IndexScheduler::process_resume_seqno(td::Result<InsertManagerInterface::Res
         return;
     }
 
+    // Trace reconstruction must not republish history below the resume frontier.
+    live_insert_from_ = next_seqno;
     const auto fallback_seqno = prewarm_start_seqno(next_seqno);
     auto P = td::PromiseCreator::lambda(
         [SelfId = actor_id(this), next_seqno, fallback_seqno](td::Result<ton::BlockSeqno> R) {
@@ -977,7 +977,7 @@ bool IndexScheduler::is_bounded_archive_range() const {
 
 bool IndexScheduler::should_insert_seqno(std::uint32_t mc_seqno) const {
     if (!is_bounded_archive_range()) {
-        return true;
+        return mc_seqno >= live_insert_from_;
     }
     if (mc_seqno < static_cast<std::uint32_t>(from_seqno_) || mc_seqno > static_cast<std::uint32_t>(to_seqno_)) {
         return false;

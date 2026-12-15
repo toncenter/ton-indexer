@@ -101,6 +101,7 @@ def main():
                 assert wrong.returncode and b"role does not match" in wrong.stderr, wrong.stderr
                 if role in ("state", "standalone"):
                     assert sql("SELECT count(*) FROM _ton_state_watermark", db) == "0"
+                    assert sql("SELECT to_regclass('latest_account_states_index_1') IS NOT NULL", db) == "t"
                     assert sql("SELECT to_regclass('blocks') IS NULL", db) == ("t" if role == "state" else "f")
                     assert sql("SELECT to_regclass('mintless_jetton_masters') "
                                "IS NULL AND to_regclass('account_codes') IS NOT NULL", db) == "t"

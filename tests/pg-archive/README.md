@@ -1,6 +1,8 @@
-# Cold archive indexing
+# Archive and live history indexing
 
-Initialize an empty cold database with the v1.4 migrator. Use libpq environment
+Initialize an empty cold database with the v1.4 migrator. For standalone,
+omit `--role cold`. A bounded import writes history and optional classification
+only, even in a database with state tables. Use libpq environment
 variables for connection settings and credentials. Give each worker a separate
 writable working directory and a read-only view of the node database.
 
@@ -48,6 +50,34 @@ WHERE b.mc_seqno IS NULL OR i.mc_seqno IS NOT NULL
 ORDER BY k;
 ```
 
+## Start a live history worker
+
+At stage 4.2, live indexing supports a cold database without `--state-pg`.
+A standalone database selects local state. A cold or hot database with
+`--state-pg` selects a separate state database. These configurations fail
+before writing until StateWriter is integrated. Hot requires a state DSN.
+Partition management is independent of state selection.
+
+Stop archive writers before initializing the archive frontier. For the
+full archive use `A=1` and set `B` to the last imported block. Use `mch=true`
+when actions are required. The script checks the entire interval, including
+classification markers and unresolved issues, then inserts the progress row once.
+For an empty cold database, skip the script and set `--from` to the first
+block to index. Missing progress on populated history stops startup.
+
+```bash
+psql -X -v first="$A" -v last="$B" -v mch=true \
+  -f ton-index-worker/ton-index-postgres/init-archive-progress.sql
+"$pg" --pg "dbname=$PGDATABASE" --db "$TON_DB" --working-dir "$WORK" \
+  --from "$((B+1))" --pg-manage-partitions --pg-partition-retention-mc-seqnos 0 \
+  --enable-classifier
+```
+
+Use the same partition size as during import. On restart the worker acquires
+leadership and advances the stored frontier through all contiguous commits
+before resuming. Neither `--from` nor a higher isolated block overrides a gap.
+A standby waits for the previous lease to expire. Keep its work directory separate.
+
 ## Compare with v1.3
 
 Use the same Linux host requirements as [reference capture](../pg-reference/README.md).
@@ -67,7 +97,21 @@ tests/pg-archive/run.sh cold_resume resume
 tests/pg-archive/run.sh cold_parallel parallel
 tests/pg-archive/run.sh cold_mch mch
 tests/pg-archive/run.sh cold_mixed mixed
+ROLE=standalone tests/pg-archive/run.sh standalone_mch mch
+PGPORT=5000 tests/pg-archive/run.sh hot_repair hot-tasks
+export LIVE_CONTROL_DB=cold_mch
+tests/pg-archive/run.sh cold_live live
+tests/pg-archive/run.sh cold_live_mch live-mch
 ```
+
+The hot task case seeds blocks and traces from `COLD_CONTROL_DB` on
+`COLD_PORT` (default 5010) and compares reclassification with v1.3.
+The live cases import the first half as an archive and follow the node
+from the next block, deliberately passing a stale `--from`. They stop their
+own test container once the verified frontier reaches B. The resulting
+database can include additional blocks beyond B. With `LIVE_CONTROL_DB`
+set to an uninterrupted v1.4 import, these cases compare the shared range,
+including transactions, traces, and actions when enabled.
 
 The single run also exercises `--force`. The resume test commits eight MC
 blocks, blocks the next transaction inside COPY, kills its own container

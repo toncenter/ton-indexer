@@ -743,8 +743,7 @@ int main(int argc, char *argv[]) {
   td::actor::Scheduler scheduler({td::actor::Scheduler::NodeInfo{threads, io_workers}});
   if (!mch_task_mode) scheduler.run_in_context([&] {
     insert_manager_ = td::actor::create_actor<InsertManagerPostgres>(
-        "insertmanager", credential, kvrocks_config, partition_config, no_leader, archive,
-        kvrocks_skip_current_tables, pg_no_copy, failover_baseline, gramstat);
+        "insertmanager", credential, partition_config, layout.bodies, archive, failover_baseline, gramstat);
   });
   scheduler.run_in_context([&] { parse_manager_ = td::actor::create_actor<ParseManager>("parsemanager"); });
   scheduler.run_in_context([&] {
@@ -820,7 +819,6 @@ int main(int argc, char *argv[]) {
     scheduler.run_in_context([&] {
       td::actor::send_closure(insert_manager_, &InsertManagerPostgres::set_parallel_inserts_actors, max_insert_actors);
       td::actor::send_closure(insert_manager_, &InsertManagerPostgres::set_insert_batch_size, batch_size);
-      td::actor::send_closure(insert_manager_, &InsertManagerPostgres::set_max_data_depth, max_data_depth);
       td::actor::send_closure(insert_manager_, &InsertManagerPostgres::print_info);
     });
     scheduler.run_in_context([&] { td::actor::send_closure(index_scheduler_, &IndexScheduler::run); });
