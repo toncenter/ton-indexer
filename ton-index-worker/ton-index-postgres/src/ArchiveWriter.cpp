@@ -19,11 +19,9 @@ Task<td::Unit> write_transaction(Id db, const PreparedCopyBatch& batch) {
     auto result = co_await send(db, {.kind = cmd.chunks ? Kind::Copy : Kind::Query,
                                     .sql = cmd.sql, .chunks = cmd.chunks, .transaction = tx}).wrap();
     if (result.is_error()) {
-      // A server-side SQL error may leave a live, aborted transaction.
-      // Transport errors already invalidate the lease.
-      if (result.error().code() == pg::SqlError) {
-        co_await send(db, {.kind = Kind::Rollback, .transaction = tx});
-      }
+      // COMMIT has not been sent. Roll back even for 40003. If the connection
+      // was lost, the lease is already invalid and the original error wins.
+      (co_await send(db, {.kind = Kind::Rollback, .transaction = tx}).wrap()).ignore();
       co_return result.move_as_error();
     }
   }
@@ -84,7 +82,7 @@ Task<td::Unit> persist(Id db, const PreparedCopyBatch& batch,
     auto result = co_await write_transaction(db, batch).wrap();
     if (result.is_ok()) co_return td::Unit{};
     auto error = result.move_as_error();
-    uncertain |= error.code() == pg::CommitUnknown || error.code() == pg::OutcomeUnknown;
+    uncertain |= error.code() == pg::CommitUnknown;
     LOG(WARNING) << "Cold batch with " << roots.size() << " MC blocks: " << error;
     if (uncertain && (co_await committed(db, roots, replay))) {
       LOG(INFO) << "Confirmed archive COMMIT for " << roots.size() << " masterchain blocks";

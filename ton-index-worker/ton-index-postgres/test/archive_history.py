@@ -13,19 +13,21 @@ def exercise(binary, env, psql):
         return subprocess.check_output([psql, "-XAtq", "-v", "ON_ERROR_STOP=1", "-c", query],
                                        env=env, text=True).strip()
 
-    # The sequence is intentionally nontransactional. The first COPY of
-    # messages must abort all earlier tables in the same transaction.
+    # The sequence survives rollback. Both failed COPYs must release the
+    # transaction and roll back all earlier tables before the next attempt.
     sql("""
         CREATE SEQUENCE attempts;
-        CREATE FUNCTION fail_once() RETURNS trigger LANGUAGE plpgsql AS $$
+        CREATE FUNCTION fail_twice() RETURNS trigger LANGUAGE plpgsql AS $$
+        DECLARE attempt bigint := nextval('attempts');
         BEGIN
-          IF nextval('attempts') = 1 THEN RAISE serialization_failure; END IF;
+          IF attempt = 1 THEN RAISE serialization_failure;
+          ELSIF attempt = 2 THEN RAISE SQLSTATE '40003'; END IF;
           RETURN NULL;
         END $$;
-        CREATE TRIGGER fail_once BEFORE INSERT ON messages FOR EACH STATEMENT EXECUTE FUNCTION fail_once();
+        CREATE TRIGGER fail_twice BEFORE INSERT ON messages FOR EACH STATEMENT EXECUTE FUNCTION fail_twice();
     """)
     asyncio.run(fault(binary, env, "lost-commit"))
-    assert sql("SELECT last_value FROM attempts") == "2"
+    assert sql("SELECT last_value FROM attempts") == "3"
     assert sql("SELECT array_agg(seqno ORDER BY seqno) FROM blocks") == "{5,9,10,11}"
     assert sql("SELECT count(*) FROM messages") == "5"
     assert sql("SELECT count(*) FROM message_contents") == "2"
