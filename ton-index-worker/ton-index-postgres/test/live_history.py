@@ -9,9 +9,9 @@ from pg_connection_actor import temporary_server
 
 
 def run_suite(env, binary, migrate, worker, psql):
-    def run(*args, db="postgres", error=None):
+    def run(*args, db="postgres", error=None, timeout=20):
         result = subprocess.run(args, env=dict(env, PGDATABASE=db), capture_output=True, text=True,
-                                timeout=20, cwd=env["PGHOST"])
+                                timeout=timeout, cwd=env["PGHOST"])
         if error is None:
             assert result.returncode == 0, result.stderr
         else:
@@ -121,6 +121,25 @@ def run_suite(env, binary, migrate, worker, psql):
     run(binary, "track")
     assert sql(progress) == "2208" and sql("SELECT last_value FROM retries") == "2"
 
+    sql("CREATE DATABASE election")
+    run(migrate, "--role", "cold", db="election")
+    sql("INSERT INTO _ton_indexer_progress(id,finalized_mc_seqno) VALUES(1,99); "
+        "CREATE FUNCTION slow_mch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
+        "PERFORM pg_sleep(22); RETURN NEW; END $$; CREATE TRIGGER slow_mch "
+        "BEFORE INSERT ON _blocks_classified FOR EACH ROW WHEN (NEW.mc_seqno=100) EXECUTE FUNCTION slow_mch()",
+        "election")
+    restart = "Postgres leader or resume frontier changed"
+    run(binary, "handoff", db="election", error=restart, timeout=75)
+    assert sql(progress, "election") == "101"
+    assert sql("SELECT leader_worker_id FROM _ton_indexer_leader", "election") == "second"
+    assert sql("SELECT array_agg(mc_seqno ORDER BY mc_seqno) FROM _blocks_classified", "election") == "{100,101}"
+    # Reject an outdated prepared batch both after F advances and between
+    # the raw COMMIT of its successor and the progress notification.
+    run(binary, "stale-frontier", db="election", error=restart)
+    sql("UPDATE _ton_indexer_progress SET finalized_mc_seqno=99", "election")
+    run(binary, "stale-frontier", db="election", error=restart)
+    assert sql("SELECT leader_worker_id FROM _ton_indexer_leader", "election") == "second"
+
     # Verify the history COMMIT fence, both body layouts, and notification
     # even when classification is incomplete for an earlier block.
     for role in ("cold", "hot", "standalone"):
@@ -131,7 +150,7 @@ def run_suite(env, binary, migrate, worker, psql):
             assert sql("SELECT count(*) FROM _classifier_block_issues", role) == "0"
             sql("UPDATE _ton_indexer_leader SET last_heartbeat=now()-interval '1 minute'", role)
             # Kill a writer after the actual COMMIT and before the tracker
-            # can publish it. Its independent lease must keep ticking.
+            # can publish it.
             sql("CREATE FUNCTION stall() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
                 "PERFORM pg_sleep(60); RETURN NEW; END $$; CREATE TRIGGER stall BEFORE UPDATE "
                 "ON _ton_indexer_progress FOR EACH ROW EXECUTE FUNCTION stall()", role)
@@ -139,14 +158,12 @@ def run_suite(env, binary, migrate, worker, psql):
                 try:
                     for _ in range(140):
                         pid = sql("SELECT pid FROM pg_stat_activity WHERE datname=current_database() "
-                                  "AND wait_event='PgSleep' AND query LIKE '%WITH present AS%' "
-                                  "AND EXISTS(SELECT FROM _ton_indexer_leader "
-                                  "WHERE last_heartbeat > started_at + interval '3 seconds')", role)
+                                  "AND wait_event='PgSleep' AND query LIKE '%WITH present AS%'", role)
                         if pid:
                             break
                         time.sleep(.05)
                     else:
-                        raise AssertionError("Writer notification or independent heartbeat missing")
+                        raise AssertionError("Writer notification missing")
                     assert sql(progress, role) == "10"
                     assert sql("SELECT count(*) FROM blocks", role) == "2"
                 finally:

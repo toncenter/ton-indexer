@@ -16,12 +16,18 @@ class LeaderLease final : public td::actor::Actor {
  public:
   LeaderLease(std::string dsn, std::string worker)
       : dsn_(std::move(dsn)), worker_(std::move(worker)) {}
-  void acquire(td::Promise<td::Unit> ready);
+  td::actor::Task<td::Unit> wait_for_turn();
+  void begin_batch(std::int32_t frontier, td::Promise<td::Unit> ready);
+  void end_batch();
 
  private:
+  void start_up() override;
   void alarm() override;
   td::actor::Task<td::Unit> refresh();
   std::string dsn_, worker_;
   td::actor::ActorOwn<pg::PgConnectionActor> db_;
-  td::Promise<td::Unit> ready_;
+  std::vector<td::Promise<td::Unit>> waiters_;
+  std::int32_t resume_frontier_ = 0;
+  std::size_t active_batches_ = 0;
+  bool owned_ = false, refreshing_ = false;
 };

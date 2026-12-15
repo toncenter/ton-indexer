@@ -126,8 +126,75 @@ class Test : public td::actor::Actor {
  private:
   std::string mode_;
 
+  td::actor::Task<td::Unit> handoff_test() {
+    using namespace td::actor;
+    auto first = create_actor<LeaderLease>("First", "", "first");
+    auto second = create_actor<LeaderLease>("Second", "", "second");
+    auto progress = create_actor<ProgressTracker>("Progress", "");
+    pqxx::connection db;
+    const auto expire = [&] {
+      pqxx::work tx(db);
+      tx.exec("UPDATE _ton_indexer_leader SET last_heartbeat = now() - interval '1 minute'");
+      tx.commit();
+    };
+    // Both schedulers can prepare from 99. Neither has a batch yet.
+    co_await ask(first.get(), &LeaderLease::wait_for_turn);
+    co_await ask(second.get(), &LeaderLease::wait_for_turn);
+    CHECK(pqxx::read_transaction(db).query_value<std::string>(
+        "SELECT leader_worker_id FROM _ton_indexer_leader") == "none");
+
+    const auto write = [&](const char* worker, std::uint32_t seqno) -> Task<td::Unit> {
+      auto writer = create_actor<HistoryWriter>("Writer", "", true, false, storage::Bodies::ByHash,
+                                                LiveHistory{progress.get(), worker, {}});
+      std::vector<InsertTaskStruct> tasks;
+      tasks.push_back(fixture(seqno));
+      co_await ask(writer.get(), &HistoryWriter::write, std::move(tasks));
+      co_return td::Unit{};
+    };
+    // An overlapping batch ends while the first is still writing. The
+    // classification trigger for block 100 sleeps longer than the lease.
+    auto first_batch = ask(first.get(), &LeaderLease::begin_batch, 99);
+    auto other_batch = ask(first.get(), &LeaderLease::begin_batch, 99);
+    co_await std::move(first_batch);
+    co_await std::move(other_batch);
+    co_await ask(first.get(), &LeaderLease::end_batch);
+    auto standby = ask(second.get(), &LeaderLease::wait_for_turn);
+    co_await write("first", 100);
+    CHECK(!standby.await_ready());
+    co_await ask(first.get(), &LeaderLease::end_batch);
+    CHECK((co_await ask(progress.get(), &ProgressTracker::catch_up)) == 100);
+
+    // The same owner can resume after expiry if nobody took over.
+    expire();
+    co_await ask(first.get(), &LeaderLease::begin_batch, 99);
+    co_await ask(first.get(), &LeaderLease::end_batch);
+    // No node has another batch for a full lease interval.
+    co_await coro_sleep(td::Timestamp::in(21));
+    co_await std::move(standby);
+    CHECK(pqxx::read_transaction(db).query_value<bool>(
+        "SELECT leader_worker_id='first' AND last_heartbeat < now()-interval '20 seconds' FROM _ton_indexer_leader"));
+
+    // Only the second node has block 101. Resume from the current F.
+    co_await ask(second.get(), &LeaderLease::begin_batch, 100);
+    co_await write("second", 101);
+    co_await ask(second.get(), &LeaderLease::end_batch);
+    CHECK((co_await ask(progress.get(), &ProgressTracker::catch_up)) == 101);
+    // Even after the successor goes idle, the first scheduler cannot return
+    // using its old state. The parent checks the exit and the durable rows.
+    expire();
+    co_await ask(first.get(), &LeaderLease::begin_batch, 99);
+    LOG(FATAL) << "Former leader resumed after takeover";
+    co_return td::Unit{};
+  }
+
   td::actor::Task<td::Unit> live_test() {
     using namespace td::actor;
+    if (mode_ == "handoff") co_return co_await handoff_test();
+    if (mode_ == "stale-frontier") {
+      auto lease = create_actor<LeaderLease>("Stale", "", "stale");
+      co_await ask(lease.get(), &LeaderLease::begin_batch, 99);
+      LOG(FATAL) << "Acquired leadership with stale history";
+    }
     auto progress = create_actor<ProgressTracker>("Progress", "");
     if (mode_ == "track") {
       for (int i = 0; i < 100; ++i) send_closure(progress.get(), &ProgressTracker::notify);
@@ -137,7 +204,8 @@ class Test : public td::actor::Actor {
     }
     const auto bodies = mode_ == "hot" ? storage::Bodies::ByBlock : storage::Bodies::ByHash;
     auto lease = create_actor<LeaderLease>("Lease", "", "test-leader");
-    co_await ask(lease.get(), &LeaderLease::acquire);
+    co_await ask(lease.get(), &LeaderLease::wait_for_turn);
+    co_await ask(lease.get(), &LeaderLease::begin_batch, 10);
     LiveHistory live{progress.get(), "test-leader", [this](std::uint32_t last) -> Task<td::Unit> {
       CHECK(last == 12);
       pqxx::connection c;
@@ -157,6 +225,7 @@ class Test : public td::actor::Actor {
     batch.push_back(fixture(12));
     batch.push_back(fixture(11));
     co_await ask(writer.get(), &HistoryWriter::write, std::move(batch));
+    send_closure(lease.get(), &LeaderLease::end_batch);
     if (mode_ == "crash") {
       // Only the writer's own notification can start the blocked UPDATE.
       co_await coro_sleep(td::Timestamp::in(40));

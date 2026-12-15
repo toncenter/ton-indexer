@@ -35,13 +35,14 @@ private:
   storage::Bodies bodies_;
   std::optional<ArchiveRange> archive_;
   std::vector<td::actor::ActorOwn<HistoryWriter>> idle_writers_;
-  void history_finished(td::actor::ActorOwn<HistoryWriter> writer, td::Promise<InsertResult> done);
+  td::actor::Task<td::Unit> write_batch(std::vector<InsertTaskStruct> tasks, td::Promise<InsertResult> done);
   bool collect_gramstat_;
   std::shared_ptr<FailoverBaseline> failover_baseline_;
 
   td::actor::ActorOwn<LeaderLease> lease_;
   td::actor::ActorOwn<ProgressTracker> progress_;
   std::optional<LiveHistory> live_;
+  std::int32_t resume_frontier_{0};
   std::optional<std::pair<std::uint64_t, std::uint64_t>> partitions_;
   void ensure_partitions(std::uint32_t first, std::uint32_t last);
   td::actor::Task<td::Unit> resume(td::Promise<ResumeState> promise, std::int32_t from_seqno);

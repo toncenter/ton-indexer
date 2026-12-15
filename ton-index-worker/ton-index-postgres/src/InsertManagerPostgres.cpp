@@ -3448,13 +3448,13 @@ void InsertManagerPostgres::ensure_partitions(std::uint32_t first, std::uint32_t
   }
 }
 
-void InsertManagerPostgres::history_finished(td::actor::ActorOwn<HistoryWriter> writer,
-                                             td::Promise<InsertResult> done) {
-  idle_writers_.push_back(std::move(writer));
-  done.set_result(InsertResult{});
+void InsertManagerPostgres::create_insert_actor(std::vector<InsertTaskStruct> tasks, td::Promise<InsertResult> done) {
+  write_batch(std::move(tasks), std::move(done)).start_immediate().detach();
 }
 
-void InsertManagerPostgres::create_insert_actor(std::vector<InsertTaskStruct> tasks, td::Promise<InsertResult> promise) {
+td::actor::Task<td::Unit> InsertManagerPostgres::write_batch(std::vector<InsertTaskStruct> tasks,
+                                                            td::Promise<InsertResult> done) {
+  if (live_) co_await td::actor::ask(lease_.get(), &LeaderLease::begin_batch, resume_frontier_);
   if (live_ && partition_config_.enabled) {
     const auto [first, last] = std::minmax_element(tasks.begin(), tasks.end(),
         [](const auto& a, const auto& b) { return a.mc_seqno_ < b.mc_seqno_; });
@@ -3469,13 +3469,11 @@ void InsertManagerPostgres::create_insert_actor(std::vector<InsertTaskStruct> ta
   }
   auto writer = std::move(idle_writers_.back());
   idle_writers_.pop_back();
-  auto id = writer.get();
-  auto done = td::PromiseCreator::lambda(
-      [self = actor_id(this), writer = std::move(writer), promise = std::move(promise)](td::Result<td::Unit> result) mutable {
-        result.ensure();
-        td::actor::send_closure(self, &InsertManagerPostgres::history_finished, std::move(writer), std::move(promise));
-      });
-  td::actor::send_closure_later(id, &HistoryWriter::write, std::move(tasks), std::move(done));
+  (co_await td::actor::ask(writer.get(), &HistoryWriter::write, std::move(tasks)).wrap()).ensure();
+  if (live_) td::actor::send_closure(lease_.get(), &LeaderLease::end_batch);
+  idle_writers_.push_back(std::move(writer));
+  done.set_value(InsertResult{});
+  co_return td::Unit{};
 }
 
 void InsertManagerPostgres::get_existing_seqnos(td::Promise<std::vector<std::uint32_t>> promise, std::int32_t from_seqno, std::int32_t to_seqno) {
@@ -3512,7 +3510,7 @@ void InsertManagerPostgres::get_resume_seqno(td::Promise<ResumeState> promise, s
 }
 
 td::actor::Task<td::Unit> InsertManagerPostgres::resume(td::Promise<ResumeState> promise, std::int32_t from) {
-  (co_await td::actor::ask(lease_.get(), &LeaderLease::acquire).wrap()).ensure();
+  (co_await td::actor::ask(lease_.get(), &LeaderLease::wait_for_turn).wrap()).ensure();
   bool initialized = false;
   try {
     pqxx::connection db(credential_.get_connection_string());
@@ -3520,12 +3518,12 @@ td::actor::Task<td::Unit> InsertManagerPostgres::resume(td::Promise<ResumeState>
     // An imported archive must have been checked and explicitly initialized.
     // Never reconstruct a lost row from CLI arguments or max(seqno).
     if (!txn.query_value<bool>("SELECT EXISTS (SELECT FROM _ton_indexer_progress WHERE id=1)")) {
-      if (txn.query_value<bool>("SELECT EXISTS (SELECT FROM blocks)")) {
+      initialized = !txn.exec("INSERT INTO _ton_indexer_progress(id,finalized_mc_seqno) "
+                              "SELECT 1,$1::integer WHERE NOT EXISTS (SELECT FROM blocks) "
+                              "ON CONFLICT (id) DO NOTHING RETURNING id", pqxx::params{std::max(from, 1) - 1}).empty();
+      if (!initialized && !txn.query_value<bool>("SELECT EXISTS (SELECT FROM _ton_indexer_progress WHERE id=1)")) {
         throw std::runtime_error("Missing progress on populated history. Verify the archive before live startup");
       }
-      txn.exec("INSERT INTO _ton_indexer_progress(id,finalized_mc_seqno) VALUES (1,$1)",
-               pqxx::params{std::max(from, 1) - 1});
-      initialized = true;
     }
     txn.commit();
   } catch (const std::exception& e) {
@@ -3535,6 +3533,7 @@ td::actor::Task<td::Unit> InsertManagerPostgres::resume(td::Promise<ResumeState>
   auto caught_up = co_await td::actor::ask(progress_.get(), &ProgressTracker::catch_up).wrap();
   caught_up.ensure();
   const auto finalized = caught_up.move_as_ok();
+  resume_frontier_ = finalized;
   const auto next = static_cast<std::uint32_t>(finalized) + 1;
   if (failover_baseline_) failover_baseline_->finalized_mc_seqno.store(finalized);
   std::optional<std::uint32_t> pending;

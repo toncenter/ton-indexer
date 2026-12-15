@@ -21,8 +21,10 @@ v1.3 reference, see [cold archive checks](../../../tests/pg-archive/README.md).
 
 The live test checks startup roles, explicit archive initialization, leader
 fencing, per-block versus global body deduplication, and progress after
-out-of-order commits. It stalls a progress update on the private server,
-checks the heartbeat, kills the writer, then reconciles without new blocks.
+out-of-order commits. Two workers exercise idle lease expiry, a classification
+transaction longer than the lease, takeover with the next block, and fencing
+of the returning worker. A separate test kills a writer during a stalled
+progress update and reconciles without new blocks.
 It also exercises concurrent updates, transient errors and the window limit.
 
 The tests start private PostgreSQL instances on Unix sockets. The schema test
