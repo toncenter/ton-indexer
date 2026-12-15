@@ -231,6 +231,9 @@ matcher auction_bid {
     reject when not (dns or fragment)
     reject when lookup nft_auction(nft_addr) != null
 
+    # With no auction running, the .ton item rejects a payment from anyone but the owner with exit 406;
+    # that payment stays a transfer.
+    reject when dns and bid.msg.transaction.compute_exit_code == 406
     # Every .ton bid refunds the previous bidder, so a successful payment without the refund renews the item.
     let dns_renew = dns and outbid == null and not tx_failed(bid)
     failed when bid.failed

@@ -173,8 +173,9 @@ matcher dns_release {
 
     let nft = lookup nft_item(anchor.msg.destination)
     reject when not is_dns_item(nft)
-    # A release with an unclaimed auction first hands the item to the highest bidder.
-    let before = lookup dns_item_state(anchor.msg.transaction.state_hash_before) if payout == null else null
+    # A successful release with an unclaimed auction first hands the item to the highest bidder.
+    # A failed release changes no owner, so it names none.
+    let before = lookup dns_item_state(anchor.msg.transaction.state_hash_before) if payout == null and not any_failed(anchor) else null
     let owner = account(before.max_bid_address ?? before.owner_address) if before != null else null
     failed when any_failed(anchor)
     out {

@@ -1743,6 +1743,18 @@
    "name": "DNS claim by put on auction",
    "slug": "dns-claim-put-on-auction",
    "note": "The winner claims the item by putting it on a GetGems auction and classifies as a DNS purchase plus the auction listing"
+  },
+  "XiPpXxpgp155lwFJA7ov8NrW9topbjsqu1rOmj7_0-k=": {
+   "group": "dns",
+   "name": "DNS release during a running auction",
+   "slug": "dns-release-during-auction",
+   "note": "synthetic: A release during a running auction fails and names no previous owner"
+  },
+  "7MeHk3-PY8qlr_AhnF9SYFRNxUcX1qG-NCjYCCj7ipo=": {
+   "group": "dns",
+   "name": "DNS payment with no auction running",
+   "slug": "dns-payment-no-auction-rejected",
+   "note": "synthetic: A non-owner payment with no auction running fails and stays a TON transfer"
   }
  }
 }
