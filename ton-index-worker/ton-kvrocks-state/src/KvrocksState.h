@@ -217,8 +217,8 @@ struct PreparedDnsAuctionEventRow {
   std::uint64_t tx_lt;
   std::uint32_t utime;
   block::StdAddress nft_item_address;
-  std::optional<schema::DnsAuctionClaim> claim;
-  std::optional<schema::DnsAuctionRelease> release;
+  bool claim;
+  bool release;
   std::optional<schema::DnsAuctionBid> bid;
   std::uint32_t source_mc_seqno;
 };

@@ -759,17 +759,6 @@ struct DnsWalletWrite {
   uint32_t op;
 };
 
-struct DnsAuctionClaim {
-  block::StdAddress winner;
-  td::RefInt256 amount;
-  td::RefInt256 fill_up;
-};
-
-struct DnsAuctionRelease {
-  std::optional<block::StdAddress> prev_owner;
-  td::RefInt256 payout;
-};
-
 struct DnsAuctionOutbid {
   block::StdAddress address;
   td::RefInt256 amount;
@@ -789,8 +778,9 @@ struct DnsAuctionEvent {
   uint32_t transaction_now{0};
   uint32_t mc_seqno{0};
   block::StdAddress nft_item_address;
-  std::optional<DnsAuctionClaim> claim;
-  std::optional<DnsAuctionRelease> release;
+  // The API needs only whether the transaction claimed or released the item.
+  bool claim{false};
+  bool release{false};
   std::optional<DnsAuctionBid> bid;
 };
 

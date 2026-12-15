@@ -418,10 +418,8 @@ public:
       DnsItemState state,
       const std::optional<DnsItemState>& final_state,
       std::vector<const schema::Transaction*> txs) {
-    constexpr uint32_t op_fill_up = 0x370fec51u;
     constexpr uint32_t op_outbid_notification = 0x557cea20u;
     constexpr uint32_t op_dns_balance_release = 0x4ed14b65u;
-    constexpr uint32_t op_transfer = 0x5fcc3d14u;
 
     auto message_opcode = [](const schema::Message& msg) -> std::optional<uint32_t> {
       if (msg.body.not_null()) {
@@ -473,7 +471,6 @@ public:
           continue;
         }
         state.initialized = true;
-        state.owner_address = std::nullopt;
         state.auction = DnsItemAuction{bidder, msg_value, std::numeric_limits<uint64_t>::max()};
 
         schema::DnsAuctionEvent event;
@@ -533,35 +530,17 @@ public:
         continue;
       }
 
-      std::optional<schema::DnsAuctionClaim> claim;
-      if (auction_complete && state.auction) {
-        td::RefInt256 fill_up;
-        if (const auto* fill_msg = find_out_msg(tx, op_fill_up); fill_msg && fill_msg->value) {
-          fill_up = fill_msg->value->grams;
-        }
-        claim = schema::DnsAuctionClaim{state.auction->max_bid_address, state.auction->max_bid_amount, fill_up};
-        state.owner_address = state.auction->max_bid_address;
+      const bool claim = auction_complete && state.auction;
+      if (claim) {
         state.auction = std::nullopt;
       }
 
-      std::optional<schema::DnsAuctionRelease> release;
+      const bool release = *op == op_dns_balance_release;
       std::optional<schema::DnsAuctionBid> bid;
-      if (*op == op_transfer && in_msg.body.not_null()) {
-        vm::CellSlice body = vm::load_cell_slice(in_msg.body);
-        block::StdAddress new_owner;
-        if (body.advance(32 + 64) && block::tlb::t_MsgAddressInt.extract_std_address(body, new_owner)) {
-          state.owner_address = std::move(new_owner);
-        }
-      } else if (*op == op_dns_balance_release) {
-        td::RefInt256 payout;
-        if (const auto* payout_msg = find_out_msg(tx, op_dns_balance_release); payout_msg && payout_msg->value) {
-          payout = payout_msg->value->grams;
-        }
-        release = schema::DnsAuctionRelease{state.owner_address, payout};
+      if (release) {
         auto bidder_r = block::StdAddress::parse(sender_raw);
         if (bidder_r.is_ok()) {
           auto bidder = bidder_r.move_as_ok();
-          state.owner_address = std::nullopt;
           state.auction = DnsItemAuction{bidder, msg_value, std::numeric_limits<uint64_t>::max()};
           bid = schema::DnsAuctionBid{std::move(bidder), msg_value, "release", std::nullopt, std::nullopt};
         }
@@ -574,8 +553,8 @@ public:
         event.transaction_now = tx.now;
         event.mc_seqno = tx.mc_seqno;
         event.nft_item_address = tx.account;
-        event.claim = std::move(claim);
-        event.release = std::move(release);
+        event.claim = claim;
+        event.release = release;
         event.bid = std::move(bid);
         if (event.bid) {
           last_bid_idx = events.size();

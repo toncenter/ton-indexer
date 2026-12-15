@@ -228,59 +228,14 @@ func fetchBatchTransactions(ctx context.Context, conn *pgx.Conn, batch []tonItem
 	return byItem, nil
 }
 
-func itemNeedsTransferBodies(txs []replayTx) bool {
-	for _, tx := range txs {
-		if !isEffectiveTx(tx) || tx.InMsg.Opcode != opDNSBalanceRelease {
-			continue
-		}
-		hasPayout := false
-		for _, o := range tx.OutMsgs {
-			if o.Opcode == opDNSBalanceRelease && o.Destination != "" {
-				hasPayout = true
-				break
-			}
-		}
-		if !hasPayout {
-			return true
-		}
-	}
-	return false
-}
-
-// collectNeededBodyHashes returns the deploy bodies (bidder) and, only for items with a release without
-// payout, the transfer bodies without ownership_assigned: the owner matters only for that release's prev_owner.
+// collectNeededBodyHashes returns the body hashes of the items' deploy messages, which hold the first bidder.
 func collectNeededBodyHashes(batch []tonItem, byItem map[string][]replayTx) []string {
-	seen := make(map[string]struct{})
 	var hashes []string
 	for _, it := range batch {
-		txs := byItem[it.Address]
-		needTransfers := itemNeedsTransferBodies(txs)
-		seenDeploy := false
-		for _, tx := range txs {
-			if !isEffectiveTx(tx) || tx.InMsg.BodyHash == "" {
-				continue
-			}
-			need := false
-			if !seenDeploy && strings.EqualFold(tx.InMsg.Source, it.Collection) {
-				seenDeploy = true
-				need = true
-			} else if needTransfers && tx.InMsg.Opcode == opTransfer {
-				hasOwnershipAssigned := false
-				for _, o := range tx.OutMsgs {
-					if o.Opcode == opOwnershipAssigned && o.Destination != "" {
-						hasOwnershipAssigned = true
-						break
-					}
-				}
-				if !hasOwnershipAssigned {
-					need = true
-				}
-			}
-			if need {
-				if _, ok := seen[tx.InMsg.BodyHash]; !ok {
-					seen[tx.InMsg.BodyHash] = struct{}{}
-					hashes = append(hashes, tx.InMsg.BodyHash)
-				}
+		for _, tx := range byItem[it.Address] {
+			if isEffectiveTx(tx) && tx.InMsg.BodyHash != "" && strings.EqualFold(tx.InMsg.Source, it.Collection) {
+				hashes = append(hashes, tx.InMsg.BodyHash)
+				break
 			}
 		}
 	}

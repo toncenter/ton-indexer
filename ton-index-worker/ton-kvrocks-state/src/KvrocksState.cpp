@@ -1001,23 +1001,10 @@ std::string build_payload(const PreparedDnsAuctionEventRow& row) {
     json_put_u64_string(obj, "utime", row.utime);
     json_put_address(obj, "nft_item_address", row.nft_item_address);
     if (row.claim) {
-      json_put_raw_json(obj, "claim", build_json_payload([&](td::JsonObjectScope& claim_obj) {
-        json_put_address(claim_obj, "winner", row.claim->winner);
-        json_put_int256(claim_obj, "amount", row.claim->amount);
-        if (row.claim->fill_up.not_null()) {
-          json_put_int256(claim_obj, "fill_up", row.claim->fill_up);
-        }
-      }));
+      json_put_raw_json(obj, "claim", "{}");
     }
     if (row.release) {
-      json_put_raw_json(obj, "release", build_json_payload([&](td::JsonObjectScope& release_obj) {
-        if (row.release->prev_owner) {
-          json_put_address(release_obj, "prev_owner", *row.release->prev_owner);
-        }
-        if (row.release->payout.not_null()) {
-          json_put_int256(release_obj, "payout", row.release->payout);
-        }
-      }));
+      json_put_raw_json(obj, "release", "{}");
     }
     if (row.bid) {
       json_put_raw_json(obj, "bid", build_json_payload([&](td::JsonObjectScope& bid_obj) {

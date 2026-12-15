@@ -65,17 +65,6 @@ type DNSAuctionParticipation struct {
 	Participant    DNSAuctionParticipant `json:"participant"`
 } // @name DNSAuctionParticipation
 
-type DNSAuctionEventClaim struct {
-	Winner AccountAddress `json:"winner"`
-	Amount string         `json:"amount"`
-	FillUp *string        `json:"fill_up,omitempty"`
-}
-
-type DNSAuctionEventRelease struct {
-	PrevOwner *AccountAddress `json:"prev_owner,omitempty"`
-	Payout    *string         `json:"payout,omitempty"`
-}
-
 type DNSAuctionEventOutbid struct {
 	Address AccountAddress `json:"address"`
 	Amount  string         `json:"amount"`
@@ -90,13 +79,14 @@ type DNSAuctionEventBid struct {
 }
 
 type DNSAuctionEvent struct {
-	SchemaVersion  int                     `json:"schema_version"`
-	SourceMcSeqno  int32                   `json:"source_mc_seqno"`
-	TxHash         HashType                `json:"tx_hash"`
-	TxLt           uint64                  `json:"tx_lt,string"`
-	Utime          int64                   `json:"utime,string"`
-	NftItemAddress AccountAddress          `json:"nft_item_address"`
-	Claim          *DNSAuctionEventClaim   `json:"claim,omitempty"`
-	Release        *DNSAuctionEventRelease `json:"release,omitempty"`
-	Bid            *DNSAuctionEventBid     `json:"bid,omitempty"`
+	SchemaVersion  int            `json:"schema_version"`
+	SourceMcSeqno  int32          `json:"source_mc_seqno"`
+	TxHash         HashType       `json:"tx_hash"`
+	TxLt           uint64         `json:"tx_lt,string"`
+	Utime          int64          `json:"utime,string"`
+	NftItemAddress AccountAddress `json:"nft_item_address"`
+	// Empty objects: the API needs only whether the transaction claimed or released the item.
+	Claim   *struct{}           `json:"claim,omitempty"`
+	Release *struct{}           `json:"release,omitempty"`
+	Bid     *DNSAuctionEventBid `json:"bid,omitempty"`
 }

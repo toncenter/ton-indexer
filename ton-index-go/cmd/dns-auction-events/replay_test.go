@@ -116,25 +116,20 @@ func TestReplayRealItemHistories(t *testing.T) {
 	}
 
 	type checkEvent struct {
-		idx         int
-		txHash      string
-		txLt        uint64
-		utime       int64
-		mcSeqno     int32
-		claimWinner string
-		claimAmount string
-		claimFillUp string
-		hasClaim    bool
-		relPrev     string
-		relPayout   string
-		hasRelease  bool
-		bidder      string
-		bidAmount   string
-		bidOpens    string
-		bidEndTime  int64
-		outbidAddr  string
-		outbidAmt   string
-		hasBid      bool
+		idx        int
+		txHash     string
+		txLt       uint64
+		utime      int64
+		mcSeqno    int32
+		hasClaim   bool
+		hasRelease bool
+		bidder     string
+		bidAmount  string
+		bidOpens   string
+		bidEndTime int64
+		outbidAddr string
+		outbidAmt  string
+		hasBid     bool
 	}
 
 	tests := []struct {
@@ -155,13 +150,12 @@ func TestReplayRealItemHistories(t *testing.T) {
 				},
 				{
 					idx: 1, txHash: "z4+zuh9C46dzK5Y2KZiuaIwEPL6JXprdie7HroVYZbg=", txLt: 34156980000003, utime: 1672684707, mcSeqno: 26266146,
-					hasClaim: true, claimWinner: "0:F30E48DD241420E09C03A4C1FA823FD88492C7B4A03A9B3C23C34800CEB91606",
-					claimAmount: "5862467000", claimFillUp: "4854469018",
+					hasClaim: true,
 				},
 				{
 					idx: 2, txHash: "7Nl6aSBHCYjarBGQ5vtSpm5Ji70QQiGbrmih2m5kl58=", txLt: 52582441000003, utime: 1736035217, mcSeqno: 43633294,
-					hasRelease: true, relPrev: "0:6540EEDC059E667A3F8475C718251D2FF5514348A622838E0AFB2610B85C43F2", relPayout: "",
-					hasBid: true, bidder: "0:BCA3D159C0EA5797EDC926437D779F2A236C57DF40649FECF5B37F5F6BDD39BF",
+					hasRelease: true,
+					hasBid:     true, bidder: "0:BCA3D159C0EA5797EDC926437D779F2A236C57DF40649FECF5B37F5F6BDD39BF",
 					bidAmount: "1000000000", bidOpens: "release", bidEndTime: 1736035217 + 604800,
 				},
 				{
@@ -173,13 +167,12 @@ func TestReplayRealItemHistories(t *testing.T) {
 				},
 				{
 					idx: 22, txHash: "Ie/VipzBCoEW2fGsNOWrp6drsDTLH1H04w8osgvxOR8=", txLt: 64122209000003, utime: 1764419937,
-					hasClaim: true, claimWinner: "0:6540EEDC059E667A3F8475C718251D2FF5514348A622838E0AFB2610B85C43F2",
-					claimAmount: "4886683878", claimFillUp: "4764226242",
+					hasClaim: true,
 				},
 				{
 					idx: 23, txHash: "t82hC/6tR0Kh/4gis7ejVJrgLYHDUGI9oFwCRTwv98U=", txLt: 120073139000040, utime: 1796043101,
-					hasRelease: true, relPrev: "0:6540EEDC059E667A3F8475C718251D2FF5514348A622838E0AFB2610B85C43F2", relPayout: "1787570",
-					hasBid: true, bidder: "0:0C293593D25DBB037AE4A160D69977ADFBA3ED96BA043661EDD617ACB79E1684",
+					hasRelease: true,
+					hasBid:     true, bidder: "0:0C293593D25DBB037AE4A160D69977ADFBA3ED96BA043661EDD617ACB79E1684",
 					bidAmount: "1000000000", bidOpens: "release", bidEndTime: 1796043101 + 604800,
 				},
 			},
@@ -196,8 +189,7 @@ func TestReplayRealItemHistories(t *testing.T) {
 				},
 				{
 					idx: 1, txHash: "et41BbL9Ig7tGfDM+kWcNCQPiDzmtW52PZP03+bHYAE=", txLt: 120718724000012, utime: 1796301069,
-					hasClaim: true, claimWinner: "0:201934596C24402BAA237B7E10C536B9548F8242EC4B7ECF8A071E418EFFE671",
-					claimAmount: "997201731", claimFillUp: "",
+					hasClaim: true,
 				},
 			},
 		},
@@ -213,13 +205,12 @@ func TestReplayRealItemHistories(t *testing.T) {
 				},
 				{
 					idx: 1, txHash: "M2ArxQAi4Ro34uem3T1xO2Bhr7+I1ldte/eMWmk3PIE=", txLt: 46874892000001, utime: 1717404754,
-					hasClaim: true, claimWinner: "0:964283278C4622BCD381E3B58F37E08617264181C6288007E9F6F942D0FF80FC",
-					claimAmount: "4983557200", claimFillUp: "3980400149",
+					hasClaim: true,
 				},
 				{
 					idx: 2, txHash: "OudMV9zW0JKXL+FR4pcYBKzGvB1T4Lfo+05aZAelk/g=", txLt: 65805552000003, utime: 1768431436,
-					hasRelease: true, relPrev: "0:B6E51E24A339CDD270B42F0476CA451AFF50E914D74C317E9173941B2DAFBC1C", relPayout: "",
-					hasBid: true, bidder: "0:26AF50BCBAC17CF6FB853F499D4F56657E77FA3A56180ACBC059EFE3D6390AE3",
+					hasRelease: true,
+					hasBid:     true, bidder: "0:26AF50BCBAC17CF6FB853F499D4F56657E77FA3A56180ACBC059EFE3D6390AE3",
 					bidAmount: "1000000000", bidOpens: "release", bidEndTime: 1768431436 + 604800,
 				},
 			},
@@ -236,13 +227,12 @@ func TestReplayRealItemHistories(t *testing.T) {
 				},
 				{
 					idx: 1, txHash: "giDnBDyDYbCLUBL4OLO7U2TCYmJ0SsZYyYskM8BLn04=", txLt: 40642372000003, utime: 1693742100,
-					hasClaim: true, claimWinner: "0:E49F645F3B1FFC7F1343ADA1DE66228424C7A827D20CD4D6E8EB1B3EFE09AF93",
-					claimAmount: "65580287000", claimFillUp: "64559567113",
+					hasClaim: true,
 				},
 				{
 					idx: 2, txHash: "p7DZQRUsrIGCtqDn9Ra7cmXcdERf3gjV8zmpOeOHWSs=", txLt: 71229001000003, utime: 1776484407,
-					hasRelease: true, relPrev: "0:E49F645F3B1FFC7F1343ADA1DE66228424C7A827D20CD4D6E8EB1B3EFE09AF93", relPayout: "73656815",
-					hasBid: true, bidder: "0:1F00019339E0D0A100FBB145D137510527498C05B78C9B3370044BD3C7E7AEBA",
+					hasRelease: true,
+					hasBid:     true, bidder: "0:1F00019339E0D0A100FBB145D137510527498C05B78C9B3370044BD3C7E7AEBA",
 					bidAmount: "10000000000", bidOpens: "release", bidEndTime: 1776484407 + 604800,
 				},
 				{
@@ -285,39 +275,8 @@ func TestReplayRealItemHistories(t *testing.T) {
 				if (ev.Claim != nil) != ck.hasClaim {
 					t.Fatalf("ev[%d].Claim present = %v, want %v", ck.idx, ev.Claim != nil, ck.hasClaim)
 				}
-				if ck.hasClaim {
-					if string(ev.Claim.Winner) != ck.claimWinner {
-						t.Errorf("ev[%d].Claim.Winner = %q, want %q", ck.idx, ev.Claim.Winner, ck.claimWinner)
-					}
-					if ev.Claim.Amount != ck.claimAmount {
-						t.Errorf("ev[%d].Claim.Amount = %q, want %q", ck.idx, ev.Claim.Amount, ck.claimAmount)
-					}
-					gotFillUp := ""
-					if ev.Claim.FillUp != nil {
-						gotFillUp = *ev.Claim.FillUp
-					}
-					if gotFillUp != ck.claimFillUp {
-						t.Errorf("ev[%d].Claim.FillUp = %q, want %q", ck.idx, gotFillUp, ck.claimFillUp)
-					}
-				}
 				if (ev.Release != nil) != ck.hasRelease {
 					t.Fatalf("ev[%d].Release present = %v, want %v", ck.idx, ev.Release != nil, ck.hasRelease)
-				}
-				if ck.hasRelease {
-					gotPrev := ""
-					if ev.Release.PrevOwner != nil {
-						gotPrev = string(*ev.Release.PrevOwner)
-					}
-					if gotPrev != ck.relPrev {
-						t.Errorf("ev[%d].Release.PrevOwner = %q, want %q", ck.idx, gotPrev, ck.relPrev)
-					}
-					gotPayout := ""
-					if ev.Release.Payout != nil {
-						gotPayout = *ev.Release.Payout
-					}
-					if gotPayout != ck.relPayout {
-						t.Errorf("ev[%d].Release.Payout = %q, want %q", ck.idx, gotPayout, ck.relPayout)
-					}
 				}
 				if (ev.Bid != nil) != ck.hasBid {
 					t.Fatalf("ev[%d].Bid present = %v, want %v", ck.idx, ev.Bid != nil, ck.hasBid)
@@ -398,7 +357,7 @@ func TestReplaySyntheticEdgeCases(t *testing.T) {
 		{
 			McSeqno: 200, Hash: "tx_forfeit", Lt: 50, Now: 1750000050 + 31622401, ComputeSuccess: true,
 			InMsg:   &replayInMsg{Source: alice, Value: "1000000000", Opcode: opDNSBalanceRelease},
-			OutMsgs: []replayOutMsg{{Opcode: opFillUp, Destination: testnetTonCollection, Value: "990000000"}},
+			OutMsgs: []replayOutMsg{{Opcode: 0x370fec51, Destination: testnetTonCollection, Value: "990000000"}},
 		},
 	}
 
@@ -416,11 +375,8 @@ func TestReplaySyntheticEdgeCases(t *testing.T) {
 		t.Fatalf("unexpected bid event: %+v", events[1])
 	}
 	f := events[2]
-	if f.SchemaVersion != 1 || f.Claim == nil || string(f.Claim.Winner) != bob || f.Claim.Amount != "2000000000" || f.Claim.FillUp == nil || *f.Claim.FillUp != "990000000" {
-		t.Fatalf("unexpected forfeit claim: %+v", f.Claim)
-	}
-	if f.Release == nil || f.Release.PrevOwner == nil || string(*f.Release.PrevOwner) != bob || f.Release.Payout != nil {
-		t.Fatalf("unexpected forfeit release: %+v", f.Release)
+	if f.SchemaVersion != 1 || f.Claim == nil || f.Release == nil {
+		t.Fatalf("unexpected forfeit event: %+v", f)
 	}
 	wantForfeitEnd := int64((1750000050 + 31622401) + 300)
 	if f.Bid == nil || string(f.Bid.Bidder) != alice || f.Bid.Opens != "release" || *f.Bid.AuctionEndTime != wantForfeitEnd {

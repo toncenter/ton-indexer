@@ -13,11 +13,8 @@ const (
 	mainnetTonCollection = "0:B774D95EB20543F186C06B371AB88AD704F7E256130CAF96189368A7D0CB6CCF"
 	testnetTonCollection = "0:E33ED33A42EB2032059F97D90C706F8400BB256D32139CA707F1564AD699C7DD"
 
-	opFillUp             uint32 = 0x370fec51
 	opOutbidNotification uint32 = 0x557cea20
 	opDNSBalanceRelease  uint32 = 0x4ed14b65
-	opTransfer           uint32 = 0x5fcc3d14
-	opOwnershipAssigned  uint32 = 0x05138d91
 )
 
 type networkParams struct {
@@ -129,35 +126,6 @@ func decodeDeployBidder(bodyB64 string) (string, error) {
 	return fmt.Sprintf("%d:%X", addr.Workchain(), addr.Data()), nil
 }
 
-func decodeTransferNewOwner(bodyB64 string) (string, error) {
-	if bodyB64 == "" {
-		return "", nil
-	}
-	boc, err := base64.StdEncoding.DecodeString(bodyB64)
-	if err != nil {
-		return "", err
-	}
-	c, err := cell.FromBOC(boc)
-	if err != nil {
-		return "", err
-	}
-	s := c.BeginParse()
-	if _, err := s.LoadUInt(32); err != nil {
-		return "", err
-	}
-	if _, err := s.LoadUInt(64); err != nil {
-		return "", err
-	}
-	addr, err := s.LoadAddr()
-	if err != nil {
-		return "", err
-	}
-	if addr == nil || addr.IsAddrNone() {
-		return "", nil
-	}
-	return fmt.Sprintf("%d:%X", addr.Workchain(), addr.Data()), nil
-}
-
 func isEffectiveTx(tx replayTx) bool {
 	return !tx.Aborted && tx.ComputeSuccess && tx.InMsg != nil && tx.InMsg.Source != "" && !tx.InMsg.Bounced
 }
@@ -171,7 +139,6 @@ func replayItemTransactions(itemAddr, collectionAddr string, params networkParam
 	var (
 		events      []models.DNSAuctionEvent
 		initialized bool
-		owner       string
 		cur         *replayAuction
 	)
 
@@ -184,31 +151,11 @@ func replayItemTransactions(itemAddr, collectionAddr string, params networkParam
 		op := in.Opcode
 		now := tx.Now
 
-		var (
-			outbid            *replayOutMsg
-			fillUp            *replayOutMsg
-			releasePayout     *replayOutMsg
-			ownershipAssigned *replayOutMsg
-		)
+		var outbid *replayOutMsg
 		for i := range tx.OutMsgs {
-			o := &tx.OutMsgs[i]
-			switch o.Opcode {
-			case opOutbidNotification:
-				if outbid == nil {
-					outbid = o
-				}
-			case opFillUp:
-				if fillUp == nil {
-					fillUp = o
-				}
-			case opDNSBalanceRelease:
-				if releasePayout == nil {
-					releasePayout = o
-				}
-			case opOwnershipAssigned:
-				if ownershipAssigned == nil {
-					ownershipAssigned = o
-				}
+			if tx.OutMsgs[i].Opcode == opOutbidNotification {
+				outbid = &tx.OutMsgs[i]
+				break
 			}
 		}
 
@@ -220,7 +167,6 @@ func replayItemTransactions(itemAddr, collectionAddr string, params networkParam
 					return nil, fmt.Errorf("item %s deploy tx %s: %w", itemAddr, tx.Hash, err)
 				}
 				endTime := now + params.deployDuration(now)
-				owner = ""
 				cur = &replayAuction{
 					maxBidAddr:   bidder,
 					maxBidAmount: in.Value,
@@ -278,49 +224,19 @@ func replayItemTransactions(itemAddr, collectionAddr string, params networkParam
 		}
 
 		var (
-			claimEv   *models.DNSAuctionEventClaim
-			releaseEv *models.DNSAuctionEventRelease
+			claimEv   *struct{}
+			releaseEv *struct{}
 			bidEv     *models.DNSAuctionEventBid
 		)
 
 		if cur != nil && now > cur.endTime {
-			claimEv = &models.DNSAuctionEventClaim{
-				Winner: models.AccountAddress(cur.maxBidAddr),
-				Amount: cur.maxBidAmount,
-			}
-			if fillUp != nil {
-				v := fillUp.Value
-				claimEv.FillUp = &v
-			}
-			owner = cur.maxBidAddr
+			claimEv = &struct{}{}
 			cur = nil
 		}
 
-		switch op {
-		case opTransfer:
-			if newOwner, err := decodeTransferNewOwner(in.BodyB64); err == nil && newOwner != "" {
-				owner = newOwner
-			} else if ownershipAssigned != nil && ownershipAssigned.Destination != "" {
-				owner = strings.ToUpper(ownershipAssigned.Destination)
-			}
-		case opDNSBalanceRelease:
-			rel := &models.DNSAuctionEventRelease{}
-			prevOwner := owner
-			if releasePayout != nil {
-				if releasePayout.Destination != "" {
-					prevOwner = strings.ToUpper(releasePayout.Destination)
-				}
-				v := releasePayout.Value
-				rel.Payout = &v
-			}
-			if prevOwner != "" {
-				addr := models.AccountAddress(prevOwner)
-				rel.PrevOwner = &addr
-			}
-			releaseEv = rel
-
+		if op == opDNSBalanceRelease {
+			releaseEv = &struct{}{}
 			endTime := now + params.StartDuration
-			owner = ""
 			cur = &replayAuction{
 				maxBidAddr:   src,
 				maxBidAmount: in.Value,

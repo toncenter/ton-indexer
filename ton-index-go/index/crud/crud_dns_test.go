@@ -6,9 +6,8 @@ import (
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
 )
 
-func strPtr(s string) *string                 { return &s }
-func i64Ptr(v int64) *int64                   { return &v }
-func addrPtr(s string) *models.AccountAddress { a := models.AccountAddress(s); return &a }
+func strPtr(s string) *string { return &s }
+func i64Ptr(v int64) *int64   { return &v }
 
 const (
 	testItemA = "0:000000000000000000000000000000000000000000000000000000000000000A"
@@ -43,8 +42,8 @@ func TestGroupAndParticipateDNSAuctions(t *testing.T) {
 		},
 		{
 			SchemaVersion: 1, SourceMcSeqno: 4, TxHash: "txA2_open", TxLt: 200, Utime: 1732000000, NftItemAddress: testItemA,
-			Claim:   &models.DNSAuctionEventClaim{Winner: testAlice, Amount: "1200", FillUp: strPtr("200")},
-			Release: &models.DNSAuctionEventRelease{PrevOwner: addrPtr(testAlice)},
+			Claim:   &struct{}{},
+			Release: &struct{}{},
 			Bid:     &models.DNSAuctionEventBid{Bidder: testBob, Amount: "1000", Opens: "release", AuctionEndTime: i64Ptr(1732604800)},
 		},
 		{
@@ -63,11 +62,11 @@ func TestGroupAndParticipateDNSAuctions(t *testing.T) {
 		},
 		{
 			SchemaVersion: 1, SourceMcSeqno: 7, TxHash: "txA2_claim", TxLt: 230, Utime: 1732700000, NftItemAddress: testItemA,
-			Claim: &models.DNSAuctionEventClaim{Winner: testBob, Amount: "1600", FillUp: strPtr("600")},
+			Claim: &struct{}{},
 		},
 		{
 			SchemaVersion: 1, SourceMcSeqno: 8, TxHash: "txA3_open", TxLt: 400, Utime: 1750000400, NftItemAddress: testItemA,
-			Release: &models.DNSAuctionEventRelease{PrevOwner: addrPtr(testBob), Payout: strPtr("50")},
+			Release: &struct{}{},
 			Bid:     &models.DNSAuctionEventBid{Bidder: testAlice, Amount: "2000", Opens: "release", AuctionEndTime: i64Ptr(1750000900)},
 		},
 		{

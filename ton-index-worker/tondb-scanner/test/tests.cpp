@@ -455,8 +455,8 @@ TEST(TonDbScanner, ActionDetector_dns_auction_replay) {
         ActionDetector::DnsItemAuction{bidder, td::make_refint(td::BigInt256(997259531)), 1796301647}};
     auto events = ActionDetector::replay_dns_auction_block(mainnet_root, ActionDetector::DnsItemState{}, final_state, {&tx});
     ASSERT_EQ(1u, events.size());
-    ASSERT_TRUE(!events[0].claim.has_value());
-    ASSERT_TRUE(!events[0].release.has_value());
+    ASSERT_TRUE(!events[0].claim);
+    ASSERT_TRUE(!events[0].release);
     CHECK(events[0].bid.has_value());
     ASSERT_EQ(bidder, events[0].bid->bidder);
     ASSERT_EQ("997259531", events[0].bid->amount->to_dec_string());
@@ -489,7 +489,7 @@ TEST(TonDbScanner, ActionDetector_dns_auction_replay) {
     ASSERT_EQ("997212132", events[0].bid->outbid->amount->to_dec_string());
   }
 
-  // Claim with fill_up
+  // Claim
   {
     auto item = block::StdAddress::parse("0:88BDC2CC32C2D6D09B71E48CCD77E307825DF39D071F1DEA2AE60C4FD23554DD").move_as_ok();
     auto winner = block::StdAddress::parse("0:6540EEDC059E667A3F8475C718251D2FF5514348A622838E0AFB2610B85C43F2").move_as_ok();
@@ -501,33 +501,12 @@ TEST(TonDbScanner, ActionDetector_dns_auction_replay) {
     ActionDetector::DnsItemState final_state{true, winner, std::nullopt};
     auto events = ActionDetector::replay_dns_auction_block(mainnet_root, seed, final_state, {&tx});
     ASSERT_EQ(1u, events.size());
-    CHECK(events[0].claim.has_value());
-    ASSERT_EQ(winner, events[0].claim->winner);
-    ASSERT_EQ("4886683878", events[0].claim->amount->to_dec_string());
-    ASSERT_TRUE(events[0].claim->fill_up.not_null());
-    ASSERT_EQ("4764226242", events[0].claim->fill_up->to_dec_string());
-    ASSERT_TRUE(!events[0].release.has_value());
+    CHECK(events[0].claim);
+    ASSERT_TRUE(!events[0].release);
     ASSERT_TRUE(!events[0].bid.has_value());
   }
 
-  // Claim without fill_up
-  {
-    auto item = block::StdAddress::parse("0:AC0A9CCE9535761D695ED5E5BFECB1EF5D3D4B0FCF6E41780C485CB4BBED84B4").move_as_ok();
-    auto winner = block::StdAddress::parse("0:201934596C24402BAA237B7E10C536B9548F8242EC4B7ECF8A071E418EFFE671").move_as_ok();
-    auto tx = make_dns_auction_tx(item, "et41BbL9Ig7tGfDM+kWcNCQPiDzmtW52PZP03+bHYAE=", 120718724000012, 1796301069,
-                                  winner, 50000000, make_op_body(0x4eb1f0f9));
-    ActionDetector::DnsItemState seed{true, std::nullopt,
-        ActionDetector::DnsItemAuction{winner, td::make_refint(td::BigInt256(997201731)), 1796300760}};
-    ActionDetector::DnsItemState final_state{true, winner, std::nullopt};
-    auto events = ActionDetector::replay_dns_auction_block(mainnet_root, seed, final_state, {&tx});
-    ASSERT_EQ(1u, events.size());
-    CHECK(events[0].claim.has_value());
-    ASSERT_EQ(winner, events[0].claim->winner);
-    ASSERT_EQ("997201731", events[0].claim->amount->to_dec_string());
-    ASSERT_TRUE(events[0].claim->fill_up.is_null());
-  }
-
-  // Release with and without payout
+  // Release
   {
     auto item = block::StdAddress::parse("0:88BDC2CC32C2D6D09B71E48CCD77E307825DF39D071F1DEA2AE60C4FD23554DD").move_as_ok();
     auto prev_owner = block::StdAddress::parse("0:6540EEDC059E667A3F8475C718251D2FF5514348A622838E0AFB2610B85C43F2").move_as_ok();
@@ -540,27 +519,14 @@ TEST(TonDbScanner, ActionDetector_dns_auction_replay) {
         ActionDetector::DnsItemAuction{releaser, td::make_refint(td::BigInt256(1000000000)), 1796647901}};
     auto events = ActionDetector::replay_dns_auction_block(mainnet_root, seed, final_state, {&tx});
     ASSERT_EQ(1u, events.size());
-    ASSERT_TRUE(!events[0].claim.has_value());
-    CHECK(events[0].release.has_value());
-    ASSERT_EQ(prev_owner, events[0].release->prev_owner.value());
-    ASSERT_EQ("1787570", events[0].release->payout->to_dec_string());
+    ASSERT_TRUE(!events[0].claim);
+    CHECK(events[0].release);
     CHECK(events[0].bid.has_value());
     ASSERT_EQ(releaser, events[0].bid->bidder);
     ASSERT_EQ("1000000000", events[0].bid->amount->to_dec_string());
     ASSERT_EQ("release", events[0].bid->opens.value());
     ASSERT_EQ(1796647901u, events[0].bid->auction_end_time.value());
 
-    // Without payout and with addr_none prev_owner
-    auto tx_no_payout = make_dns_auction_tx(item, "et41BbL9Ig7tGfDM+kWcNCQPiDzmtW52PZP03+bHYAE=", 120073139000041,
-                                            1796043101, releaser, 1000000000, make_op_body(0x4ed14b65));
-    auto ev2 = ActionDetector::replay_dns_auction_block(
-        mainnet_root, ActionDetector::DnsItemState{true, std::nullopt, std::nullopt}, final_state, {&tx_no_payout});
-    ASSERT_EQ(1u, ev2.size());
-    CHECK(ev2[0].release.has_value());
-    ASSERT_TRUE(!ev2[0].release->prev_owner.has_value());
-    ASSERT_TRUE(ev2[0].release->payout.is_null());
-    CHECK(ev2[0].bid.has_value());
-    ASSERT_EQ("release", ev2[0].bid->opens.value());
   }
 
   // Forfeit: claim + release + bid in one transaction
@@ -577,13 +543,8 @@ TEST(TonDbScanner, ActionDetector_dns_auction_replay) {
         ActionDetector::DnsItemAuction{releaser, td::make_refint(td::BigInt256(1000000000)), 1796647901}};
     auto events = ActionDetector::replay_dns_auction_block(mainnet_root, seed, final_state, {&tx});
     ASSERT_EQ(1u, events.size());
-    CHECK(events[0].claim.has_value());
-    ASSERT_EQ(winner, events[0].claim->winner);
-    ASSERT_EQ("1500000000", events[0].claim->amount->to_dec_string());
-    ASSERT_EQ("500000000", events[0].claim->fill_up->to_dec_string());
-    CHECK(events[0].release.has_value());
-    ASSERT_EQ(winner, events[0].release->prev_owner.value());
-    ASSERT_TRUE(events[0].release->payout.is_null());
+    CHECK(events[0].claim);
+    CHECK(events[0].release);
     CHECK(events[0].bid.has_value());
     ASSERT_EQ(releaser, events[0].bid->bidder);
     ASSERT_EQ("release", events[0].bid->opens.value());
