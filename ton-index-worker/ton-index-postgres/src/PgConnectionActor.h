@@ -46,6 +46,9 @@ enum Error {
   OutcomeUnknown,  // Statement outcome is unknown, including a server-reported SQLSTATE 40003.
 };
 
+// Five-character server code for a definite SQL error, empty for other failures.
+std::string sqlstate(const td::Status& status);
+
 class Connector;
 
 // Create with with_poll(). One request at a time, no queueing or automatic replay.

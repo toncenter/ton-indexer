@@ -2,23 +2,36 @@
 
 #include "ClassifierFailure.h"
 #include "ClassifyCore.h"
+#include "PgConnectionActor.h"
+#include "td/actor/coro.h"
 
 #include <pqxx/pqxx>
 
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
-// Writes live results or task replacements in a caller-owned transaction.
-// Live batches take non-blocking seqno advisory locks and write via chunked
-// bulk inserts, falling back to per-block/per-trace isolation on data errors.
 namespace mch {
 
-void classify_lock_blocks(pqxx::dbtransaction &txn, const std::vector<std::uint32_t> &seqnos);
-void record_block_issue(pqxx::dbtransaction &txn, std::uint32_t mc_seqno, const std::string &reason);
+inline constexpr auto kCheckLeader = R"(
+    WITH ts AS (
+      SELECT clock_timestamp() AS checked_at
+    )
+    UPDATE _ton_indexer_leader
+    SET last_heartbeat = ts.checked_at
+    FROM ts
+    WHERE id = 1
+      AND leader_worker_id = $1
+      AND last_heartbeat >= ts.checked_at - INTERVAL '20 seconds'
+    RETURNING 1;
+  )";
+
+using PgId = td::actor::ActorId<pg::PgConnectionActor>;
+pg::Request pending_blocks_request(const std::vector<std::uint32_t>& seqnos);
 void record_pending_blocks(pqxx::dbtransaction &txn, const std::vector<std::uint32_t> &seqnos);
 bool has_fresh_pending_blocks(pqxx::dbtransaction &txn, const std::vector<std::uint32_t> &seqnos,
                               std::chrono::seconds max_age = std::chrono::seconds{45});
@@ -34,19 +47,13 @@ struct ClassifierWriterStats {
 
 struct LiveBlockWrite {
   std::uint32_t mc_seqno;
-  const BlockClassification *bc;
+  std::shared_ptr<const BlockClassification> bc;
 };
 
-struct LiveBatchOptions {
-  std::size_t max_json_bytes = 16u << 20;
-  std::chrono::milliseconds budget{30'000};
-  bool only_pending = false;
-};
-
-void classify_live_write(pqxx::dbtransaction &txn, std::uint32_t mc_seqno,
-                         const BlockClassification &bc, ClassifierWriterStats &st);
-void classify_live_batch(pqxx::dbtransaction &txn, const std::vector<LiveBlockWrite> &blocks,
-                         ClassifierWriterStats &st, const LiveBatchOptions &opts = {});
+// Both paths own a separate result transaction. Inputs remain owned by
+// the calling CPU actor until the coroutine returns.
+td::actor::Task<ClassifierWriterStats> classify_live_batch(
+    PgId db, const std::vector<LiveBlockWrite>& blocks, std::string leader = {}, bool only_pending = false);
 
 struct TaskWrite {
   std::uint32_t mc_seqno;
@@ -57,6 +64,6 @@ struct TaskWrite {
 
 enum class TaskWriteResult { done, ineligible };
 
-TaskWriteResult classify_task_replace(pqxx::dbtransaction &txn, const TaskWrite &w, ClassifierWriterStats &st);
+td::actor::Task<TaskWriteResult> classify_task_replace(PgId db, const TaskWrite &w, ClassifierWriterStats &st);
 
 }  // namespace mch

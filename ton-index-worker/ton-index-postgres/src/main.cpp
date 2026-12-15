@@ -671,8 +671,8 @@ int main(int argc, char *argv[]) {
   }
   std::optional<InsertManagerPostgres::ArchiveRange> archive;
   if (bounded_archive_range) {
-    if (!no_leader || enable_classifier || kvrocks_config.enabled || pg_no_copy) {
-      LOG(ERROR) << "Cold archive indexing requires --no-leader and COPY, without Kvrocks or --enable-classifier";
+    if (!no_leader || kvrocks_config.enabled || pg_no_copy) {
+      LOG(ERROR) << "Cold archive indexing requires --no-leader and COPY, without Kvrocks";
       return 2;
     }
     archive = InsertManagerPostgres::ArchiveRange{from_seqno, to_seqno, force_index};

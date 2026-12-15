@@ -112,7 +112,7 @@ ActionRowContext row_context(const schema::Trace &trace) {
                               : std::nullopt,
           trace.external_hash_norm ? std::make_optional(td::base64_encode(trace.external_hash_norm->as_slice()))
                                    : std::nullopt,
-          static_cast<std::int64_t>(trace.end_lt), static_cast<std::int32_t>(trace.end_utime),
+          static_cast<std::int64_t>(trace.end_lt), static_cast<std::int64_t>(trace.end_utime),
           trace.mc_seqno_end};
 }
 

@@ -45,17 +45,29 @@ const char *refusal_name(mch::TaskPlanRefusal reason) {
   return "unknown";
 }
 
+void check_task_target(const std::string& connection_string) {
+  const auto version = get_current_db_version(connection_string);
+  if (!version || *version != latest_version) {
+    throw std::runtime_error("Classifier tasks require database version " + latest_version.str());
+  }
+  pqxx::connection c(connection_string);
+  const auto role = pqxx::read_transaction(c).query_value<std::string>(
+      "SELECT role FROM ton_db_version WHERE id=1");
+  if (role != "cold" && role != "hot") throw std::runtime_error("Classifier tasks require hot or cold history");
+}
+
 }  // namespace
 
 std::uint64_t ClassificationTaskRunner::enqueue_range(const std::string &connection_string, std::uint32_t from, std::uint32_t to) {
   if (from == 0 || from > to || to >= INT32_MAX) throw std::runtime_error("Invalid task range");
+  check_task_target(connection_string);
   pqxx::connection c(connection_string);
   pqxx::work txn(c);
   // Serialize enqueue utilities because the queue has no unique seqno key.
   txn.exec("LOCK TABLE _classifier_tasks IN SHARE ROW EXCLUSIVE MODE");
   const auto count = txn.exec(
       "INSERT INTO _classifier_tasks(mc_seqno) SELECT k FROM generate_series($1::int, $2::int) AS s(k) "
-      "WHERE NOT EXISTS (SELECT 1 FROM _classifier_tasks t WHERE t.mc_seqno = k AND t.claimed_at IS NULL)",
+      "WHERE NOT EXISTS (SELECT 1 FROM _classifier_tasks t WHERE t.mc_seqno = k)",
       pqxx::params{from, to}).affected_rows();
   txn.commit();
   return count;
@@ -63,14 +75,9 @@ std::uint64_t ClassificationTaskRunner::enqueue_range(const std::string &connect
 
 void ClassificationTaskRunner::start_up() {
   try {
-    const auto db_version = get_current_db_version(connection_string_);
-    if (!db_version) {
-      throw std::runtime_error("Task mode requires database version " + latest_version.str());
-    }
-    if (*db_version != latest_version) {
-      throw std::runtime_error("database version " + db_version->str() + ", writer requires " +
-                               latest_version.str() + " (payload v2 actions)");
-    }
+    check_task_target(connection_string_);
+    writer_ = td::actor::create_actor<pg::PgConnectionActor>(
+        td::actor::ActorOptions().with_name("MchTaskWriter").with_poll(), connection_string_);
     alarm_timestamp() = td::Timestamp::now();
   } catch (const std::exception &e) {
     done_.set_error(td::Status::Error(td::Slice(e.what())));
@@ -108,7 +115,7 @@ void ClassificationTaskRunner::claim() {
         const auto id = row[2].as<std::string>();
         auto decoded = td::base64_decode(id);
         const auto metadata = txn.exec(
-            "SELECT mc_seqno_start, mc_seqno_end FROM traces WHERE trace_id = $1 AND state = 'complete'",
+            "SELECT mc_seqno_start, mc_seqno_end FROM traces WHERE trace_id = $1",
             pqxx::params{id});
         if (decoded.is_ok() && decoded.ok().size() == 32 && metadata.size() == 1 &&
             !metadata[0][0].is_null() && !metadata[0][1].is_null()) {
@@ -244,7 +251,11 @@ void ClassificationTaskRunner::run_finished(td::Result<mch::RunReport> result) {
     finish_run();
     return;
   }
-  auto report = result.move_as_ok();
+  replace_results(result.move_as_ok()).start_immediate().detach();
+}
+
+td::actor::Task<td::Unit> ClassificationTaskRunner::replace_results(mch::RunReport report) {
+  const auto &run = pending_.front();
   for (auto k = run.from; k <= run.to; ++k) {
     std::vector<std::int32_t> ids;
     bool whole_seqno = false;
@@ -260,16 +271,16 @@ void ClassificationTaskRunner::run_finished(td::Result<mch::RunReport> result) {
       std::vector<mch::TraceInventory> inventory;
       for (const auto &row : input_->inventory) if (row.mc_seqno_end == k) inventory.push_back(row);
       mch::validate_against_inventory(bc, inventory);
-      pqxx::connection c(connection_string_);
-      pqxx::work txn(c);
-      auto stats = writer_stats_;
-      if (mch::classify_task_replace(txn, {k, &bc, whole_seqno, ids}, stats) == mch::TaskWriteResult::done) {
-        txn.commit();
-        writer_stats_ = stats;
+      const mch::TaskWrite request{k, &bc, whole_seqno, ids};
+      auto outcome = co_await mch::classify_task_replace(writer_.get(), request, writer_stats_).wrap();
+      if (outcome.is_error()) {
+        ++run_errors_;
+        LOG(WARNING) << "Task completion " << k << " failed: " << outcome.error();
+        defer(ids);
+      } else if (outcome.ok() == mch::TaskWriteResult::done) {
         ++seqnos_done_;
         for (const auto id : ids) attempts_.erase(id);
       } else {
-        txn.abort();
         ++seqnos_ineligible_;
         defer(ids);
       }
@@ -280,6 +291,7 @@ void ClassificationTaskRunner::run_finished(td::Result<mch::RunReport> result) {
     }
   }
   finish_run();
+  co_return td::Unit{};
 }
 
 void ClassificationTaskRunner::defer(const std::vector<std::int32_t> &ids, bool refused) {

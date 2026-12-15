@@ -1,4 +1,5 @@
 #include "ArchiveWriter.h"
+#include "ClassifyCore.h"
 #include "CreatePqKeys.h"
 #include "convert-utils.h"
 #include "td/utils/base64.h"
@@ -82,6 +83,38 @@ InsertTaskStruct fixture(std::uint32_t seqno) {
       coins, coins, coins, 1, {{100, 0, "validator", "adnl", UINT64_MAX, stake, seqno}}});
   parsed.validator_complaints_.push_back({100, "complaint", "validator", {}, "escaped\\text\t\n\r",
       UINT32_MAX, 1, wallet, coins, coins, 0, "[]", "vset", -1, 75.25, true, seqno});
+  // Block 5 intentionally has no actions. 9 exercises isolation of a
+  // rejected row, 10 a capped summary, 11 a recoverable classification gap.
+  parsed.classification_ = std::make_shared<mch::BlockClassification>();
+  auto trace = [&](int id, mch::TraceOutcome outcome) -> mch::TraceClassificationResult& {
+    auto& t = parsed.classification_->traces.emplace_back();
+    t.trace.trace_id = hash(id);
+    t.trace.mc_seqno_start = t.trace.mc_seqno_end = seqno;
+    t.trace.start_utime = t.trace.end_utime = UINT32_MAX;
+    t.trace.start_lt = t.trace.end_lt = id;
+    t.trace.nodes_ = 1;
+    t.outcome = outcome;
+    return t;
+  };
+  if (seqno == 9) {
+    for (int id : {90, 91}) {
+      auto& t = trace(id, mch::TraceOutcome::classified);
+      auto& a = t.rows.emplace_back();
+      a.type = id == 90 ? "reject" : "valid";
+      a.action_id = td::base64_encode(hash(id).as_slice());
+      a.accounts = {wallet};
+      a.start_lt = a.end_lt = id;
+      a.start_utime = a.end_utime = UINT32_MAX;
+      a.mc_seqno_end = seqno;
+      t.rescue = a;
+      t.rescue.type = "unknown";
+    }
+  } else if (seqno == 10) {
+    auto& t = trace(100, mch::TraceOutcome::skipped_capped);
+    t.capped_summary = mch::CappedTraceSummary{1, false, {wallet, wallet}};
+  } else if (seqno == 11) {
+    trace(110, mch::TraceOutcome::skipped_incomplete);
+  }
   return task;
 }
 

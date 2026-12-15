@@ -44,7 +44,11 @@ GRANT USAGE ON SCHEMA public TO prometheus_monitor;
 -- Required in both hot and cold.
 GRANT SELECT ON TABLE
     public.blocks,
-    public._ton_indexer_progress
+    public._ton_indexer_progress,
+    public._blocks_classified,
+    public._classifier_block_issues,
+    public._classifier_tasks,
+    public._classifier_failed_traces
 TO prometheus_monitor;
 ```
 
@@ -53,10 +57,7 @@ Run this additional block only in hot:
 ```sql
 GRANT SELECT ON TABLE
     public._ton_indexer_leader,
-    public._ton_hot_cold_split,
-    public._classifier_progress,
-    public._classifier_tasks,
-    public._classifier_failed_traces
+    public._ton_hot_cold_split
 TO prometheus_monitor;
 ```
 

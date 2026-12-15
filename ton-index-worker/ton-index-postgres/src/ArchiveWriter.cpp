@@ -1,5 +1,6 @@
 #include "ArchiveWriter.h"
 #include "HistoryRows.h"
+#include "ClassifierWriter.h"
 
 #include <map>
 #include <stdexcept>
@@ -13,17 +14,29 @@ Task<pg::Reply> send(Id db, pg::Request request) {
   co_return co_await ask(db, &pg::PgConnectionActor::execute, std::move(request));
 }
 
-Task<td::Unit> write_transaction(Id db, const PreparedCopyBatch& batch) {
-  const auto tx = (co_await send(db, {.kind = Kind::Begin})).transaction;
+Task<td::Unit> write_history(Id db, std::uint64_t tx, const PreparedCopyBatch& batch,
+                             const std::optional<pg::Request>& pending) {
   for (const auto& cmd : batch.commands) {
-    auto result = co_await send(db, {.kind = cmd.chunks ? Kind::Copy : Kind::Query,
-                                    .sql = cmd.sql, .chunks = cmd.chunks, .transaction = tx}).wrap();
-    if (result.is_error()) {
-      // COMMIT has not been sent. Roll back even for 40003. If the connection
-      // was lost, the lease is already invalid and the original error wins.
-      (co_await send(db, {.kind = Kind::Rollback, .transaction = tx}).wrap()).ignore();
-      co_return result.move_as_error();
-    }
+    co_await send(db, {.kind = cmd.chunks ? Kind::Copy : Kind::Query,
+                       .sql = cmd.sql, .chunks = cmd.chunks, .transaction = tx});
+  }
+  if (pending) {
+    auto request = *pending;
+    request.transaction = tx;
+    co_await send(db, std::move(request));
+  }
+  co_return td::Unit{};
+}
+
+Task<td::Unit> write_transaction(Id db, const PreparedCopyBatch& batch,
+                                 const std::optional<pg::Request>& pending) {
+  const auto tx = (co_await send(db, {.kind = Kind::Begin})).transaction;
+  auto result = co_await write_history(db, tx, batch, pending).wrap();
+  if (result.is_error()) {
+    // COMMIT has not been sent. Roll back even for 40003. If the connection
+    // was lost, the lease is already invalid and the original error wins.
+    (co_await send(db, {.kind = Kind::Rollback, .transaction = tx}).wrap()).ignore();
+    co_return result.move_as_error();
   }
   co_await send(db, {.kind = Kind::Commit, .transaction = tx});
   co_return td::Unit{};
@@ -76,10 +89,10 @@ Task<bool> committed(Id db, Roots expected, bool replay) {
 }
 
 Task<td::Unit> persist(Id db, const PreparedCopyBatch& batch,
-                       const Roots& roots, bool replay) {
+                       const Roots& roots, bool replay, const std::optional<pg::Request>& pending) {
   bool uncertain = false;
   for (int attempt = 0; ; ++attempt) {
-    auto result = co_await write_transaction(db, batch).wrap();
+    auto result = co_await write_transaction(db, batch, pending).wrap();
     if (result.is_ok()) co_return td::Unit{};
     auto error = result.move_as_error();
     uncertain |= error.code() == pg::CommitUnknown;
@@ -103,11 +116,21 @@ void ArchiveWriter::write(std::vector<InsertTaskStruct> tasks, td::Promise<td::U
 td::actor::Task<td::Unit> ArchiveWriter::run(std::vector<InsertTaskStruct> tasks, td::Promise<td::Unit> done) {
   PreparedCopyBatch batch;
   Roots roots;
+  std::vector<mch::LiveBlockWrite> classified;
+  std::optional<pg::Request> pending;
   try {
     roots = masterchain_roots(tasks);
     batch = prepare_cold_history(tasks, replay_, gramstat_);
-    // Queued retries only need the formatted bytes, receipts and promises.
-    for (auto& task : tasks) task.parsed_block_.reset();
+    std::vector<std::uint32_t> seqnos;
+    for (auto& task : tasks) {
+      // An empty classification is a completed block with no actions.
+      if (auto& bc = task.parsed_block_->classification_) {
+        classified.push_back({task.mc_seqno_, bc});
+        seqnos.push_back(task.mc_seqno_);
+      }
+      task.parsed_block_.reset();
+    }
+    if (!seqnos.empty()) pending = mch::pending_blocks_request(seqnos);
   } catch (const std::exception& e) {
     LOG(FATAL) << "Cannot prepare cold history starting at " << tasks.front().mc_seqno_ << ": " << e.what();
   }
@@ -115,9 +138,17 @@ td::actor::Task<td::Unit> ArchiveWriter::run(std::vector<InsertTaskStruct> tasks
     connection_ = td::actor::create_actor<pg::PgConnectionActor>(
         td::actor::ActorOptions().with_name("ColdPostgres").with_poll(), conninfo_);
   }
-  auto result = co_await persist(connection_.get(), batch, roots, replay_).wrap();
+  auto result = co_await persist(connection_.get(), batch, roots, replay_, pending).wrap();
   if (result.is_error()) {
     LOG(FATAL) << "Cannot commit cold history starting at " << tasks.front().mc_seqno_ << ": " << result.error();
+  }
+  // History is durable. Only retry the result transaction from this point.
+  batch.commands.clear();
+  if (!classified.empty()) {
+    auto written = co_await mch::classify_live_batch(connection_.get(), classified).wrap();
+    if (written.is_error()) {
+      LOG(FATAL) << "History committed, classification needs recovery: " << written.error();
+    }
   }
   for (auto& task : tasks) task.promise_.set_result(InsertManagerInterface::InsertResult{});
   done.set_result(td::Unit{});

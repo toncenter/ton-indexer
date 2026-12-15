@@ -11,8 +11,10 @@ cmake --build build -j4 --target ton-index-postgres-migrate test-gramstat-postgr
 ctest --test-dir "build/$pg" --output-on-failure
 ```
 
-The archive test runs the production writer with a lost COMMIT response
-on a sparse batch and an injected SQL failure during COPY. It checks
+The archive test drops the replies to both history and classification COMMIT
+on a sparse batch. It checks transaction IDs, empty block markers, isolation
+and rescue of a rejected action, capped traces and an unresolved block.
+The test also covers SQLSTATE 40001 and 40003 during COPY,
 out-of-order validator snapshots, PQ commitments, sparse events, COPY
 escaping and integer bounds. For a replay of historical blocks against a
 v1.3 reference, see [cold archive checks](../../../tests/pg-archive/README.md).

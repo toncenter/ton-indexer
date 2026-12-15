@@ -16,6 +16,21 @@ def exercise(binary, env, psql):
     # The sequence survives rollback. Both failed COPYs must release the
     # transaction and roll back all earlier tables before the next attempt.
     sql("""
+        ALTER TABLE actions ADD CONSTRAINT test_reject CHECK (type <> 'reject');
+        -- A pending row must share the history xid. The completion marker
+        -- must observe both committed history and a different xid.
+        CREATE FUNCTION check_xid() RETURNS trigger LANGUAGE plpgsql AS $$
+        DECLARE history_xid xid;
+        BEGIN
+          SELECT xmin INTO STRICT history_xid FROM blocks WHERE workchain=-1 AND seqno=NEW.mc_seqno;
+          IF (history_xid = pg_current_xact_id()::xid) <> (TG_TABLE_NAME = '_classifier_block_issues') THEN
+            RAISE EXCEPTION 'wrong transaction for %', TG_TABLE_NAME;
+          END IF;
+          RETURN NEW;
+        END $$;
+        CREATE TRIGGER pending BEFORE INSERT ON _classifier_block_issues FOR EACH ROW
+          WHEN (NEW.reason = 'live_write_pending') EXECUTE FUNCTION check_xid();
+        CREATE TRIGGER marker BEFORE INSERT ON _blocks_classified FOR EACH ROW EXECUTE FUNCTION check_xid();
         CREATE SEQUENCE attempts;
         CREATE FUNCTION fail_twice() RETURNS trigger LANGUAGE plpgsql AS $$
         DECLARE attempt bigint := nextval('attempts');
@@ -26,7 +41,14 @@ def exercise(binary, env, psql):
         END $$;
         CREATE TRIGGER fail_twice BEFORE INSERT ON messages FOR EACH STATEMENT EXECUTE FUNCTION fail_twice();
     """)
-    asyncio.run(fault(binary, env, "lost-commit"))
+    # Lose the replies to both the history and the classifier commits.
+    asyncio.run(fault(binary, env, "lost-commit", drop_count=2))
+    assert sql("SELECT array_agg(mc_seqno ORDER BY mc_seqno) FROM _blocks_classified") == "{5,9,10}"
+    assert sql("SELECT mc_seqno,reason FROM _classifier_block_issues") == "11|skipped_incomplete"
+    assert sql("SELECT count(*) FROM _classifier_failed_traces") == "1"
+    assert sql("SELECT array_agg(type ORDER BY end_lt) FROM actions") == "{unknown,valid,unknown}"
+    assert sql("SELECT count(*) FROM action_accounts WHERE trace_end_utime=4294967295") == "3"
+    assert sql("SELECT success,encode(payload,'hex') FROM actions WHERE trace_mc_seqno_end=10") == "f|0180"
     assert sql("SELECT last_value FROM attempts") == "3"
     assert sql("SELECT array_agg(seqno ORDER BY seqno) FROM blocks") == "{5,9,10,11}"
     assert sql("SELECT count(*) FROM messages") == "5"

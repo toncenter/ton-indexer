@@ -455,7 +455,9 @@ void IndexScheduler::start_from_seqno(ton::BlockSeqno seqno, bool reset_trace_as
     if (reset_trace_assembler) {
         td::actor::send_closure(trace_assembler_, &TraceAssembler::reset_state);
         if (run_) {
-            payload_buffer_.emplace(run_->policy, run_->mode == mch::RunMode::task);
+            // A capped trace may start in a different archive worker's range.
+            // Keep its summary during prewarm even if those transactions are not in PostgreSQL yet.
+            payload_buffer_.emplace(run_->policy, run_->mode == mch::RunMode::task || is_bounded_archive_range());
             classify_outcomes_.clear();
             block_results_.clear();
             ready_to_classify_.clear();

@@ -47,7 +47,7 @@ jobs:
   - job_name: ton_classifier
     collectors: [ton_classifier_progress, ton_classifier_queue]
     static_configs:
-{% for target in sql_exporter_instance_targets if target.tier == 'hot' %}
+{% for target in sql_exporter_instance_targets %}
       - targets:
           {{ target.name }}: "postgresql://{{ target.user | urlencode }}:{{ target.password | urlencode }}@{{ target.host }}:{{ target.port }}/{{ target.database }}?sslmode={{ target.sslmode }}&target_session_attrs=read-write&connect_timeout=5&application_name=sql_exporter"
         labels:

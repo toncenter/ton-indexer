@@ -64,6 +64,21 @@ def check_states(transactions):
     print("state matches", dict(hits), "missing intermediate pairs", sum(missing["before"].values()))
 
 
+def compare_classification(expect_deferred=False):
+    for table in ("actions", "action_accounts", "_blocks_classified"):
+        left, right = read(REFERENCE, table), read(COLD, table)
+        if table == "actions":
+            columns = set(right[0]) if right else set()
+            assert len(columns) == 30 and all(row["payload"] for row in right)
+            assert all(k.endswith("_data") or k == "extra" for k in set(left[0]) - columns)
+            left = [{k: row[k] for k in columns} for row in left]
+            compare("unknown", [a for a in left if a["type"] == "unknown"],
+                    [a for a in right if a["type"] == "unknown"])
+        compare(table, left, right)
+    assert not read(COLD, "_classifier_block_issues")
+    assert len(read(COLD, "_classifier_tasks")) == int(expect_deferred)
+
+
 def main():
     for table in ("blocks", "shard_state", "transactions", "messages", "message_contents", "traces",
                   "jetton_transfers", "jetton_burns", "nft_transfers", "jetton_wallet_states", "nft_item_states",
@@ -93,8 +108,12 @@ def main():
             left = [r for r in left if r["hash"] != EMPTY]
             assert {r["hash"] for r in right} == hashes - {EMPTY}
         compare(table, left, right)
-    for table in ("_ton_indexer_progress", "_blocks_classified", "actions", "action_accounts"):
-        assert not read(COLD, table), table
+    assert not read(COLD, "_ton_indexer_progress")
+    if os.environ.get("MCH") == "1":
+        compare_classification()
+    else:
+        for table in ("_blocks_classified", "actions", "action_accounts", "_classifier_block_issues"):
+            assert not read(COLD, table), table
     assert query(COLD, "SELECT leader_worker_id FROM _ton_indexer_leader") == ["none"]
     defaults = query(COLD, "SELECT oid::regclass FROM pg_class WHERE relispartition "
                            "AND relname LIKE '%_default' AND relkind='r'")

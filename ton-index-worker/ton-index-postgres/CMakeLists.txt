@@ -15,13 +15,14 @@ endif()
 
 add_library(archive-history STATIC
     src/ArchiveWriter.cpp
+    src/ClassifierWriter.cpp
     src/HistoryRows.cpp
     src/GramstatPostgres.cpp
     src/TokenStatesPostgres.cpp
     src/ValidatorRoundResultsPostgres.cpp
 )
 target_include_directories(archive-history PUBLIC src)
-target_link_libraries(archive-history PUBLIC tondb-scanner pqxx pg-connection-actor)
+target_link_libraries(archive-history PUBLIC tondb-scanner pqxx pg-connection-actor mch-classify)
 
 add_executable(test-archive-history EXCLUDE_FROM_ALL test/ArchiveHistoryTest.cpp)
 target_link_libraries(test-archive-history PRIVATE archive-history)
@@ -30,7 +31,6 @@ add_executable(ton-index-postgres
     src/main.cpp
     src/FailoverWatchdog.cpp
     src/InsertManagerPostgres.cpp
-    src/ClassifierWriter.cpp
     src/ClassificationTaskRunner.cpp
     src/KvrocksClient.cpp
     src/KvrocksProgress.cpp

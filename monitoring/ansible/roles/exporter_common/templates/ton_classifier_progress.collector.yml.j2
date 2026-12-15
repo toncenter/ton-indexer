@@ -2,50 +2,57 @@ collector_name: ton_classifier_progress
 min_interval: 60s
 
 metrics:
-  - metric_name: ton_classifier_last_scheduled_masterchain_seqno
+  - metric_name: ton_classifier_contiguous_masterchain_seqno
     type: gauge
-    help: Last masterchain seqno scheduled by the classifier.
-    values: [last_scheduled_masterchain_seqno]
+    help: Last continuously classified retained MC block up to finalized history. Minus one before initialization.
+    values: [classified]
     query_ref: ton_classifier_progress_state
 
-  - metric_name: ton_classifier_schedule_gap_blocks
+  - metric_name: ton_classifier_gap_blocks
     type: gauge
-    help: Masterchain blocks between PostgreSQL head and classifier scheduling progress.
-    values: [schedule_gap_blocks]
+    help: Distance from continuous classification to finalized MC history. Minus one before initialization.
+    values: [gap_blocks]
     query_ref: ton_classifier_progress_state
 
-  - metric_name: ton_classifier_progress_age_seconds
+  - metric_name: ton_classifier_unresolved_blocks
     type: gauge
-    help: Seconds since classifier scheduling progress was updated.
-    values: [progress_age_seconds]
+    help: Blocks with unresolved classifier writes, including live_write_pending.
+    values: [unresolved_blocks]
     query_ref: ton_classifier_progress_state
 
 queries:
   - query_name: ton_classifier_progress_state
     query: |
-      WITH head AS (
-        SELECT seqno
-        FROM public.blocks
-        WHERE workchain = -1
-        ORDER BY seqno DESC
-        LIMIT 1
-      ), progress AS (
-        SELECT last_scheduled_mc_seqno, updated_at
-        FROM public._classifier_progress
-        WHERE id = 1
+      WITH bounds AS (
+        SELECT (SELECT min(seqno) FROM public.blocks
+                WHERE workchain = -1) AS lo,
+               (SELECT finalized_mc_seqno FROM public._ton_indexer_progress WHERE id = 1) AS hi
+      ), candidates AS (
+        SELECT lo, hi, least(
+          coalesce((SELECT max(mc_seqno) FROM public._blocks_classified
+                    WHERE mc_seqno BETWEEN lo AND hi), lo - 1),
+          (SELECT min(mc_seqno) - 1 FROM public._classifier_block_issues
+           WHERE mc_seqno BETWEEN lo AND hi)
+        ) AS last_candidate
+        FROM bounds
+      ), frontier AS (
+        SELECT hi, CASE
+          WHEN lo IS NULL OR hi IS NULL OR lo > hi THEN NULL
+          -- The primary key makes a count sufficient for a complete interval.
+          WHEN (SELECT count(*) FROM public._blocks_classified
+                WHERE mc_seqno BETWEEN lo AND last_candidate) = last_candidate - lo + 1
+            THEN last_candidate
+          -- A hole without an issue still blocks the continuous frontier.
+          ELSE (
+            SELECT expected - 1 FROM (
+              SELECT mc_seqno, lo - 1 + row_number() OVER (ORDER BY mc_seqno) AS expected
+              FROM public._blocks_classified WHERE mc_seqno BETWEEN lo AND last_candidate
+            ) ranked WHERE mc_seqno <> expected ORDER BY mc_seqno LIMIT 1
+          )
+        END AS classified FROM candidates
       )
-      SELECT
-        COALESCE(progress.last_scheduled_mc_seqno, -1)::double precision
-          AS last_scheduled_masterchain_seqno,
-        CASE
-          WHEN head.seqno IS NULL OR progress.last_scheduled_mc_seqno IS NULL THEN -1
-          ELSE GREATEST(head.seqno - progress.last_scheduled_mc_seqno, 0)::double precision
-        END AS schedule_gap_blocks,
-        COALESCE(
-          GREATEST(EXTRACT(EPOCH FROM now() - progress.updated_at), 0)::double precision,
-          -1
-        ) AS progress_age_seconds
-      FROM (SELECT 1) AS singleton
-      LEFT JOIN head ON true
-      LEFT JOIN progress ON true;
-
+      SELECT coalesce(classified, -1)::double precision AS classified,
+             coalesce(hi - classified, -1)::double precision AS gap_blocks,
+             (SELECT count(DISTINCT mc_seqno) FROM public._classifier_block_issues)::double precision
+               AS unresolved_blocks
+      FROM frontier;

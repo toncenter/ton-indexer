@@ -15,7 +15,7 @@ struct ActionRowContext {
   std::string trace_id;
   std::optional<std::string> trace_external_hash, trace_external_hash_norm;
   std::int64_t trace_end_lt;
-  std::int32_t trace_end_utime;
+  std::int64_t trace_end_utime;
   std::int32_t trace_mc_seqno_end;
 };
 

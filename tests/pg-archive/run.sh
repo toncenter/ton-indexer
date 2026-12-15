@@ -25,7 +25,12 @@ worker() {
     -v /usr/bin/time:/usr/bin/time:ro --tmpfs "/work:rw,uid=${owner%:*},gid=${owner#*:}" -w /work)
   if [[ -n $lib ]]; then opts+=(-v "$lib:/usr/lib/x86_64-linux-gnu/libjemalloc.so.2:ro"); fi
   local args=(--db /tondb --working-dir /work/"$name" --pg "$dsn" --threads 5
-    --max-active-tasks 5 --max-batch-blocks 8 --no-leader --from "$first" --to "$last")
+    --max-active-tasks 5 --max-batch-blocks 8 --no-leader)
+  if [[ $first == tasks ]]; then
+    args+=(--mch-task-mode --mch-task-once)
+  else
+    args+=(--from "$first" --to "$last")
+  fi
   if [[ ${TESTNET:-0} == 1 ]]; then args+=(--testnet); fi
   docker run --rm --cidfile "$out/$name.cid" "${opts[@]}" --entrypoint /usr/bin/time "$IMAGE" \
     -f 'metrics wall=%e user=%U sys=%S peakKiB=%M cpu=%P' /bin/indexer "${args[@]}" "$@" > "$out/$name.log" 2>&1 || return $?
@@ -70,9 +75,15 @@ SQL
 }
 
 (( A > 0 && B >= A+8 ))
-[[ $2 =~ ^(single|resume|parallel)$ ]]
+[[ $2 =~ ^(single|resume|parallel|mixed|mch)$ ]]
 init
 case $2 in
+  mch)
+    export MCH=1 PYTHONDONTWRITEBYTECODE=1
+    worker clean "$A" "$B" --enable-classifier
+    compare
+    source "$dir/mch.sh"
+    ;;
   single)
     worker single "$A" "$B"
     compare
@@ -81,14 +92,23 @@ case $2 in
   resume)
     interrupt
     ;;
-  parallel)
+  parallel|mixed)
     middle=$(((A+B)/2))
-    worker lower "$A" "$middle" &
+    opts=()
+    if [[ $2 == mixed ]]; then opts+=(--enable-classifier); fi
+    worker lower "$A" "$middle" "${opts[@]}" &
     first=$!
     worker upper "$((middle+1))" "$B" &
     second=$!
     wait "$first"
     wait "$second"
+    if [[ $2 == mixed ]]; then
+      export MCH=1
+      worker skip_all "$A" "$B" --enable-classifier
+      [[ $(sql -c "SELECT count(*) FROM _blocks_classified") == "$((middle-A+1))" ]]
+      "$binary" --pg "$dsn" --mch-enqueue-range "$((middle+1))" "$B"
+      worker upper_tasks tasks -
+    fi
     ;;
 esac
 compare

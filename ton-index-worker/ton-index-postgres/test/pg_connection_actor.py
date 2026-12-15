@@ -22,7 +22,7 @@ async def run(binary, mode, env):
         raise RuntimeError(f"PgConnectionActor {mode} exited with status {status}")
 
 
-async def fault(binary, env, mode):
+async def fault(binary, env, mode, drop_count=1):
     # A private Unix socket avoids opening any additional TCP listeners.
     port = int(env.get("PGPORT", "5432"))
     host = env["PGHOST"]
@@ -34,6 +34,7 @@ async def fault(binary, env, mode):
         return header + await server.readexactly(int.from_bytes(header[1:], "big") - 4)
 
     async def relay(reader, writer):
+        nonlocal drop_count
         upstream = None
         pump = None
         try:
@@ -65,7 +66,9 @@ async def fault(binary, env, mode):
                     # ReadyForQuery confirms even an implicit transaction has ended.
                     while msg[:1] != b"Z":
                         msg = await frame(server)
-                    injected.set()
+                    drop_count -= 1
+                    if not drop_count:
+                        injected.set()
                     if mode == "timeout-copy":
                         await pump  # withhold the reply until the client's deadline
                     return

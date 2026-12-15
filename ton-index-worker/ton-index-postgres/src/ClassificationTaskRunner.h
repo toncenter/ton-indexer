@@ -29,6 +29,8 @@ class ClassificationTaskRunner : public td::actor::Actor {
   void prepare_run();
   void oldest_received(td::Result<ton::BlockSeqno> oldest);
   void run_finished(td::Result<mch::RunReport> report);
+  td::actor::Task<td::Unit> replace_results(mch::RunReport report);
+  td::actor::ActorOwn<pg::PgConnectionActor> writer_;
   void defer(const std::vector<std::int32_t> &ids, bool refused = false);
   void finish_run();
   void print_stats();

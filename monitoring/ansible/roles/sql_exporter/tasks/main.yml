@@ -70,10 +70,11 @@
         {% if item.tier == 'hot' %}
           AND has_table_privilege(current_user, 'public._ton_indexer_leader', 'SELECT')
           AND has_table_privilege(current_user, 'public._ton_hot_cold_split', 'SELECT')
-          AND has_table_privilege(current_user, 'public._classifier_progress', 'SELECT')
+        {% endif %}
+          AND has_table_privilege(current_user, 'public._blocks_classified', 'SELECT')
+          AND has_table_privilege(current_user, 'public._classifier_block_issues', 'SELECT')
           AND has_table_privilege(current_user, 'public._classifier_tasks', 'SELECT')
           AND has_table_privilege(current_user, 'public._classifier_failed_traces', 'SELECT')
-        {% endif %}
         ;
   environment:
     PGPASSWORD: "{{ item.password }}"

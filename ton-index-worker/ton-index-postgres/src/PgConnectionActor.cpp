@@ -9,6 +9,13 @@
 #include <string_view>
 
 namespace pg {
+
+std::string sqlstate(const td::Status& status) {
+  if (status.is_ok() || status.code() != SqlError) return {};
+  auto message = status.message();
+  if (message.size() < 14 || message.substr(0, 9) != "SQLSTATE ") return {};
+  return message.substr(9, 5).str();
+}
 using Kind = Request::Kind;
 
 // libpq can resolve the next host inside PQconnectPoll as well as during
@@ -305,7 +312,11 @@ void PgConnectionActor::complete() {
     if (kind == Kind::Commit && state == PQTRANS_IDLE) {
       transaction_ = 0;  // e.g. a deferred constraint failed during COMMIT
     }
-    auto error = td::Status::Error(SqlError, std::string(PQresultErrorMessage(result)));
+    // Preserve the server code for callers that must distinguish rejected
+    // input from transaction failures independently of the server locale.
+    const char* code = PQresultErrorField(result, PG_DIAG_SQLSTATE);
+    auto error = td::Status::Error(SqlError, std::string("SQLSTATE ") + (code ? code : "XXXXX") +
+                                           ": " + PQresultErrorMessage(result));
     // Keep a drained connection if the server and our lease agree. The
     // transaction owner can still roll back a failed statement.
     if (state != (transaction_ ? PQTRANS_INERROR : PQTRANS_IDLE)) {
