@@ -46,6 +46,7 @@ class ClassificationTaskRunner : public td::actor::Actor {
   td::actor::ActorOwn<IndexScheduler> scheduler_;
   std::deque<mch::TaskRun> pending_;
   std::optional<mch::TaskPlanInput> input_;
+  std::optional<ton::BlockSeqno> oldest_;
   std::map<std::int32_t, unsigned> attempts_;
   std::uint64_t runs_{0}, seqnos_done_{0}, seqnos_ineligible_{0}, malformed_{0}, missing_metadata_{0}, run_errors_{0};
   std::array<std::uint64_t, 4> refusals_{};

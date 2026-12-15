@@ -593,6 +593,10 @@ void IndexScheduler::got_newest_mc_seqno(std::uint32_t newest_mc_seqno) {
         LOG(INFO) << "Skipped " << skipped_count << " existing seqnos";
     }
     last_known_seqno_ = static_cast<std::int32_t>(effective_newest_seqno);
+    // A task run has no insert queue to wait for: start the queued seqnos now, not on the next 1 s alarm.
+    if (run_ && run_->mode == mch::RunMode::task) {
+        schedule_next_seqnos();
+    }
 }
 
 void IndexScheduler::schedule_seqno(std::uint32_t mc_seqno) {
