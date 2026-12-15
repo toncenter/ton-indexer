@@ -1,6 +1,7 @@
 #pragma once
 
 namespace schema {
+inline constexpr char common[] = R"SQL(@SQL_common@)SQL";
 inline constexpr char state[] = R"SQL(@SQL_state@)SQL";
 inline constexpr char history[] = R"SQL(@SQL_history@)SQL";
 inline constexpr char cold[] = R"SQL(@SQL_cold@)SQL";

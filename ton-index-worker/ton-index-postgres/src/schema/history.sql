@@ -1,4 +1,3 @@
-create type account_status_type as enum ('uninit', 'frozen', 'active', 'nonexist');
 create type blockid as (workchain integer, shard bigint, seqno integer);
 create type bounce_type as enum ('negfunds', 'nofunds', 'ok');
 create type descr_type as enum ('ord', 'storage', 'tick_tock', 'split_prepare', 'split_install', 'merge_prepare', 'merge_install');

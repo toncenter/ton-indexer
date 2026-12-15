@@ -3452,7 +3452,7 @@ void InsertManagerPostgres::start_up() {
     const auto role = pqxx::read_transaction(c).query_value<std::string>(
         "SELECT role FROM ton_db_version WHERE id = 1");
     if (archive_) {
-      if (role != "cold") throw std::runtime_error("Bounded archive indexing requires a cold database");
+      if (role != "cold" && role != "standalone") throw std::runtime_error("Invalid archive target");
       if (!partition_config_.partition_size_mc_seqnos) throw std::runtime_error("Invalid partition size");
       // Prepare only the requested range before the first insert. No live
       // maintenance, retention or split publication in an archive worker.

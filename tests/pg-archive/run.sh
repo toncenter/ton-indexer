@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run against a new scratch cold database and a read-only TON node snapshot.
+# Run against a new scratch history database and a read-only TON node snapshot.
 set -euo pipefail
 umask 077
 : "${PGPASSWORD:?}" "${TON_DB:?}" "${OUT:?}" "${A:?}" "${B:?}"
@@ -38,10 +38,16 @@ worker() {
 }
 init() {
   createdb "$PGDATABASE"
-  "$binary-migrate" --pg "$dsn" --role cold --custom-types > "$out/migrate.log" 2>&1
+  "$binary-migrate" --pg "$dsn" --role "${ROLE:-cold}" --custom-types > "$out/migrate.log" 2>&1
 }
 
-compare() { python3 "$dir/compare.py"; }
+compare() {
+  python3 "$dir/compare.py"
+  if [[ ${ROLE:-cold} == standalone ]]; then
+    [[ $(sql -c 'SELECT NOT EXISTS (SELECT FROM latest_account_states)
+                     AND NOT EXISTS (SELECT FROM _ton_state_watermark)') == t ]]
+  fi
+}
 interrupt() {
   # The table trigger blocks the first message after blocks and transactions
   # have already been sent. Kill only this test's container, mid-transaction.

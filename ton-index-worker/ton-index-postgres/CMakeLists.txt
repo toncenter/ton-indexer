@@ -57,7 +57,7 @@ target_link_options(ton-index-postgres PUBLIC -rdynamic)
 install(TARGETS ton-index-postgres RUNTIME DESTINATION bin)
 
 # Embed readable SQL in the binary, including for standalone deployment.
-foreach(name state history cold hot state_indexes history_indexes)
+foreach(name common state history cold hot state_indexes history_indexes)
     set(path "${CMAKE_CURRENT_SOURCE_DIR}/src/schema/${name}.sql")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
     file(READ "${path}" SQL_${name})

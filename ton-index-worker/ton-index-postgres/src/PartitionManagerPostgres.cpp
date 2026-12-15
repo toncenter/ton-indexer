@@ -1,4 +1,5 @@
 #include "PartitionManagerPostgres.h"
+#include "Storage.h"
 
 #include "td/utils/logging.h"
 
@@ -58,11 +59,11 @@ constexpr std::array<TableSpec, 16> history_tables{{
 }};
 
 bool is_hot(pqxx::work& txn) {
-  const auto role = txn.query_value<std::string>("SELECT role FROM ton_db_version WHERE id = 1");
-  if (role != "hot" && role != "cold") {
-    throw std::runtime_error("History partition management requires a hot or cold database");
+  const auto role = storage::read_role(txn);
+  if (role == storage::Role::State) {
+    throw std::runtime_error("History partition management requires a history database");
   }
-  return role == "hot";
+  return role == storage::Role::Hot;
 }
 
 std::string qualified_name(std::string_view name) {

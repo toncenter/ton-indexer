@@ -14,7 +14,7 @@ namespace {
 
 struct Options {
   std::string connection;
-  std::string role;
+  std::string role = "standalone";
   bool custom_types = false;
   bool indexes = true;
   bool dry_run = false;
@@ -62,15 +62,16 @@ void migrate(const Options& options) {
       txn.exec(sql).no_rows();
     }
   };
-  const bool state = options.role == "state";
+  const bool state = options.role == "state" || options.role == "standalone";
+  const bool history = options.role != "state";
   if (needs_bootstrap(txn, options)) {
     apply(options.custom_types ? "CREATE EXTENSION IF NOT EXISTS pgton;"
                                : "CREATE DOMAIN tonhash AS char(44);\n"
                                  "CREATE DOMAIN tonaddr AS varchar;\n"
                                  "CREATE DOMAIN tonbytes AS text;");
-    if (state) {
-      apply(schema::state);
-    } else {
+    apply(schema::common);
+    if (state) apply(schema::state);
+    if (history) {
       apply(schema::history);
       apply(options.role == "hot" ? schema::hot : schema::cold);
       apply(gramstat::postgres::SCHEMA_SQL);
@@ -80,14 +81,15 @@ void migrate(const Options& options) {
     }
     apply("CREATE TABLE ton_db_version (id integer PRIMARY KEY CHECK (id = 1), "
           "major integer NOT NULL, minor integer NOT NULL, patch integer NOT NULL, "
-          "role text NOT NULL CHECK (role IN ('hot','cold','state')));\n"
+          "role text NOT NULL CHECK (role IN ('standalone','hot','cold','state')));\n"
           "INSERT INTO ton_db_version VALUES (1, " + std::to_string(latest_version.major) + ", " +
           std::to_string(latest_version.minor) + ", " + std::to_string(latest_version.patch) + ", " +
           txn.quote(options.role) + ");");
   }
   // Also allow adding secondary indexes after the initial bulk load.
   if (options.indexes) {
-    apply(state ? schema::state_indexes : schema::history_indexes);
+    if (state) apply(schema::state_indexes);
+    if (history) apply(schema::history_indexes);
   }
   txn.commit();
 }
@@ -107,7 +109,7 @@ int main(int argc, char* argv[]) {
   });
   parser.add_option('\0', "pg", "PostgreSQL connection string (defaults to libpq environment)",
                     [&](td::Slice value) { options.connection = value.str(); });
-  parser.add_option('\0', "role", "Database role: hot, cold or state",
+  parser.add_option('\0', "role", "Database role: standalone (default), hot, cold or state",
                     [&](td::Slice value) { options.role = value.str(); });
   parser.add_option('\0', "custom-types", "Use the pgton extension instead of text domains",
                     [&] { options.custom_types = true; });
@@ -120,8 +122,8 @@ int main(int argc, char* argv[]) {
     LOG(ERROR) << status.move_as_error();
     return 2;
   }
-  if (options.role != "state" && options.role != "hot" && options.role != "cold") {
-    LOG(ERROR) << "Specify --role hot, cold or state";
+  if (options.role != "standalone" && options.role != "state" && options.role != "hot" && options.role != "cold") {
+    LOG(ERROR) << "Specify --role standalone, hot, cold or state";
     return 2;
   }
   try {

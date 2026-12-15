@@ -2,6 +2,7 @@
 
 #include "GramstatPostgres.h"
 #include "PartitionManagerPostgres.h"
+#include "Storage.h"
 #include "TokenStatesPostgres.h"
 #include "TokenStatesSchema.h"
 #include "ValidatorRoundResultsSchema.h"
@@ -321,8 +322,8 @@ int main(int argc, char** argv) {
     pqxx::connection observer(argv[1]);
     if (argc == 3) {
         CHECK(std::string_view(argv[2]) == "partitions");
-        const bool hot = pqxx::read_transaction(observer).query_value<bool>(
-            "SELECT role = 'hot' FROM ton_db_version WHERE id = 1");
+        const auto role = storage::read_role(argv[1]);
+        const bool hot = role == storage::Role::Hot;
         {
             pqxx::work txn(connection);
             for (std::string table : {"jetton_wallet_states", "nft_item_states"}) {
@@ -356,6 +357,11 @@ int main(int argc, char** argv) {
             txn.commit();
         }
         PartitionManagerPostgres(config).drop_old_partitions(connection); // zero retention
+        if (!hot) {
+            auto retained = config;
+            retained.retention_mc_seqnos = 1;
+            PartitionManagerPostgres(retained).publish_split(connection);
+        }
         PartitionManagerPostgres({.enabled = false, .retention_mc_seqnos = 2}).drop_old_partitions(connection);
         for (std::string table : {"jetton_wallet_states", "nft_item_states"}) {
             CHECK(count(observer, table + "_p_100_102") == 2);

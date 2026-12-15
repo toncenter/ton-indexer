@@ -1,7 +1,7 @@
 #include "ClassificationTaskRunner.h"
 
 #include "InsertManagerPostgres.h"
-#include "version.h"
+#include "Storage.h"
 #include "td/utils/base64.h"
 
 #include <algorithm>
@@ -46,14 +46,9 @@ const char *refusal_name(mch::TaskPlanRefusal reason) {
 }
 
 void check_task_target(const std::string& connection_string) {
-  const auto version = get_current_db_version(connection_string);
-  if (!version || *version != latest_version) {
-    throw std::runtime_error("Classifier tasks require database version " + latest_version.str());
+  if (storage::read_role(connection_string) == storage::Role::State) {
+    throw std::runtime_error("Classifier tasks require a history database");
   }
-  pqxx::connection c(connection_string);
-  const auto role = pqxx::read_transaction(c).query_value<std::string>(
-      "SELECT role FROM ton_db_version WHERE id=1");
-  if (role != "cold" && role != "hot") throw std::runtime_error("Classifier tasks require hot or cold history");
 }
 
 }  // namespace

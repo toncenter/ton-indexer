@@ -13,6 +13,7 @@
 #include "DbScanner.h"
 #include "FailoverWatchdog.h"
 #include "InsertManagerPostgres.h"
+#include "Storage.h"
 #include "KvrocksClient.h"
 #include "TraceAssembler.h"
 #include "ClassificationTaskRunner.h"
@@ -57,6 +58,7 @@ int main(int argc, char *argv[]) {
   bool create_indexes = true;
   bool run_migrations = true;
   bool kvrocks_skip_current_tables = false;
+  std::optional<std::string> state_pg;
   bool pg_no_copy = false;
   bool gramstat = false;
   double failover_check_interval = 10.0;
@@ -103,6 +105,9 @@ int main(int argc, char *argv[]) {
   });
   p.add_option('\0', "pg", "PostgreSQL connection string", [&](td::Slice value) { 
     credential.conn_str = value.str();
+  });
+  p.add_option('\0', "state-pg", "Separate state PostgreSQL connection string for live history", [&](td::Slice value) {
+    state_pg = value.str();
   });
   p.add_option('\0', "gramstat", "Collect Gramstat metrics (account deltas, deployments) in the gramstat schema", [&]() {
     gramstat = true;
@@ -185,7 +190,7 @@ int main(int argc, char *argv[]) {
     kvrocks_config.sentinel_password = value.str();
   });
 
-  p.add_option('\0', "pg-manage-partitions", "Manage hot PostgreSQL range partitions for historical tables", [&]() {
+  p.add_option('\0', "pg-manage-partitions", "Manage PostgreSQL range partitions for historical tables", [&]() {
     partition_config.enabled = true;
   });
   p.add_checked_option('\0', "pg-partition-size-mc-seqnos", "PostgreSQL partition size in masterchain seqnos", [&](td::Slice value) {
@@ -591,6 +596,10 @@ int main(int argc, char *argv[]) {
     LOG(ERROR) << "failed to parse options: " << S.move_as_error();
     std::_Exit(2);
   }
+  if (state_pg && (state_pg->empty() || enqueue_from || mch_task_mode || to_seqno)) {
+    LOG(ERROR) << "--state-pg requires a nonempty connection string and live indexing";
+    return 2;
+  }
   if (enqueue_from) {
     if (S.ok().size() != 1) {
       LOG(ERROR) << "--mch-enqueue-range requires two seqnos: A B";
@@ -653,12 +662,12 @@ int main(int argc, char *argv[]) {
     LOG(ERROR) << "--from must be less than or equal to --to";
     std::_Exit(2);
   }
-  if (enable_classifier && to_seqno > 0 && from_seqno == 0) {
-    LOG(ERROR) << "--enable-classifier with --to requires --from";
+  if (to_seqno > 0 && from_seqno == 0) {
+    LOG(ERROR) << "--to requires --from";
     std::_Exit(2);
   }
-  if (enable_classifier && force_index && !bounded_archive_range) {
-    LOG(ERROR) << "--enable-classifier with --force requires --from and --to";
+  if (force_index && !bounded_archive_range) {
+    LOG(ERROR) << "--force requires --from and --to";
     std::_Exit(2);
   }
   if (no_leader && !bounded_archive_range && !mch_task_mode) {
@@ -672,7 +681,7 @@ int main(int argc, char *argv[]) {
   std::optional<InsertManagerPostgres::ArchiveRange> archive;
   if (bounded_archive_range) {
     if (!no_leader || kvrocks_config.enabled || pg_no_copy) {
-      LOG(ERROR) << "Cold archive indexing requires --no-leader and COPY, without Kvrocks";
+      LOG(ERROR) << "Archive indexing requires --no-leader and COPY, without Kvrocks";
       return 2;
     }
     archive = InsertManagerPostgres::ArchiveRange{from_seqno, to_seqno, force_index};
@@ -680,6 +689,27 @@ int main(int argc, char *argv[]) {
   if (bounded_archive_range && !db_event_fifo_path.empty()) {
     LOG(WARNING) << "--db-event-fifo is ignored with bounded archive indexing (--from and --to)";
     db_event_fifo_path.clear();
+  }
+  storage::Layout layout{};
+  if (!mch_task_mode) {
+    try {
+      const auto history = storage::read_role(credential.get_connection_string());
+      std::optional<storage::Role> state;
+      if (state_pg) state = storage::read_role(*state_pg);
+      layout = storage::resolve(history, state, bounded_archive_range);
+      if (layout.state != storage::StateTarget::None) {
+        LOG(ERROR) << "Live indexing requires " << (state_pg ? "external" : "local")
+                   << " StateWriter, which is not available yet";
+        return 2;
+      }
+      if (kvrocks_config.enabled || pg_no_copy) {
+        LOG(ERROR) << "History indexing requires COPY without Kvrocks";
+        return 2;
+      }
+    } catch (const std::exception& e) {
+      LOG(ERROR) << "Cannot configure PostgreSQL writer: " << e.what();
+      return 2;
+    }
   }
   const float db_catch_up_interval = (bounded_archive_range || mch_task_mode) ? 60.0f : 1.0f;
   td::mkpath(working_dir + "/").ensure();

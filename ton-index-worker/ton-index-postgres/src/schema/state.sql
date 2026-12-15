@@ -1,4 +1,3 @@
-create type account_status_type as enum ('uninit', 'frozen', 'active', 'nonexist');
 create type pool_type as enum ('stable', 'volatile');
 create type dex_type as enum ('dedust');
 
