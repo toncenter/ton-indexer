@@ -202,6 +202,9 @@ func (db *DbClient) QueryWalletStates(
 	account_req models.AccountRequest,
 	settings models.RequestSettings,
 ) ([]models.WalletState, models.AddressBook, models.Metadata, error) {
+	// include_boc controls the accountStates response. Wallet parsing always
+	// needs the data BOC, even though WalletState never returns the BOC itself.
+	account_req.IncludeBOC = new(true)
 	states, book, metadata, err := db.QueryAccountStates(account_req, settings)
 	if err != nil {
 		return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
@@ -215,6 +218,41 @@ func (db *DbClient) QueryWalletStates(
 		res = append(res, *loc)
 	}
 	return res, book, metadata, nil
+}
+
+// Publications are retained on hot even after the corresponding messages
+// have aged out. Standalone installations use the same table in the main pool.
+func (db *DbClient) FillPQKeysPublished(wallets []models.WalletState, settings models.RequestSettings) error {
+	if len(wallets) == 0 {
+		return nil
+	}
+	pool := db.HotPool
+	if pool == nil {
+		pool = db.Pool
+	}
+	ctx, cancel := requestContext(settings)
+	defer cancel()
+	addresses := make([]string, len(wallets))
+	for i := range wallets {
+		addresses[i] = string(wallets[i].AccountAddress)
+		wallets[i].PQKeysPublished = false
+	}
+	// Return only matching positions. EXISTS stops at the first publication
+	// even if a wallet has published many times.
+	rows, err := pool.Query(ctx, `SELECT a.pos - 1 FROM unnest($1::tonaddr[]) WITH ORDINALITY AS a(wallet, pos)
+		WHERE EXISTS (SELECT 1 FROM pq_key_publications p WHERE p.wallet = a.wallet)`, addresses)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var i int
+		if err := rows.Scan(&i); err != nil {
+			return err
+		}
+		wallets[i].PQKeysPublished = true
+	}
+	return rows.Err()
 }
 
 func (db *DbClient) QueryTopAccountBalances(req models.TopAccountsByBalanceRequest, settings models.RequestSettings) ([]models.AccountBalance, error) {

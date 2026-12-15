@@ -1746,6 +1746,38 @@ create index if not exists _classifier_block_issues_mc_seqno_idx on _classifier_
   LOG(INFO) << "Migration to version 1.3.4 completed successfully.";
 }
 
+void run_1_3_5_migrations(const std::string& connection_string, bool dry_run) {
+  // Deliberately not partitioned: this is a lifetime lookup on the live writer.
+  const auto query = std::string(R"SQL(
+create table if not exists pq_key_publications
+(
+    msg_hash               tonhash primary key,
+    wallet                 tonaddr not null,
+    network_global_id      integer not null,
+    created_at             bigint not null,
+    created_lt             bigint not null,
+    mc_seqno               integer not null,
+    ml_dsa_44_hash         bytea not null check (octet_length(ml_dsa_44_hash) = 64),
+    slh_dsa_sha2_192s_hash bytea not null check (octet_length(slh_dsa_sha2_192s_hash) = 64)
+);
+create index if not exists pq_key_publications_wallet_lt_idx on pq_key_publications (wallet, created_lt desc);
+)SQL") + set_version_query({1, 3, 5});
+  if (dry_run) {
+    std::cout << query << std::endl;
+    return;
+  }
+  try {
+    pqxx::connection c(connection_string);
+    pqxx::work txn(c);
+    txn.exec(query).no_rows();
+    txn.commit();
+  } catch (const std::exception& e) {
+    LOG(ERROR) << "Error while migrating database: " << e.what();
+    std::exit(1);
+  }
+  LOG(INFO) << "Migration to version 1.3.5 completed successfully.";
+}
+
 void create_indexes(std::string connection_string, bool dry_run) {
   try {
     pqxx::connection c(connection_string);
@@ -1982,9 +2014,13 @@ int main(int argc, char *argv[]) {
       run_1_3_3_migrations(pg_connection_string, dry_run);
       current_version = Version{1, 3, 3};
     }
-    if (rerun_last_migration || migration_needed(current_version, Version{1, 3, 4})) {
+    if (migration_needed(current_version, Version{1, 3, 4})) {
       run_1_3_4_migrations(pg_connection_string, dry_run);
       current_version = Version{1, 3, 4};
+    }
+    if (rerun_last_migration || migration_needed(current_version, Version{1, 3, 5})) {
+      run_1_3_5_migrations(pg_connection_string, dry_run);
+      current_version = Version{1, 3, 5};
     }
 
     // finally, we bump a version to the latest

@@ -642,7 +642,7 @@ func GetAccountStates(c *fiber.Ctx) error {
 
 // @summary Get Wallet States
 //
-// @description Query wallet information
+// @description Query wallet information. `pq_keys_published` indicates whether the address has published at least one valid pair of post-quantum reserve key commitments on this network.
 //
 // @id api_v3_get_wallet_states
 // @tags accounts
@@ -668,6 +668,9 @@ func GetWalletStates(c *fiber.Ctx) error {
 	res, book, metadata, err := pool.QueryWalletStates(req, request_settings)
 	if err != nil {
 		return models.IndexError{Code: 422, Message: err.Error()}
+	}
+	if err := pool.FillPQKeysPublished(res, request_settings); err != nil {
+		return models.IndexError{Code: 500, Message: err.Error()}
 	}
 	crud.SubstituteImgproxyBaseUrl(&metadata, settings.ImgProxyBaseUrl)
 	now := time.Now().Unix()

@@ -49,6 +49,7 @@ type AccountStateFull struct {
 type WalletState struct {
 	AccountAddress         AccountAddress    `json:"address"`
 	IsWallet               bool              `json:"is_wallet"`
+	PQKeysPublished        bool              `json:"pq_keys_published"`
 	WalletType             *string           `json:"wallet_type,omitempty"`
 	Seqno                  *int64            `json:"seqno,omitempty"`
 	WalletId               *int64            `json:"wallet_id,omitempty"`

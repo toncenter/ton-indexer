@@ -89,11 +89,10 @@ WHERE workchain = -1;
 schema migrations, extensions и DDL, поэтому при последующих обновлениях
 миграции нужно выполнять на обеих databases.
 
-## 3. Скопировать validator snapshots из cold в hot
+## 3. Скопировать таблицы без TTL из cold в hot
 
-Шесть validator tables обновляются по мере live-индексации. Cold уже содержит их
-состояние на блоке `S`, поэтому до запуска worker это состояние нужно один раз
-скопировать в пустой hot:
+До запуска worker скопировать в пустой hot состояние валидаторов и публикации
+PQ-ключей по блок `S` включительно:
 
 ```bash
 sudo -u validator /bin/bash
@@ -113,6 +112,7 @@ pg_dump "$COLD_DSN" \
   -t public.validator_cycle_members \
   -t public.validator_complaints \
   -t public.validator_round_results \
+  -t public.pq_key_publications \
   -f /tmp/validator_snapshots.dump
 
 pg_restore \
@@ -146,6 +146,8 @@ UNION ALL
 SELECT 'validator_complaints', count(*) FROM validator_complaints
 UNION ALL
 SELECT 'validator_round_results', count(*) FROM validator_round_results
+UNION ALL
+SELECT 'pq_key_publications', count(*) FROM pq_key_publications
 ORDER BY table_name;
 ```
 
@@ -192,6 +194,7 @@ FOR TABLE
   shard_state,
   transactions,
   messages,
+  pq_key_publications,
   traces,
   actions,
   action_accounts,
@@ -242,8 +245,8 @@ WITH (
 );
 ```
 
-В этом сценарии нужен `copy_data = false`: cold уже содержит всю историю до `S`, а шесть
-validator tables уже одинаковы в hot и cold. Initial copy привёл бы к
+В этом сценарии нужен `copy_data = false`: cold уже содержит всю историю до `S`,
+а таблицы из раздела 3 уже одинаковы в hot и cold. Initial copy привёл бы к
 конфликтам primary key. Subscription передаёт только изменения, появившиеся в
 hot после создания logical slot.
 
@@ -252,6 +255,10 @@ hot после создания logical slot.
 в `pg_subscription_rel` и сверить данные до включения retention. Новый
 subscriber не может получить уже удалённые из hot диапазоны: их сначала
 восстанавливают из cold backup или индексируют из архива.
+
+При обновлении до 1.3.5 добавить `pq_key_publications` в publication и обновить
+subscription до первой записи. Миграция создаёт пустую таблицу: старые публикации
+нужно загрузить в hot отдельно.
 
 ### 4.4. Обновить существующую установку с 1.3.2 до 1.3.3
 
