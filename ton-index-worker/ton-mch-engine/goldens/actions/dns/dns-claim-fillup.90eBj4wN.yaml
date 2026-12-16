@@ -1,0 +1,93 @@
+# dns / DNS claim with fill-up
+# note: The winner claims the item with a fill-up and classifies as a DNS purchase plus a renewal
+# trace: 90eBj4wNJNwsiZa-ZmnOND1W4Te0Bu4crgLCG1gJv90=
+actions:
+  - type: call_contract
+    anchor: call_contract#370fec51@64122209000004
+    id: uohsTSqilnGee6gfi1lnCh0PR/svIQfqu0ncVTfKcJ8=
+    success: true
+    source: 0:88BDC2CC32C2D6D09B71E48CCD77E307825DF39D071F1DEA2AE60C4FD23554DD
+    source_secondary: null
+    destination: 0:B774D95EB20543F186C06B371AB88AD704F7E256130CAF96189368A7D0CB6CCF
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 4764226242
+    opcode: 0x370fec51
+    tx_hashes:
+      - Ie/VipzBCoEW2fGsNOWrp6drsDTLH1H04w8osgvxOR8=
+      - L1W3i6ZAbvSINGqX5gW4hpQql3dq0SDRslA05vn06sU=
+    accounts:
+      - 0:88BDC2CC32C2D6D09B71E48CCD77E307825DF39D071F1DEA2AE60C4FD23554DD
+      - 0:B774D95EB20543F186C06B371AB88AD704F7E256130CAF96189368A7D0CB6CCF
+    start_lt: 64122209000004
+    end_lt: 64122209000005
+    start_utime: 1764419937
+    end_utime: 1764419937
+    mc_seqno_end: 54488584
+    parent_action_id: 2k3Ft90pLRZxCgAIxgxI8u12l+RSRZCU4AHQtV+6L/Q=
+    ancestor_type:
+      - dns_purchase
+  - type: dns_purchase
+    matcher: dns_purchase
+    anchor: dns_purchase@64122209000004
+    id: 2k3Ft90pLRZxCgAIxgxI8u12l+RSRZCU4AHQtV+6L/Q=
+    success: true
+    source: null
+    source_secondary: null
+    destination: 0:6540EEDC059E667A3F8475C718251D2FF5514348A622838E0AFB2610B85C43F2
+    destination_secondary: null
+    asset: 0:B774D95EB20543F186C06B371AB88AD704F7E256130CAF96189368A7D0CB6CCF
+    asset_secondary: 0:88BDC2CC32C2D6D09B71E48CCD77E307825DF39D071F1DEA2AE60C4FD23554DD
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: null
+    opcode: null
+    data:
+      nft_index: 93220694541546800699158408071779509866570613104301669052550873483367308853248
+      payout_amount: 4764226242
+      price: 4886683878
+      query_id: 0
+    tx_hashes:
+      - Ie/VipzBCoEW2fGsNOWrp6drsDTLH1H04w8osgvxOR8=
+      - L1W3i6ZAbvSINGqX5gW4hpQql3dq0SDRslA05vn06sU=
+    accounts:
+      - 0:6540EEDC059E667A3F8475C718251D2FF5514348A622838E0AFB2610B85C43F2
+      - 0:88BDC2CC32C2D6D09B71E48CCD77E307825DF39D071F1DEA2AE60C4FD23554DD
+      - 0:B774D95EB20543F186C06B371AB88AD704F7E256130CAF96189368A7D0CB6CCF
+    start_lt: 64122209000004
+    end_lt: 64122209000005
+    start_utime: 1764419937
+    end_utime: 1764419937
+    mc_seqno_end: 54488584
+  - type: renew_dns
+    matcher: change_dns
+    anchor: renew_dns@64122209000002
+    id: twHX7kKbCBa5P3K1VrpZLxJADk2NmtGfTmd73HGtRzI=
+    success: true
+    source: 0:6540EEDC059E667A3F8475C718251D2FF5514348A622838E0AFB2610B85C43F2
+    source_secondary: null
+    destination: 0:88BDC2CC32C2D6D09B71E48CCD77E307825DF39D071F1DEA2AE60C4FD23554DD
+    destination_secondary: null
+    asset: 0:B774D95EB20543F186C06B371AB88AD704F7E256130CAF96189368A7D0CB6CCF
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: null
+    opcode: null
+    tx_hashes:
+      - 90eBj4wNJNwsiZa+ZmnOND1W4Te0Bu4crgLCG1gJv90=
+      - Ie/VipzBCoEW2fGsNOWrp6drsDTLH1H04w8osgvxOR8=
+    accounts:
+      - 0:6540EEDC059E667A3F8475C718251D2FF5514348A622838E0AFB2610B85C43F2
+      - 0:88BDC2CC32C2D6D09B71E48CCD77E307825DF39D071F1DEA2AE60C4FD23554DD
+    start_lt: 64122209000002
+    end_lt: 64122209000003
+    start_utime: 1764419937
+    end_utime: 1764419937
+    mc_seqno_end: 54488584

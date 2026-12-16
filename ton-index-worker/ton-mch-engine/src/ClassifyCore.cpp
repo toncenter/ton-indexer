@@ -221,6 +221,16 @@ void unwind_nft_mints(std::vector<Block *> &spine) {
   }
 }
 
+// A DNS claim row sits beside the action that triggered the claim, so that action returns to the spine.
+void unwind_dns_claims(std::vector<Block *> &spine) {
+  const std::size_t n = spine.size();
+  for (std::size_t i = 0; i < n; i++) {
+    if (spine[i]->btype != mch::btype::kDnsClaim) continue;
+    for (Block *c : spine[i]->children_blocks) spine.push_back(c);
+    spine[i]->children_blocks.clear();
+  }
+}
+
 // Order is load-bearing: V1 merge before V2 pairing, markers unwound last.
 void run_post_processors(std::vector<Block *> &spine, BlockArena &arena,
                          std::set<Block *> &removed) {
@@ -228,6 +238,7 @@ void run_post_processors(std::vector<Block *> &spine, BlockArena &arena,
   post_process_dedust_v2_liquidity(spine, removed);
   post_process_stonfi_v2_liquidity(spine, arena, removed);
   unwind_nft_mints(spine);
+  unwind_dns_claims(spine);
   unwind_markers(spine, mch::btype::kContractDeploy);
   unwind_markers(spine, mch::btype::kGaslessRequest);
 }

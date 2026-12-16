@@ -684,7 +684,9 @@ func GetWalletStates(c *fiber.Ctx) error {
 
 // @summary Get DNS Records
 //
-// @description Query DNS records by specified filters. Currently .ton and .t.me DNS are supported.
+// @description Query DNS records by exactly one of `wallet`, `domain`, `owner`, or `nft_item_address`.
+// @description Currently .ton and .t.me DNS are supported.
+// @description `owner` also matches domains the owner listed for sale; its results sort by `last_fill_up_time` (soonest expiry first) and page with `after` and `next_cursor`.
 //
 // @id api_v3_get_dns_records
 // @tags dns
@@ -694,8 +696,11 @@ func GetWalletStates(c *fiber.Ctx) error {
 // @failure 400 {object} models.RequestError
 // @param wallet query string false "Wallet address in any form. DNS records that contain this address in wallet category will be returned."
 // @param domain query string false "Domain name to search for. DNS records with this exact domain name will be returned."
-// @param limit query int32 false "Limit number of queried rows. Use with *offset* to batch read." minimum(1) maximum(1000) default(100)
-// @param offset query int32 false "Skip first N rows. Use with *limit* to batch read." minimum(0) default(0)
+// @param owner query string false "Real owner address in any form, including domains listed for sale."
+// @param nft_item_address query []string false "DNS NFT item addresses in any form. Max: 1000." collectionFormat(multi)
+// @param after query string false "Cursor from *next_cursor* of the previous page; only with *owner*, not with *offset*."
+// @param limit query int32 false "Limit number of queried rows. Use with *after* (for *owner*) or *offset* to batch read." minimum(1) maximum(1000) default(100)
+// @param offset query int32 false "Skip first N rows. Use with *limit* to batch read. Not allowed together with *after*." minimum(0) default(0)
 // @router /api/v3/dns/records [get]
 // @security		APIKeyHeader
 // @security		APIKeyQuery
@@ -706,29 +711,80 @@ func GetDNSRecords(c *fiber.Ctx) error {
 		return models.IndexError{Code: 422, Message: err.Error()}
 	}
 
-	hasWallet := req.WalletAddress != nil && req.WalletAddress.IsAddressStd()
-	hasDomain := req.Domain != nil && len(*req.Domain) > 0
-
-	if !hasWallet && !hasDomain {
-		return models.IndexError{Code: 422, Message: "either wallet address or domain is required"}
+	if req.WalletAddress != nil && len(*req.WalletAddress) == 0 {
+		req.WalletAddress = nil
+	}
+	if req.Domain != nil && len(*req.Domain) == 0 {
+		req.Domain = nil
+	}
+	if req.Owner != nil && len(*req.Owner) == 0 {
+		req.Owner = nil
 	}
 
-	if hasWallet && hasDomain {
-		return models.IndexError{Code: 422, Message: "provide either wallet address or domain, not both"}
+	hasWallet := req.WalletAddress != nil
+	hasDomain := req.Domain != nil
+	hasOwner := req.Owner != nil
+	hasItems := len(req.NftItemAddress) > 0
+
+	filterCount := 0
+	if hasWallet {
+		filterCount++
+	}
+	if hasDomain {
+		filterCount++
+	}
+	if hasOwner {
+		filterCount++
+	}
+	if hasItems {
+		filterCount++
+	}
+	if filterCount == 0 {
+		return models.IndexError{Code: 422, Message: "one of wallet, domain, owner, or nft_item_address is required"}
+	}
+	if filterCount > 1 {
+		return models.IndexError{Code: 422, Message: "provide only one of wallet, domain, owner, or nft_item_address"}
 	}
 
-	res, book, err := pool.QueryDNSRecords(req, request_settings)
+	if hasWallet && !req.WalletAddress.IsAddressStd() {
+		return models.IndexError{Code: 422, Message: "invalid wallet address"}
+	}
+	if hasOwner && !req.Owner.IsAddressStd() {
+		return models.IndexError{Code: 422, Message: "invalid owner address"}
+	}
+	if hasItems {
+		if len(req.NftItemAddress) > 1000 {
+			return models.IndexError{Code: 422, Message: "at most 1000 nft_item_address values are allowed"}
+		}
+		for _, addr := range req.NftItemAddress {
+			if !addr.IsAddressStd() {
+				return models.IndexError{Code: 422, Message: "invalid nft_item_address"}
+			}
+		}
+	}
+
+	if req.After != nil && *req.After != "" {
+		if !hasOwner {
+			return models.IndexError{Code: 422, Message: "after is only supported with owner filter"}
+		}
+		if req.Offset != nil && *req.Offset > 0 {
+			return models.IndexError{Code: 422, Message: "use either after or offset, not both"}
+		}
+	}
+
+	res, book, nextCursor, err := pool.QueryDNSRecords(req, request_settings)
 	if err != nil {
-		return models.IndexError{Code: 422, Message: err.Error()}
+		return err
 	}
 
-	resp := models.DNSRecordsResponse{Records: res, AddressBook: book}
+	resp := models.DNSRecordsResponse{Records: res, AddressBook: book, NextCursor: nextCursor}
 	return c.JSON(resp)
 }
 
-// @summary Get DNS Auctions by Bidder
+// @summary Get Active DNS Auctions
 //
-// @description Returns DNS auctions where the address is the current leading bidder.
+// @description Returns active or unclaimed DNS auctions sorted by `auction_end_time` ascending.
+// @description With `bidder`, only auctions where that address is the current leading bidder.
 // @description Use `bidding` for open auctions and `won` for ended but unclaimed auctions.
 // @description Claimed auctions are no longer returned.
 // @description Ordering for *bidding* and *all* can change between pages as auctions update; prefer larger limits.
@@ -740,7 +796,7 @@ func GetDNSRecords(c *fiber.Ctx) error {
 // @Produce json
 // @success 200 {object} models.DNSAuctionsResponse
 // @failure 400 {object} models.RequestError
-// @param bidder query string true "Address of the current leading bidder."
+// @param bidder query string false "Address of the current leading bidder; all auctions when omitted."
 // @param state query string false "Filter by auction state." Enums(all, won, bidding) default(all)
 // @param include_nft_items query bool false "Include NFT item details." default(false)
 // @param after query string false "Opaque pagination cursor from *next_cursor* of the previous page. Returns rows strictly after it; preferred over *offset*."
@@ -756,8 +812,11 @@ func GetDNSAuctions(c *fiber.Ctx) error {
 		return models.IndexError{Code: 422, Message: err.Error()}
 	}
 
-	if req.Bidder == nil || !req.Bidder.IsAddressStd() {
-		return models.IndexError{Code: 422, Message: "bidder address is required"}
+	if req.Bidder != nil && len(*req.Bidder) == 0 {
+		req.Bidder = nil
+	}
+	if req.Bidder != nil && !req.Bidder.IsAddressStd() {
+		return models.IndexError{Code: 422, Message: "invalid bidder address"}
 	}
 
 	switch req.State {
@@ -777,6 +836,44 @@ func GetDNSAuctions(c *fiber.Ctx) error {
 	crud.SubstituteImgproxyBaseUrl(&metadata, settings.ImgProxyBaseUrl)
 
 	resp := models.DNSAuctionsResponse{Auctions: res, AddressBook: book, Metadata: metadata, NextCursor: next_cursor}
+	return c.JSON(resp)
+}
+
+// @summary Get DNS Auctions by Participant
+//
+// @description Returns the .ton DNS auctions in which `participant` placed a bid, first bids and releases included.
+// @description One row per auction, sorted by the participant's last bid there, newest first; pages with `after` and `next_cursor`.
+// @description Requires Kvrocks.
+//
+// @id api_v3_get_dns_auctions
+// @tags dns
+// @Accept json
+// @Produce json
+// @success 200 {object} models.DNSAuctionParticipationResponse
+// @failure 400 {object} models.RequestError
+// @param participant query string true "Participant address in any form."
+// @param after query string false "Opaque pagination cursor from *next_cursor* of the previous page."
+// @param limit query int32 false "Maximum rows to return." minimum(1) maximum(1000) default(100)
+// @router /api/v3/dns/auctions [get]
+// @security		APIKeyHeader
+// @security		APIKeyQuery
+func GetDNSAuctionParticipation(c *fiber.Ctx) error {
+	request_settings := GetRequestSettings(c, &settings)
+	req := models.DNSAuctionParticipationRequest{}
+	if err := c.QueryParser(&req); err != nil {
+		return models.IndexError{Code: 422, Message: err.Error()}
+	}
+
+	if req.Participant == nil || !req.Participant.IsAddressStd() {
+		return models.IndexError{Code: 422, Message: "participant address is required"}
+	}
+
+	res, book, nextCursor, err := pool.QueryDNSAuctionParticipation(req, request_settings)
+	if err != nil {
+		return err
+	}
+
+	resp := models.DNSAuctionParticipationResponse{Auctions: res, AddressBook: book, NextCursor: nextCursor}
 	return c.JSON(resp)
 }
 
@@ -2913,6 +3010,7 @@ func main() {
 
 	app.Get("/api/v3/dns/records", GetDNSRecords)
 	app.Get("/api/v3/dns/activeAuctions", GetDNSAuctions)
+	app.Get("/api/v3/dns/auctions", GetDNSAuctionParticipation)
 
 	// vesting
 	app.Get("/api/v3/vesting", GetVestingContracts)

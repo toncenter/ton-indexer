@@ -1,0 +1,31 @@
+# dns / DNS testnet op-0 renew
+# note: The owner sends an empty-comment payment to a testnet .ton item and classifies as a DNS renewal
+# trace: kA6x1dvkZPr8JjcUGY2-ExyLFP4B579k-NjIspsRa5I=
+actions:
+  - type: renew_dns
+    matcher: auction_bid
+    anchor: renew_dns@112311813000002
+    id: HHELoI/3kGb90A+FiMrFCmKqyGJdocBo8koeUu8xScI=
+    success: true
+    source: 0:B9A7DCE19431B56044254C69858E8DC11FEC5C0761DED415E386FBE4B4E116F5
+    source_secondary: null
+    destination: 0:0EEC08F205E5120975505CC5B84BF13429B7025CD9E2204BC36A40A06CABAB61
+    destination_secondary: null
+    asset: 0:E33ED33A42EB2032059F97D90C706F8400BB256D32139CA707F1564AD699C7DD
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: null
+    opcode: null
+    tx_hashes:
+      - kA6x1dvkZPr8JjcUGY2+ExyLFP4B579k+NjIspsRa5I=
+      - LCawa5b7jXGLnRpf4yuNhXZaiT3dAllKrIStDuP5yAo=
+    accounts:
+      - 0:0EEC08F205E5120975505CC5B84BF13429B7025CD9E2204BC36A40A06CABAB61
+      - 0:B9A7DCE19431B56044254C69858E8DC11FEC5C0761DED415E386FBE4B4E116F5
+    start_lt: 112311813000002
+    end_lt: 112311813000003
+    start_utime: 1795706895
+    end_utime: 1795706895
+    mc_seqno_end: 100517800

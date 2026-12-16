@@ -183,6 +183,7 @@ struct PreparedNftItemRow {
 struct PreparedDnsEntryRow {
   block::StdAddress nft_item_address;
   std::optional<block::StdAddress> nft_item_owner;
+  std::optional<block::StdAddress> real_owner;
   std::string domain;
   std::optional<block::StdAddress> dns_next_resolver;
   std::optional<block::StdAddress> dns_wallet;
@@ -196,6 +197,7 @@ struct PreparedDnsEntryRow {
   bool destroyed;
   std::uint32_t source_mc_seqno;
 
+  // Postgres dns_entries has no real_owner column; real_owner is kvrocks-only.
   KVROCKS_PREPARED_ROW_AS_TUPLE(nft_item_address, nft_item_owner, domain, dns_next_resolver, dns_wallet,
                                 dns_site_adnl, dns_storage_bag_id, max_bid_address, max_bid_amount,
                                 auction_end_time, last_fill_up_time, last_transaction_lt, destroyed);
@@ -207,6 +209,17 @@ struct PreparedDnsWalletWriterRow {
   std::uint64_t write_lt;
   td::Bits256 write_tx_hash;
   std::string write_op;
+  std::uint32_t source_mc_seqno;
+};
+
+struct PreparedDnsAuctionEventRow {
+  td::Bits256 tx_hash;
+  std::uint64_t tx_lt;
+  std::uint32_t utime;
+  block::StdAddress nft_item_address;
+  bool claim;
+  bool release;
+  std::optional<schema::DnsAuctionBid> bid;
   std::uint32_t source_mc_seqno;
 };
 
@@ -440,6 +453,7 @@ struct StateBatch {
   std::vector<PreparedNftItemRow> nft_items;
   std::vector<PreparedDnsEntryRow> dns_entries;
   std::vector<PreparedDnsWalletWriterRow> dns_wallet_writers;
+  std::vector<PreparedDnsAuctionEventRow> dns_auction_events;
   std::vector<PreparedGetgemsSaleRow> getgems_nft_sales;
   std::vector<PreparedGetgemsAuctionRow> getgems_nft_auctions;
   std::vector<PreparedMultisigContractRow> multisig_contracts;

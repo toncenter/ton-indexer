@@ -109,6 +109,7 @@ public:
 
   static bool is_testnet;
   static block::StdAddress get_dot_ton_dns_root_addr();
+  static bool is_dot_ton_dns_root_addr(const block::StdAddress& addr);
   static std::optional<block::StdAddress> dot_t_dot_me_dns_root_addr();
 
   NftItemDetectorR(block::StdAddress address, 

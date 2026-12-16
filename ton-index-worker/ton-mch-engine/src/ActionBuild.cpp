@@ -1076,12 +1076,22 @@ void fill_nft_purchase(const Value &d, Action &a) {
   a.data = mkdict(std::move(f));
 }
 
+// A claim without a fill-up message is a DNS purchase of its own.
+void fill_dns_claim(const Value &d, Action &a) {
+  a.type = "dns_purchase";
+  fill_nft_purchase(d, a);
+}
+
 void fill_dns_release(const Value &d, Action &a) {
   a.source = av_addr(dg(d, "source"));
   a.destination = av_addr(dg(d, "nft_address"));
   a.asset = av_addr(dg(d, "nft_collection"));
+  Value prev_owner = av_addr(dg(d, "prev_owner"));
   a.data = mkdict({{"query_id", dg(d, "query_id")},
-                   {"nft_index", dg(d, "nft_index")}});
+                   {"nft_index", dg(d, "nft_index")},
+                   {"real_prev_owner", prev_owner},
+                   {"payout_amount", av_amount(dg(d, "payout_amount"))}});
+  push_account(a, prev_owner);
   a.value = av_amount(dg(d, "value"));
 }
 
@@ -1318,7 +1328,7 @@ bool fill_action(Block *b, Action &a) {
   else if (t == "tgbtc_burn") fill_tgbtc_burn(d, a);
   else if (t == "tgbtc_new_key") fill_tgbtc_new_key(d, a);
   else if (t == "tgbtc_dkg_log") fill_tgbtc_dkg_log(d, a);
-  else if (t == "renew_dns") fill_dns_renew(d, a);
+  else if (t == "renew_dns" || t == "dns_edit_content") fill_dns_renew(d, a);
   else if (t == "nominator_pool_deposit") fill_nominator_pool_deposit(d, a);
   else if (t == "nominator_pool_withdraw_request") fill_nominator_pool_withdraw_request(d, a);
   else if (t == "election_deposit" || t == "election_recover") fill_election(d, a);
@@ -1332,6 +1342,7 @@ bool fill_action(Block *b, Action &a) {
   else if (t == "nft_purchase") fill_nft_purchase(d, a);
   else if (t == "dns_purchase") fill_nft_purchase(d, a);
   else if (t == "dns_release") fill_dns_release(d, a);
+  else if (t == "dns_claim") fill_dns_claim(d, a);
   else if (t == "change_dns") fill_change_dns(d, a);
   else if (t == "delete_dns") fill_delete_dns(d, a);
   else if (t == "teleitem_start_auction" || t == "nft_put_on_auction")

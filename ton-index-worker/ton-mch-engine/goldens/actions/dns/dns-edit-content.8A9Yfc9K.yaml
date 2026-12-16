@@ -1,0 +1,60 @@
+# dns / DNS edit content
+# note: The owner edits the .ton item content and classifies as a DNS content edit
+# trace: 8A9Yfc9K3FpsK_TXp0P5IU_dUGHxZSVeehzu5xo0Q1c=
+actions:
+  - type: call_contract
+    anchor: call_contract#1a0b9d51@57475345000002
+    id: 9XnM+D6JNphVJYQA/Ug1Um+IsHH9PRvBc2yVfCxtzvk=
+    success: true
+    source: 0:29CE40BEF1877D2BD85C190CEE8AF85BB70358C8BB92B23BFCF105CFC0F6B28D
+    source_secondary: null
+    destination: 0:F4B27E8C14E6F907673C43E87997E67A0B9BFB45000D2EDBE2232E1F6DEAA681
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 50000000
+    opcode: 0x1a0b9d51
+    tx_hashes:
+      - 8A9Yfc9K3FpsK/TXp0P5IU/dUGHxZSVeehzu5xo0Q1c=
+      - Z8vlGW5m3XViQcDyDW1nHGXqpKbaf1HUQAWoalPIelU=
+    accounts:
+      - 0:29CE40BEF1877D2BD85C190CEE8AF85BB70358C8BB92B23BFCF105CFC0F6B28D
+      - 0:F4B27E8C14E6F907673C43E87997E67A0B9BFB45000D2EDBE2232E1F6DEAA681
+    start_lt: 57475345000002
+    end_lt: 57475348000001
+    start_utime: 1747975497
+    end_utime: 1747975509
+    mc_seqno_end: 48085959
+    parent_action_id: EhvNacpEUJSEF+lx6ubIz+0l+5oo+5un+q2OnbEf8LI=
+    ancestor_type:
+      - dns_edit_content
+  - type: dns_edit_content
+    matcher: dns_edit_content
+    anchor: dns_edit_content@57475345000002
+    id: EhvNacpEUJSEF+lx6ubIz+0l+5oo+5un+q2OnbEf8LI=
+    success: true
+    source: 0:29CE40BEF1877D2BD85C190CEE8AF85BB70358C8BB92B23BFCF105CFC0F6B28D
+    source_secondary: null
+    destination: 0:F4B27E8C14E6F907673C43E87997E67A0B9BFB45000D2EDBE2232E1F6DEAA681
+    destination_secondary: null
+    asset: 0:B774D95EB20543F186C06B371AB88AD704F7E256130CAF96189368A7D0CB6CCF
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: null
+    opcode: null
+    tx_hashes:
+      - 8A9Yfc9K3FpsK/TXp0P5IU/dUGHxZSVeehzu5xo0Q1c=
+      - Z8vlGW5m3XViQcDyDW1nHGXqpKbaf1HUQAWoalPIelU=
+    accounts:
+      - 0:29CE40BEF1877D2BD85C190CEE8AF85BB70358C8BB92B23BFCF105CFC0F6B28D
+      - 0:F4B27E8C14E6F907673C43E87997E67A0B9BFB45000D2EDBE2232E1F6DEAA681
+    start_lt: 57475345000002
+    end_lt: 57475348000001
+    start_utime: 1747975497
+    end_utime: 1747975509
+    mc_seqno_end: 48085959

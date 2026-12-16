@@ -141,6 +141,7 @@ void ClassificationTaskRunner::claim() {
       }
       alarm_timestamp() = td::Timestamp::in(poll_seconds_);
     } else {
+      oldest_.reset();
       alarm_timestamp() = td::Timestamp::now();
     }
   } catch (const std::exception &e) {
@@ -186,7 +187,10 @@ void ClassificationTaskRunner::prepare_run() {
     auto promise = td::PromiseCreator::lambda([self = actor_id(this)](td::Result<ton::BlockSeqno> oldest) {
       td::actor::send_closure(self, &ClassificationTaskRunner::oldest_received, std::move(oldest));
     });
-    td::actor::send_closure(scanner_, &DbScanner::get_oldest_mc_seqno, std::move(promise));
+    // Reading the oldest seqno opens the oldest archive slice. Read per run, it and the run's own slice
+    // evict each other under the 500-file archive limit and reopen every time, so read it once per claim.
+    if (oldest_) promise.set_value(ton::BlockSeqno{*oldest_});
+    else td::actor::send_closure(scanner_, &DbScanner::get_oldest_mc_seqno, std::move(promise));
   } catch (const std::exception &e) {
     ++missing_metadata_;
     LOG(WARNING) << "Task run " << run.from << ".." << run.to << ": missing_metadata: " << e.what();
@@ -204,7 +208,8 @@ void ClassificationTaskRunner::oldest_received(td::Result<ton::BlockSeqno> oldes
     finish_run();
     return;
   }
-  input_->oldest_available = oldest.move_as_ok();
+  oldest_ = oldest.ok();
+  input_->oldest_available = *oldest_;
   auto policy = policy_;
   if (offline_frontier_) policy.live_margin = 0;
   auto plan = mch::plan_task_run(*input_, policy);

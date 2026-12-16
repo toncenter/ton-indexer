@@ -240,6 +240,7 @@ std::unique_ptr<Transaction> parse_transaction(const msgpack::object &t) {
   tx->descr = get_str(t, "descr");
   tx->orig_status = get_str(t, "orig_status");
   tx->end_status = get_str(t, "end_status");
+  tx->state_hash_before = get_str(t, "account_state_hash_before");
   tx->skipped_reason = get_opt_str(t, "skipped_reason");
   tx->compute_exit_code = get_opt_i64(t, "compute_exit_code");
   tx->aborted = get_bool(t, "aborted");
@@ -315,6 +316,16 @@ td::Result<Trace> load_trace(const std::string &path) {
       if (kv.key.type == msgpack::type::STR && kv.val.type == msgpack::type::STR) {
         trace.code_hashes.emplace(std::string(kv.key.via.str.ptr, kv.key.via.str.size),
                                  msgpack_to_value(kv.val));
+      }
+    }
+  }
+  if (const auto *states = map_get(root, "account_states");
+      !is_nil(states) && states->type == msgpack::type::MAP) {
+    for (std::uint32_t i = 0; i < states->via.map.size; i++) {
+      const auto &kv = states->via.map.ptr[i];
+      if (kv.key.type == msgpack::type::STR && kv.val.type == msgpack::type::STR) {
+        trace.account_states.emplace(std::string(kv.key.via.str.ptr, kv.key.via.str.size),
+                                     msgpack_to_value(kv.val));
       }
     }
   }

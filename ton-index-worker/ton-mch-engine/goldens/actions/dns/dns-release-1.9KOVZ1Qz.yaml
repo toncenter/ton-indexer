@@ -56,6 +56,9 @@ actions:
     start_utime: 1785450804
     end_utime: 1785450804
     mc_seqno_end: 83012461
+    parent_action_id: Z4CeDV2VaWH5QmoI1ZWVeiJH9eBbQdqIWAdRm7qVaa4=
+    ancestor_type:
+      - dns_release
   - type: dns_release
     matcher: dns_release
     anchor: dns_release@93595427000011
@@ -74,15 +77,19 @@ actions:
     opcode: null
     data:
       nft_index: 76359553714204298836367978451999958273959253463034392790126697222337078493184
+      payout_amount: 24456081
       query_id: 0
+      real_prev_owner: 0:1B33B862C1A3FAFE9B676350AE40FED6C451D1185FE4389C0C834A5D05D22CCA
     tx_hashes:
       - 9KOVZ1QzXhyT1yO6OsUTvBwkV9pZoG2YVBkCCKN6zi0=
+      - AMEaf0birGUgUHlMrImxwLeYqfDzBzuNWSUx1nP71l0=
       - DtBf9VjAp7R66eT0DRaX6hqnjkhKdJUd8F4UDziLh+Y=
     accounts:
+      - 0:1B33B862C1A3FAFE9B676350AE40FED6C451D1185FE4389C0C834A5D05D22CCA
       - 0:8967297A3F7FD14D0AF321B4E1C91A15879D87E299E4CC172D4E04C3D820896C
       - 0:D4E26CD9935EC8F42D5A4218C35680F65DC5EB7F7995ACF1FA6073FBB3C4D415
     start_lt: 93595427000011
-    end_lt: 93595427000012
+    end_lt: 93595427000014
     start_utime: 1785450804
     end_utime: 1785450804
     mc_seqno_end: 83012461

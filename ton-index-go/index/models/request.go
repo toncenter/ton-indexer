@@ -267,8 +267,11 @@ type PendingActionsRequest struct {
 }
 
 type DNSRecordsRequest struct {
-	WalletAddress *AccountAddress `query:"wallet"`
-	Domain        *string         `query:"domain"`
+	WalletAddress  *AccountAddress  `query:"wallet"`
+	Domain         *string          `query:"domain"`
+	Owner          *AccountAddress  `query:"owner"`
+	NftItemAddress []AccountAddress `query:"nft_item_address"`
+	After          *string          `query:"after"`
 	LimitParams
 }
 
@@ -278,6 +281,16 @@ type DNSAuctionsRequest struct {
 	After           *string         `query:"after"`
 	IncludeNftItems *bool           `query:"include_nft_items"`
 	LimitParams
+}
+
+type DNSAuctionParticipationRequest struct {
+	Participant *AccountAddress `query:"participant"`
+	After       *string         `query:"after"`
+	Limit       *int32          `query:"limit"`
+}
+
+func (r DNSAuctionParticipationRequest) GetLimitParams() LimitParams {
+	return LimitParams{Limit: r.Limit}
 }
 
 type MultisigRequest struct {

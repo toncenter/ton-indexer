@@ -16,14 +16,16 @@ namespace mch {
 class FixtureLookupSource : public LookupSource {
  public:
   explicit FixtureLookupSource(const std::map<std::string, Value> *interfaces,
-                               const std::map<std::string, Value> *code_hashes = nullptr)
-      : interfaces_(interfaces), code_hashes_(code_hashes) {
+                               const std::map<std::string, Value> *code_hashes = nullptr,
+                               const std::map<std::string, Value> *account_states = nullptr)
+      : interfaces_(interfaces), code_hashes_(code_hashes), account_states_(account_states) {
   }
   Value fetch(const std::string &kind, const std::vector<Value> &args) const override;
 
  private:
   const std::map<std::string, Value> *interfaces_;
   const std::map<std::string, Value> *code_hashes_;
+  const std::map<std::string, Value> *account_states_;
 };
 
 }  // namespace mch

@@ -18,6 +18,7 @@ enum class LookupHandler {
   CodeHash,
   NftOffer,
   NftFixedSale,
+  DnsItemState,
 };
 
 struct LookupKind {
@@ -39,6 +40,7 @@ inline constexpr std::array kLookupKindTable{
     LookupKind{"code_hash", LookupHandler::CodeHash, false},
     LookupKind{"nft_offer", LookupHandler::NftOffer, false},
     LookupKind{"nft_fixed_sale", LookupHandler::NftFixedSale, false},
+    LookupKind{"dns_item_state", LookupHandler::DnsItemState, false},
 };
 
 constexpr const LookupKind *lookup_kind(std::string_view name) {

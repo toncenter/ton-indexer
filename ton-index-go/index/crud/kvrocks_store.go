@@ -1722,33 +1722,81 @@ func filterNFTItems(items []models.NFTItem, req models.NFTItemRequest) []models.
 	return filtered
 }
 
-func (s *KvrocksStore) orderedDNSRecords(ctx context.Context, ids []string) ([]models.DNSRecord, error) {
-	payloads, err := s.getPayloads(ctx, "dns_entries", ids)
-	if err != nil {
-		return nil, err
-	}
-	return s.decodeDNSRecords(ids, payloads)
+type kvDNSEntryPayload struct {
+	NftItemAddress models.AccountAddress  `json:"nft_item_address"`
+	NftItemOwner   *models.AccountAddress `json:"nft_item_owner"`
+	RealOwner      *models.AccountAddress `json:"real_owner"`
+	Domain         string                 `json:"domain"`
+	NextResolver   *models.AccountAddress `json:"dns_next_resolver"`
+	Wallet         *models.AccountAddress `json:"dns_wallet"`
+	SiteAdnl       *string                `json:"dns_site_adnl"`
+	StorageBagID   *string                `json:"dns_storage_bag_id"`
+	MaxBidAddress  *models.AccountAddress `json:"max_bid_address"`
+	MaxBidAmount   *string                `json:"max_bid_amount"`
+	AuctionEndTime *int64                 `json:"auction_end_time,string"`
+	LastFillUpTime *int64                 `json:"last_fill_up_time,string"`
+	Destroyed      bool                   `json:"destroyed"`
 }
 
-func (s *KvrocksStore) decodeDNSRecords(ids []string, payloads map[string]string) ([]models.DNSRecord, error) {
+type kvNFTItemOwnerPayload struct {
+	OwnerAddress *models.AccountAddress `json:"owner_address"`
+	RealOwner    *models.AccountAddress `json:"real_owner"`
+	Destroyed    bool                   `json:"destroyed"`
+}
+
+func (s *KvrocksStore) decodeDNSRecords(ids []string, payloads map[string]string, nftPayloads map[string]string) ([]models.DNSRecord, error) {
 	res := make([]models.DNSRecord, 0, len(ids))
 	for _, id := range ids {
 		payload, ok := payloads[id]
 		if !ok {
 			continue
 		}
-		destroyed, err := kvrocksPayloadDestroyed(id, "dns_entries", payload)
-		if err != nil {
-			return nil, err
-		}
-		if destroyed {
-			continue
-		}
-		var row models.DNSRecord
+		var row kvDNSEntryPayload
 		if err := json.Unmarshal([]byte(payload), &row); err != nil {
 			return nil, fmt.Errorf("decode dns_entries %s: %w", id, err)
 		}
-		res = append(res, row)
+		if row.Destroyed {
+			continue
+		}
+		onSale := false
+		onSaleFromNFT := false
+		if nftPayloads != nil {
+			if nftPayload, ok := nftPayloads[id]; ok {
+				var nft kvNFTItemOwnerPayload
+				if err := json.Unmarshal([]byte(nftPayload), &nft); err != nil {
+					return nil, fmt.Errorf("decode nft_items %s: %w", id, err)
+				}
+				if !nft.Destroyed && nft.RealOwner != nil && nft.OwnerAddress != nil {
+					onSale = *nft.RealOwner != *nft.OwnerAddress
+					onSaleFromNFT = true
+				}
+			}
+		}
+		if !onSaleFromNFT && row.RealOwner != nil && row.NftItemOwner != nil {
+			onSale = *row.RealOwner != *row.NftItemOwner
+		}
+
+		var auction *models.DNSRecordAuction
+		if row.MaxBidAddress != nil && row.AuctionEndTime != nil {
+			auction = &models.DNSRecordAuction{
+				MaxBidAddress:  row.MaxBidAddress,
+				MaxBidAmount:   row.MaxBidAmount,
+				AuctionEndTime: row.AuctionEndTime,
+			}
+		}
+
+		res = append(res, models.DNSRecord{
+			NftItemAddress: row.NftItemAddress,
+			NftItemOwner:   row.NftItemOwner,
+			Domain:         row.Domain,
+			NextResolver:   row.NextResolver,
+			Wallet:         row.Wallet,
+			SiteAdnl:       row.SiteAdnl,
+			StorageBagID:   row.StorageBagID,
+			LastFillUpTime: row.LastFillUpTime,
+			OnSale:         onSale,
+			Auction:        auction,
+		})
 	}
 	return res, nil
 }
@@ -1780,55 +1828,79 @@ func (s *KvrocksStore) orderedDNSAuctionRecords(ctx context.Context, ids []strin
 	return res, nil
 }
 
-func (s *KvrocksStore) QueryDNSRecords(ctx context.Context, req models.DNSRecordsRequest, settings models.RequestSettings) ([]models.DNSRecord, error) {
+func (s *KvrocksStore) QueryDNSRecords(ctx context.Context, req models.DNSRecordsRequest, settings models.RequestSettings) ([]models.DNSRecord, *string, error) {
 	ctx = s.pinReadSnapshot(ctx)
 	limReq := req.GetLimitParams()
 
 	limit, offset, err := kvrocksLimitOffset(limReq, settings)
 	if err != nil {
-		return nil, err
-	}
-	if req.WalletAddress == nil && req.Domain == nil {
-		return nil, models.IndexError{Code: 422, Message: "wallet or domain is required"}
+		return nil, nil, err
 	}
 
 	ids := []string{}
-	if req.WalletAddress != nil {
+	var nextCursor *string
+	switch {
+	case req.WalletAddress != nil:
 		members, err := s.rangeByLex(ctx, "dns_entries", "wallet:"+string(*req.WalletAddress)+":by_domain", limit, offset, false)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		ids = addressIDsFromLexMembers(members)
-	} else {
+	case req.Domain != nil:
 		ids, err = s.rangeByID(ctx, "dns_entries", "domain:"+*req.Domain+":by_id", limit, offset, false)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
+	case req.Owner != nil:
+		minBound, maxBound := "-", "+"
+		if req.After != nil && *req.After != "" {
+			member, err := decodeDNSAuctionCursor(*req.After)
+			if err != nil {
+				return nil, nil, models.IndexError{Code: 422, Message: err.Error()}
+			}
+			minBound = "(" + member
+		}
+		indexName := "real_owner:" + string(*req.Owner) + ":by_last_fill_up_time"
+		members, err := s.rangeByLexBounds(ctx, "dns_entries", indexName, minBound, maxBound, limit, offset, false)
+		if err != nil {
+			return nil, nil, err
+		}
+		ids = addressIDsFromLexMembers(members)
+		if len(members) > 0 && len(members) == int(limit) {
+			cursor := encodeDNSAuctionCursorMember(members[len(members)-1])
+			nextCursor = &cursor
+		}
+	case len(req.NftItemAddress) > 0:
+		seen := make(map[string]struct{}, len(req.NftItemAddress))
+		for _, addr := range req.NftItemAddress {
+			ids = appendUniqueString(ids, seen, string(addr))
+		}
+	default:
+		return nil, nil, models.IndexError{Code: 422, Message: "one of wallet, domain, owner, or nft_item_address is required"}
 	}
-	records, err := s.orderedDNSRecords(ctx, ids)
+
+	tables := []string{"dns_entries", "nft_items"}
+	if settings.DnsSelfAssignedOnly {
+		tables = append(tables, "dns_wallet_writers")
+	}
+	fetched, err := s.getTablesPayloads(ctx, tables, ids)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	records, err := s.decodeDNSRecords(ids, fetched[0], fetched[1])
+	if err != nil {
+		return nil, nil, err
 	}
 	if settings.DnsSelfAssignedOnly {
-		if err := s.attachDNSSelfAssigned(ctx, ids, records); err != nil {
-			return nil, err
+		writers := fetched[2]
+		for i := range records {
+			r := &records[i]
+			selfAssigned := r.Wallet != nil && r.NftItemOwner != nil && *r.NftItemOwner == *r.Wallet &&
+				dnsWalletWriterIs(writers[string(r.NftItemAddress)], *r.Wallet)
+			r.SelfAssigned = &selfAssigned
 		}
 	}
-	return records, nil
-}
-
-func (s *KvrocksStore) attachDNSSelfAssigned(ctx context.Context, ids []string, records []models.DNSRecord) error {
-	writers, err := s.getPayloads(ctx, "dns_wallet_writers", ids)
-	if err != nil {
-		return err
-	}
-	for i := range records {
-		r := &records[i]
-		selfAssigned := r.Wallet != nil && r.NftItemOwner != nil && *r.NftItemOwner == *r.Wallet &&
-			dnsWalletWriterIs(writers[string(r.NftItemAddress)], *r.Wallet)
-		r.SelfAssigned = &selfAssigned
-	}
-	return nil
+	return records, nextCursor, nil
 }
 
 func (s *KvrocksStore) QueryDNSAuctions(ctx context.Context, req models.DNSAuctionsRequest, settings models.RequestSettings) ([]models.DNSAuction, *string, error) {
@@ -1839,11 +1911,9 @@ func (s *KvrocksStore) QueryDNSAuctions(ctx context.Context, req models.DNSAucti
 	if err != nil {
 		return nil, nil, err
 	}
-	if req.Bidder == nil {
-		return nil, nil, models.IndexError{Code: 422, Message: "bidder is required"}
-	}
 
 	now := time.Now().Unix()
+
 	// Members are "<20-digit end time>:<item address>". Splitting at now+1
 	// puts ended auctions below the key and active auctions at or above it.
 	splitKey := padDecimalString(strconv.FormatInt(now+1, 10), 20)
@@ -1868,7 +1938,10 @@ func (s *KvrocksStore) QueryDNSAuctions(ctx context.Context, req models.DNSAucti
 		}
 	}
 
-	indexName := "bidder:" + string(*req.Bidder) + ":by_auction_end_time"
+	indexName := "auctions:by_auction_end_time"
+	if req.Bidder != nil {
+		indexName = "bidder:" + string(*req.Bidder) + ":by_auction_end_time"
+	}
 	members, err := s.rangeByLexBounds(ctx, "dns_entries", indexName, minBound, maxBound, limit, offset, false)
 	if err != nil {
 		return nil, nil, err
@@ -1890,6 +1963,214 @@ func (s *KvrocksStore) QueryDNSAuctions(ctx context.Context, req models.DNSAucti
 		}
 	}
 	return auctions, next_cursor, nil
+}
+
+// loadDNSItemsAuctions groups each item's records into auctions and returns the participant's rows
+// keyed by the tx hash of the participant's last bid in each auction.
+func (s *KvrocksStore) loadDNSItemsAuctions(
+	ctx context.Context,
+	items []string,
+	participant models.AccountAddress,
+	now int64,
+) (map[string]map[models.HashType]models.DNSAuctionParticipation, error) {
+	result := make(map[string]map[models.HashType]models.DNSAuctionParticipation, len(items))
+	if len(items) == 0 {
+		return result, nil
+	}
+
+	memberLists, _, err := kvReadWithFallback(ctx, s, func(c redis.UniversalClient) ([][]string, error) {
+		pipe := c.Pipeline()
+		cmds := make([]*redis.StringSliceCmd, len(items))
+		for i, item := range items {
+			key := s.indexKey("dns_auction_events", "nft_item:"+item+":by_lt")
+			cmds[i] = pipe.ZRange(ctx, key, 0, -1)
+		}
+		if _, err := pipe.Exec(ctx); err != nil && err != redis.Nil {
+			return nil, err
+		}
+		out := make([][]string, len(items))
+		for i, cmd := range cmds {
+			vals, err := cmd.Result()
+			if err != nil && err != redis.Nil {
+				return nil, err
+			}
+			out[i] = vals
+		}
+		return out, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	itemTxHashes := make([][]string, len(items))
+	allTxHashes := make([]string, 0)
+	seenTx := make(map[string]struct{})
+	for i, members := range memberLists {
+		hashes := make([]string, 0, len(members))
+		for _, member := range members {
+			if len(member) < 22 || member[20] != ':' {
+				continue
+			}
+			txHash := member[21:]
+			hashes = append(hashes, txHash)
+			allTxHashes = appendUniqueString(allTxHashes, seenTx, txHash)
+		}
+		itemTxHashes[i] = hashes
+	}
+
+	eventPayloads, err := s.getPayloads(ctx, "dns_auction_events", allTxHashes)
+	if err != nil {
+		return nil, err
+	}
+	dnsPayloads, err := s.getPayloads(ctx, "dns_entries", items)
+	if err != nil {
+		return nil, err
+	}
+
+	for i, item := range items {
+		var entry *dnsEntrySummary
+		if payload, ok := dnsPayloads[item]; ok {
+			var row kvDNSEntryPayload
+			if err := json.Unmarshal([]byte(payload), &row); err != nil {
+				return nil, fmt.Errorf("decode dns_entries %s: %w", item, err)
+			}
+			if !row.Destroyed {
+				entry = &dnsEntrySummary{
+					domain:         row.Domain,
+					lastFillUpTime: row.LastFillUpTime,
+					auctionEndTime: row.AuctionEndTime,
+				}
+			}
+		}
+
+		events := make([]models.DNSAuctionEvent, 0, len(itemTxHashes[i]))
+		for _, txHash := range itemTxHashes[i] {
+			payload, ok := eventPayloads[txHash]
+			if !ok {
+				continue
+			}
+			var ev models.DNSAuctionEvent
+			if err := json.Unmarshal([]byte(payload), &ev); err != nil {
+				return nil, fmt.Errorf("decode dns_auction_events %s: %w", txHash, err)
+			}
+			events = append(events, ev)
+		}
+
+		grouped := groupDNSItemAuctions(events, entry)
+		byLastBidTx := make(map[models.HashType]models.DNSAuctionParticipation, len(grouped))
+		for _, a := range grouped {
+			part, lastBidTx, ok := buildDNSAuctionParticipation(models.AccountAddress(item), a, entry, participant, now)
+			if ok {
+				byLastBidTx[lastBidTx] = part
+			}
+		}
+		result[item] = byLastBidTx
+	}
+
+	return result, nil
+}
+
+// QueryDNSAuctionParticipation walks the participant's bids newest first. A bid yields its auction only when it is
+// the participant's last bid there, so each auction appears once and the cursor stays stable under new bids.
+func (s *KvrocksStore) QueryDNSAuctionParticipation(ctx context.Context, req models.DNSAuctionParticipationRequest, settings models.RequestSettings) ([]models.DNSAuctionParticipation, *string, error) {
+	ctx = s.pinReadSnapshot(ctx)
+	limit, _, err := kvrocksLimitOffset(req.GetLimitParams(), settings)
+	if err != nil {
+		return nil, nil, err
+	}
+	now := time.Now().Unix()
+
+	minBound, maxBound := "-", "+"
+	if req.After != nil && *req.After != "" {
+		member, err := decodeDNSBidderCursor(*req.After)
+		if err != nil {
+			return nil, nil, models.IndexError{Code: 422, Message: err.Error()}
+		}
+		maxBound = "(" + member
+	}
+
+	scanBatch := limit * 2
+	if scanBatch < 64 {
+		scanBatch = 64
+	}
+	if scanBatch > 500 {
+		scanBatch = 500
+	}
+
+	indexName := "bidder:" + string(*req.Participant) + ":by_lt"
+	itemCache := make(map[string]map[models.HashType]models.DNSAuctionParticipation)
+
+	type yieldedAuction struct {
+		auction models.DNSAuctionParticipation
+		member  string
+	}
+	results := make([]yieldedAuction, 0, limit+1)
+
+	for len(results) <= int(limit) {
+		members, err := s.rangeByLexBounds(ctx, "dns_auction_events", indexName, minBound, maxBound, scanBatch, 0, true)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(members) == 0 {
+			break
+		}
+
+		type parsedMember struct {
+			raw    string
+			item   string
+			txHash string
+		}
+		parsed := make([]parsedMember, 0, len(members))
+		newItems := make([]string, 0)
+		seenNew := make(map[string]struct{})
+		for _, m := range members {
+			item, txHash, err := parseDNSBidderMember(m)
+			if err != nil {
+				continue
+			}
+			parsed = append(parsed, parsedMember{raw: m, item: item, txHash: txHash})
+			if _, ok := itemCache[item]; !ok {
+				newItems = appendUniqueString(newItems, seenNew, item)
+			}
+		}
+
+		if len(newItems) > 0 {
+			loaded, err := s.loadDNSItemsAuctions(ctx, newItems, *req.Participant, now)
+			if err != nil {
+				return nil, nil, err
+			}
+			for item, data := range loaded {
+				itemCache[item] = data
+			}
+		}
+
+		for _, pm := range parsed {
+			if part, ok := itemCache[pm.item][models.HashType(pm.txHash)]; ok {
+				results = append(results, yieldedAuction{auction: part, member: pm.raw})
+				if len(results) > int(limit) {
+					break
+				}
+			}
+		}
+
+		if len(members) < int(scanBatch) {
+			break
+		}
+		maxBound = "(" + members[len(members)-1]
+	}
+
+	var nextCursor *string
+	if len(results) > int(limit) {
+		results = results[:limit]
+		cursor := encodeDNSAuctionCursorMember(results[len(results)-1].member)
+		nextCursor = &cursor
+	}
+
+	auctions := make([]models.DNSAuctionParticipation, len(results))
+	for i, r := range results {
+		auctions[i] = r.auction
+	}
+	return auctions, nextCursor, nil
 }
 
 func (s *KvrocksStore) attachAuctionNFTItems(ctx context.Context, auctions []models.DNSAuction) error {
@@ -2944,7 +3225,7 @@ func (s *KvrocksStore) batchPrimaryDomains(ctx context.Context, addrList []model
 		if len(ids) == 0 {
 			continue
 		}
-		records, err := s.decodeDNSRecords(ids, payloads)
+		records, err := s.decodeDNSRecords(ids, payloads, nil)
 		if err != nil {
 			return nil, err
 		}

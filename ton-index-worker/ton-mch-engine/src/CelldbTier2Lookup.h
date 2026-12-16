@@ -31,6 +31,8 @@ class CelldbTier2Lookup {
  public:
   // Injectable account reader; production uses lookup_account.
   using AccountSource = std::function<td::Result<std::optional<schema::AccountState>>(const block::StdAddress &)>;
+  // Account state by state hash; production loads it from the cell DB. Unset means every such lookup misses.
+  using StateSource = std::function<td::Result<schema::AccountState>(const td::Bits256 &)>;
   using NftSaleV4Detector = std::function<td::Result<GetGemsNftFixPriceSaleV4::Result>(
       const block::StdAddress &, const td::Ref<vm::Cell> &, const td::Ref<vm::Cell> &,
       const std::shared_ptr<block::ConfigInfo> &)>;
@@ -47,6 +49,7 @@ class CelldbTier2Lookup {
 
   const Tier2Stats &stats() const { return stats_; }
   void set_account_source(AccountSource src) { account_source_ = std::move(src); }
+  void set_state_source(StateSource src) { state_source_ = std::move(src); }
   void set_nft_sale_v4_detector(NftSaleV4Detector detector) { nft_sale_v4_detector_ = std::move(detector); }
 
  private:
@@ -56,10 +59,12 @@ class CelldbTier2Lookup {
 
   Value resolve(const std::string &kind, const block::StdAddress &addr);
   Value jvault_assets(const block::StdAddress &stake_wallet);
+  Value dns_item_state(const std::string &state_hash);
 
   const AllShardStates *shard_states_;
   std::shared_ptr<block::ConfigInfo> config_;
   AccountSource account_source_;
+  StateSource state_source_;
   NftSaleV4Detector nft_sale_v4_detector_;
   TelemintDetector telemint_detector_;
 

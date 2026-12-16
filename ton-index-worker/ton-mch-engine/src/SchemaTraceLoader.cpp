@@ -164,6 +164,7 @@ td::Result<Trace> schema_to_trace(const std::string &trace_id,
     tx->network_global_id = network_global_id;
     tx->orig_status = status_str(st.orig_status);
     tx->end_status = status_str(st.end_status);
+    tx->state_hash_before = td::base64_encode(st.account_state_hash_before.as_slice());
     DescrInfo di = descr_info(st.description);
     tx->descr = di.descr;
     tx->compute_exit_code = di.exit_code;

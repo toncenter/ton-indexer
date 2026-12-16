@@ -1,5 +1,7 @@
 #include "Classify.h"
 
+#include "DataParser.h"
+
 #include <algorithm>
 #include <utility>
 
@@ -65,12 +67,19 @@ ClassifyRun classify(
     const MchEnginePrep &prep, const std::string &trace_id,
     const std::vector<schema::Transaction> &txs,
     const TieredLookupSource::InterfaceMap &interfaces,
-    const AllShardStates *shard_states, std::shared_ptr<block::ConfigInfo> config) {
+    const AllShardStates *shard_states, std::shared_ptr<block::ConfigInfo> config,
+    std::shared_ptr<vm::CellDbReader> cell_db_reader) {
   const std::optional<std::int32_t> network_global_id =
       config ? std::optional<std::int32_t>(config->get_global_blockchain_id()) : std::nullopt;
   TieredLookupSource::StableAddressSet status_stable_accounts =
       compute_status_stable_accounts(txs);
   CelldbTier2Lookup tier2(shard_states, std::move(config));
+  if (cell_db_reader) {
+    tier2.set_state_source([cell_db_reader](const td::Bits256 &hash) -> td::Result<schema::AccountState> {
+      TRY_RESULT(root, cell_db_reader->load_cell(hash.as_slice()));
+      return ParseQuery::parse_account(std::move(root), 0, td::Bits256{}, 0);
+    });
+  }
   TieredLookupSource::Tier2Hook hook;
   if (shard_states != nullptr) {
     hook = [&tier2](const std::string &kind, const std::vector<Value> &args) {

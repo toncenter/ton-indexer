@@ -296,6 +296,10 @@ block::StdAddress NftItemDetectorR::get_dot_ton_dns_root_addr() {
   return dot_ton_dns_root_addr_mainnet;
 }
 
+bool NftItemDetectorR::is_dot_ton_dns_root_addr(const block::StdAddress& addr) {
+  return addr == dot_ton_dns_root_addr_mainnet || addr == dot_ton_dns_root_addr_testnet;
+}
+
 std::optional<block::StdAddress> NftItemDetectorR::dot_t_dot_me_dns_root_addr() {
   if (is_testnet) {
     return std::nullopt;  

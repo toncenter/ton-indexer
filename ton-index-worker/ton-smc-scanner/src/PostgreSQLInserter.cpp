@@ -181,7 +181,8 @@ void PostgreSQLInserter::insert_nft_items(pqxx::work& txn, const kvrocks_state::
     "last_transaction_lt", "destroyed"
   };
   PopulateTableStream dns_stream(txn, "dns_entries", dns_columns, 1000, false);
-  dns_stream.setConflictDoUpdate({"nft_item_address"}, "dns_entries.last_transaction_lt < EXCLUDED.last_transaction_lt");
+  // Equal lt is accepted so a re-scan of an unchanged item fills fields that older rows lack.
+  dns_stream.setConflictDoUpdate({"nft_item_address"}, "dns_entries.last_transaction_lt <= EXCLUDED.last_transaction_lt");
   for (const auto& row : batch.dns_entries) {
     dns_stream.insert_row(row);
   }

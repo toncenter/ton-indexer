@@ -563,6 +563,7 @@ const std::vector<std::pair<std::string, MsgParserFn>> &abi_message_parsers() {
       {"DnsReleaseBalanceMessage",
        &abi_parse_conditional_query_id<dns::DnsReleaseBalanceWithQuery,
                                        dns::DnsReleaseBalanceNoQuery>},
+      {"DnsEditContent", &abi_parse_body<dns::DnsEditContent>},
       {"StonfiV2ProvideLiquidity", &abi_parse_body<stonfi::StonfiV2ProvideLiquidity>},
       {"StonfiPaymentRequest", &abi_parse_body<stonfi::StonfiPaymentRequest>},
       {"StonfiSwapMessage", &abi_parse_body<stonfi::StonfiSwapMessage>},

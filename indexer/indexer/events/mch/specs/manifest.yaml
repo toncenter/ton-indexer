@@ -1,5 +1,7 @@
 # Top runs first.
 order:
+  # A first .ton bid claims the item deploy before nft_mint does.
+  - dns_first_bid
   # Claim deploying leaves before jetton and DEX matchers absorb them.
   - nft_mint
 
@@ -46,6 +48,7 @@ order:
   # Purchase peeks the raw parent before change_dns consumes it.
   - dns_purchase
   - change_dns
+  - dns_edit_content
   - dns_release
   # Elections have no ordering dependency because their opcodes are disjoint and neither matcher binds a produced block.
   - election_deposit
@@ -175,6 +178,9 @@ order:
   - nft_fixed_sale_cancel
 
   - create_pq_keys
+
+  # A DNS claim wraps the action that triggered it, after every consumer of that action.
+  - dns_claim
 
   # Claim only change-key calls left by every other matcher.
   - change_wallet_key
