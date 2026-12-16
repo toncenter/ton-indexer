@@ -197,7 +197,7 @@ matcher getgems_auction_bid {
     # NFT item lookup miss keeps the bid row with null item index and collection.
     let item = lookup nft_item(nft_addr)
 
-    failed when bid.failed
+    failed when bid.failed or (bid.btype == "call_contract" and tx_failed(bid))
     out {
         amount:         amount(bid.msg.value)
         bidder:         source

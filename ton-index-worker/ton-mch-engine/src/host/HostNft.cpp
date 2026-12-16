@@ -106,7 +106,8 @@ td::Result<OwnershipFull> parse_ownership_full(const td::Ref<vm::Cell> &body) {
 }
 
 
-// Returns the `nft` dict Value, or faults on a malformed content.
+// Returns the `nft` dict Value. Missing metadata leaves name/type/meta unset
+// while keeping verified index and collection identity.
 EvalResult get_nft_data(BuildEnv &env, const Value &nft_address) {
   const std::string &addr_str = nft_address.str;
   Value nft = env.lookups->get("nft_item", std::vector<Value>{Value::make_str(addr_str)});
@@ -127,34 +128,32 @@ EvalResult get_nft_data(BuildEnv &env, const Value &nft_address) {
     const Value *idx = nft.field("index");
     index = idx != nullptr ? *idx : Value::null();
     const Value *content = nft.field("content");
-    if (content == nullptr || content->t != VType::Dict) {
-      // Non-dict content faults (the uri membership test would be undefined).
-      return rt_fault("nft content is not a dict");
-    }
-    const Value *uri = content->field("uri");
-    bool fragment = fragment_uri(uri);
-    if (fragment) {
-      // Last path segment minus 5 chars is name; previous segment is type.
-      std::vector<std::string> toks;
-      std::string cur;
-      for (char c : uri->str) {
-        if (c == '/') {
-          toks.push_back(cur);
-          cur.clear();
-        } else {
-          cur.push_back(c);
+    if (content != nullptr && content->t == VType::Dict) {
+      const Value *uri = content->field("uri");
+      bool fragment = fragment_uri(uri);
+      if (fragment) {
+        // Last path segment minus 5 chars is name; previous segment is type.
+        std::vector<std::string> toks;
+        std::string cur;
+        for (char c : uri->str) {
+          if (c == '/') {
+            toks.push_back(cur);
+            cur.clear();
+          } else {
+            cur.push_back(c);
+          }
         }
+        toks.push_back(cur);
+        std::string last = toks.back();
+        std::string nm = last.size() >= 5 ? last.substr(0, last.size() - 5) : std::string{};
+        std::string ty = toks.size() >= 2 ? toks[toks.size() - 2] : std::string{};
+        name = Value::make_str(nm);
+        type = Value::make_str(ty);
+        has_name_type = true;
+      } else {
+        meta = *content;
+        has_meta = true;
       }
-      toks.push_back(cur);
-      std::string last = toks.back();
-      std::string nm = last.size() >= 5 ? last.substr(0, last.size() - 5) : std::string{};
-      std::string ty = toks.size() >= 2 ? toks[toks.size() - 2] : std::string{};
-      name = Value::make_str(nm);
-      type = Value::make_str(ty);
-      has_name_type = true;
-    } else {
-      meta = *content;
-      has_meta = true;
     }
     const Value *coll = nft.field("collection_address");
     if (coll != nullptr && !coll->is_null()) {

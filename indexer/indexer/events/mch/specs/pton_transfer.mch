@@ -1,5 +1,6 @@
 # Matches pTON transfers that use the jetton transfer body without an internal transfer.
 
+import "lib/common.mch"
 import "lib/opcodes.mch"
 
 matcher pton_transfer {
@@ -9,7 +10,7 @@ matcher pton_transfer {
 
     require wallet = lookup jetton_wallet(transfer.msg.destination)
     reject when not is_pton_master(wallet.jetton)
-    failed when transfer.failed
+    failed when any_failed(transfer)
     out {
         has_internal_transfer: false
         sender:                transfer.msg.source

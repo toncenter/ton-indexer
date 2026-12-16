@@ -1463,8 +1463,8 @@ static bool build_action_with_id(Block *b, const std::string &action_id, Action 
     throw std::runtime_error("action build produced invalid opcode for " + b->btype);
   }
 
-// Role-less accounts: each event_node's tx account; + source/source_secondary;
-// + destination/destination_secondary unless ghost; + the initiating tx
+// Role-less accounts: each event_node's tx account; + source;
+// + source_secondary/destination/destination_secondary unless ghost; + the initiating tx
 // account (non-tick_tock). Dedup, drop nulls. Seeded from whatever the fill
 // already pushed (NFT sale/auction asset_secondary and similar extras).
   std::vector<std::string> accts = std::move(a.accounts);
@@ -1476,8 +1476,8 @@ static bool build_action_with_id(Block *b, const std::string &action_id, Action 
     if (v.t == VType::Str) accts.push_back(v.str);
   };
   push_acc(a.source);
-  push_acc(a.source_secondary);
   if (!b->is_ghost_block) {
+    push_acc(a.source_secondary);
     push_acc(a.destination);
     push_acc(a.destination_secondary);
   }

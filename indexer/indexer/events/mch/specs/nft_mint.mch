@@ -11,6 +11,7 @@ matcher nft_mint {
     let address = mint.msg.transaction.account
     require nft     = lookup nft_item(address)
     let raw_op  = mint.msg.opcode
+    failed when (mint.msg.transaction.aborted ?? false)
     out {
         source:     mint.msg.source
         address:    account(address)

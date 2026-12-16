@@ -58,6 +58,8 @@ matcher jvault_unstake {
     reject when assets == null
     reject when assets.asset == null
     reject when (not early) and (assets.asset != withdraw.data.asset)
+    failed when early
+    failed when (not early) and (unstake.failed or request.failed or withdraw.failed)
     out {
         sender:            unstake.msg.source
         stake_wallet:      unstake.msg.destination

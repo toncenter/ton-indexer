@@ -1340,7 +1340,7 @@
    "group": "stonfi-v2-swaps",
    "name": "both partial absorb parent",
    "slug": "stonfi-v2-provide-both-partial",
-   "note": "synthetic: Two partial contributions combine and classify as one partial liquidity deposit"
+   "note": "synthetic: Two partial contributions without a final mint remain separate partial liquidity deposits"
   },
   "d1LUN7zLmbtIoyfnBEFjhC5nA5BkhddtO4eQqU_gcV0=": {
    "group": "nominator",
@@ -1755,6 +1755,26 @@
    "name": "DNS payment with no auction running",
    "slug": "dns-payment-no-auction-rejected",
    "note": "synthetic: A non-owner payment with no auction running fails and stays a TON transfer"
+  },
+  "jqlgfCdWGuBk5NvhuRY_UgSmXICs98NDs45Ma7zISXw=": {
+   "group": "dedust-liquidities",
+   "name": "Withdraw TON and jetton",
+   "slug": "withdraw-ton-and-jetton"
+  },
+  "HLTHeEB4Avf_m7j55oVgh_u3lzUMEz_02d2K1H_FdZ8=": {
+   "group": "stonfi-v2-swaps",
+   "name": "Stonfi v2 provide liquidity TON and jetton",
+   "slug": "stonfi-v2-provide-liquidity-ton-and-jetton"
+  },
+  "1WHD7-G2i0XjbI2dCyx-YJS8NYKxXK32HGEh6haDCmM=": {
+   "group": "stonfi-v2-swaps",
+   "name": "Stonfi v2 provide liquidity to two pools in one message",
+   "slug": "stonfi-v2-provide-liquidity-to-two-pools-in-one-message"
+  },
+  "HkMUVGJ6B_nXaVNTDrwkgseWn7pZQDpH6bx2MSSa8Iw=": {
+   "group": "stonfi-v2-swaps",
+   "name": "Stonfi v2 provide liquidity refunded",
+   "slug": "stonfi-v2-provide-liquidity-refunded"
   }
  }
 }

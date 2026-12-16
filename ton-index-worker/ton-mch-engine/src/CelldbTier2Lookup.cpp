@@ -226,6 +226,11 @@ Value CelldbTier2Lookup::jvault_assets(const block::StdAddress &stake_wallet) {
     return Value::null();
   }
   Value jw = fetch("jetton_wallet", {Value::make_str(r_lock.move_as_ok())});
+  const Value *owner = jw.field("owner");
+  if (owner == nullptr || owner->t != VType::Str ||
+      canonicalize_or_passthrough(owner->str) != canonicalize_or_passthrough(parts.staking_pool_raw)) {
+    return Value::null();
+  }
   const Value *jetton = jw.field("jetton");
   if (jetton == nullptr || jetton->t != VType::Str) {
     return Value::null();

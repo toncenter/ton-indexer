@@ -303,7 +303,7 @@ func ParseRawAction(raw *models.RawAction) (*models.Action, error) {
 			case "DNSStorageAddress":
 				details.Value.DnsStorageAddress = raw.ChangeDNSRecordValue
 			case "DNSText":
-				details.Value.DnsStorageAddress = raw.ChangeDNSRecordValue
+				details.Value.DnsText = raw.ChangeDNSRecordValue
 			}
 		}
 		details.Value.Flags = raw.ChangeDNSRecordFlags
@@ -618,7 +618,7 @@ func ParseRawAction(raw *models.RawAction) (*models.Action, error) {
 		details.Provider = preprocessStakingProvider(raw)
 		details.PayoutNft = raw.StakingDataTsNft
 		details.Asset = raw.Asset
-		if details.Provider != nil && *details.Provider == "tonstakers" {
+		if details.Provider != nil && *details.Provider == "liquid_staking" {
 			details.TokensBurnt = raw.Amount
 		} else if details.Provider != nil && *details.Provider == "ethena" {
 			details.TokensMinted = raw.StakingDataTokensMinted
@@ -862,18 +862,14 @@ func ParseRawAction(raw *models.RawAction) (*models.Action, error) {
 			PoolCreatorContract: poolCreatorContract,
 		}
 	case "coffee_create_pool_creator":
-		providedAsset := raw.Asset
-		if raw.Legacy {
-			providedAsset = raw.CoffeeCreatePoolProvidedAsset
-		}
 		act.Details = models.ActionDetailsCoffeeCreatePoolCreator{
 			Source:              raw.Source,
 			SourceJettonWallet:  raw.SourceSecondary,
 			DepositRecipient:    raw.Destination,
 			PoolCreatorContract: raw.DestinationSecondary,
-			ProvidedAsset:       providedAsset,
-			Asset1:              raw.Asset,
-			Asset2:              raw.Asset2,
+			ProvidedAsset:       raw.Asset,
+			Asset1:              raw.Asset2,
+			Asset2:              raw.Asset2Secondary,
 			Amount:              raw.Amount,
 		}
 	case "coffee_staking_deposit":
