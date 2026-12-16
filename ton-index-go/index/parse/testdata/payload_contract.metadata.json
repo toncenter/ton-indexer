@@ -1,9 +1,9 @@
 {
-  "main_sha": "c5dda5a4e995d1e86017ec2ae42bac53e617d701",
+  "main_sha": "3186943afd83a0d67bad8f30d86a910f6ee6667d",
   "rows_by_type": {
     "auction_bid": 3,
     "auction_outbid": 2,
-    "call_contract": 853,
+    "call_contract": 856,
     "change_dns": 5,
     "change_wallet_key": 3,
     "cocoon_client_change_secret_hash": 1,
@@ -25,12 +25,13 @@
     "coffee_staking_claim_rewards": 2,
     "coffee_staking_deposit": 2,
     "coffee_staking_withdraw": 1,
-    "contract_deploy": 117,
+    "contract_deploy": 133,
+    "create_pq_keys": 2,
     "dedust_v2_claim_fees": 5,
     "dedust_v2_claim_reward": 3,
     "delete_dns": 1,
-    "dex_deposit_liquidity": 40,
-    "dex_withdraw_liquidity": 17,
+    "dex_deposit_liquidity": 45,
+    "dex_withdraw_liquidity": 18,
     "dns_purchase": 9,
     "dns_release": 5,
     "election_deposit": 2,
@@ -105,9 +106,9 @@
       "wire_bytes": 1829
     },
     "call_contract": {
-      "rows": 853,
-      "payload_bytes": 1741,
-      "wire_bytes": 589862
+      "rows": 856,
+      "payload_bytes": 1747,
+      "wire_bytes": 591721
     },
     "change_dns": {
       "rows": 5,
@@ -215,9 +216,14 @@
       "wire_bytes": 1482
     },
     "contract_deploy": {
-      "rows": 117,
-      "payload_bytes": 374,
-      "wire_bytes": 79124
+      "rows": 133,
+      "payload_bytes": 406,
+      "wire_bytes": 89383
+    },
+    "create_pq_keys": {
+      "rows": 2,
+      "payload_bytes": 550,
+      "wire_bytes": 1718
     },
     "dedust_v2_claim_fees": {
       "rows": 5,
@@ -235,14 +241,14 @@
       "wire_bytes": 737
     },
     "dex_deposit_liquidity": {
-      "rows": 40,
-      "payload_bytes": 6600,
-      "wire_bytes": 66578
+      "rows": 45,
+      "payload_bytes": 7213,
+      "wire_bytes": 74175
     },
     "dex_withdraw_liquidity": {
-      "rows": 17,
-      "payload_bytes": 3703,
-      "wire_bytes": 25585
+      "rows": 18,
+      "payload_bytes": 3917,
+      "wire_bytes": 27324
     },
     "dns_purchase": {
       "rows": 9,
@@ -302,7 +308,7 @@
     "jetton_transfer": {
       "rows": 68,
       "payload_bytes": 32740,
-      "wire_bytes": 112144
+      "wire_bytes": 111940
     },
     "jvault_claim": {
       "rows": 1,
@@ -502,7 +508,7 @@
     "tgbtc_mint": {
       "rows": 4,
       "payload_bytes": 148,
-      "wire_bytes": 6983
+      "wire_bytes": 7167
     },
     "tgbtc_mint_fallback": {
       "rows": 1,
@@ -550,13 +556,13 @@
       "wire_bytes": 2810
     }
   },
-  "golden_files": 315,
-  "golden_set_sha256": "22b089609a3753bacfcfff5df1d999ce91b447c1d2fea0c1b72516424e8892df",
-  "payload_sha256": "24e98088c664c6404f5a3b0361c8681f690f84122680062b75501576578c7e08",
-  "payload_bytes": 3364207,
-  "api_sha256": "b7590b8ea54a88da04d9c95afd8fd4a88aec6c2a0efb62492ae43c608250fbb8",
-  "api_bytes": 5139511,
-  "gzip_sha256": "892956c47a4671814e3a75c189d01f0acee59c291ed61ed7bcfec1e9701f0ff2",
-  "gzip_bytes": 894791,
-  "engine_binary_sha256": "93efa4eedeadd05bf7007f9307296bc45b0dab632939516c48b4e7f971402694"
+  "golden_files": 322,
+  "golden_set_sha256": "502fb67956d0c4941fb24ada9a271e53351fb77412024b3a876fc3988ed5377d",
+  "payload_sha256": "f6485057bf5eb536a2501f6eeed0180ed7f1d24e863c6af04ff07034b32b03d1",
+  "payload_bytes": 3421091,
+  "api_sha256": "5cf64bc86847ff75faf7cc7e053b1dda505361f2f5948930713a48df6602ca2e",
+  "api_bytes": 5227842,
+  "gzip_sha256": "3d21241f72a829e016cc80f361233d619529720da4c0b01fb400187388ca9693",
+  "gzip_bytes": 913481,
+  "engine_binary_sha256": "2c0222864195b381379c9f394a1e7c54c9d8b0be72ff7a3daf933a1b39ea4016"
 }

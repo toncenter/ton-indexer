@@ -16,7 +16,7 @@ const (
 
 func addrPtr(a models.AccountAddress) *models.AccountAddress { return &a }
 
-// TestDetailsReadRowColumn pins the five details fields with no payload key: each reads
+// TestDetailsReadRowColumn pins the details fields with no payload key: each reads
 // the envelope column the engine wrote on the same row.
 // Every case also fills the column that must not be read, with a different address.
 func TestDetailsReadRowColumn(t *testing.T) {
@@ -100,6 +100,34 @@ func TestDetailsReadRowColumn(t *testing.T) {
 				return details.ProvidedAsset, ok
 			},
 			want: nil,
+		},
+		{
+			name: "coffee_create_pool_creator.asset1 from row asset2",
+			raw: models.RawAction{
+				Type:            "coffee_create_pool_creator",
+				Asset:           addrPtr(rowAsset),
+				Asset2:          addrPtr(rowSourceSecondary),
+				Asset2Secondary: addrPtr(rowDestSecondary),
+			},
+			pick: func(action *models.Action) (*models.AccountAddress, bool) {
+				details, ok := action.Details.(models.ActionDetailsCoffeeCreatePoolCreator)
+				return details.Asset1, ok
+			},
+			want: addrPtr(rowSourceSecondary),
+		},
+		{
+			name: "coffee_create_pool_creator.asset2 from row asset2_secondary",
+			raw: models.RawAction{
+				Type:            "coffee_create_pool_creator",
+				Asset:           addrPtr(rowAsset),
+				Asset2:          addrPtr(rowSourceSecondary),
+				Asset2Secondary: addrPtr(rowDestSecondary),
+			},
+			pick: func(action *models.Action) (*models.AccountAddress, bool) {
+				details, ok := action.Details.(models.ActionDetailsCoffeeCreatePoolCreator)
+				return details.Asset2, ok
+			},
+			want: addrPtr(rowDestSecondary),
 		},
 		{
 			name: "nft_put_on_sale.marketplace_address from the payload address",
@@ -205,7 +233,7 @@ func strString(s *string) string {
 	return *s
 }
 
-// TestLegacyRowSelectors pins the nine details fields whose source column depends on the
+// TestLegacyRowSelectors pins the eight details fields whose source column depends on the
 // Legacy flag. Each case fills every candidate column with a distinct value.
 func TestLegacyRowSelectors(t *testing.T) {
 	saved := parse.MarketplaceCache
@@ -257,16 +285,6 @@ func TestLegacyRowSelectors(t *testing.T) {
 				CoffeeCreatePoolPoolCreatorContract: addrPtr(rowAsset)},
 			pick: func(d any) string {
 				return addrString(d.(models.ActionDetailsCoffeeCreatePool).PoolCreatorContract)
-			},
-			wantLegacy:  string(rowAsset),
-			wantPayload: string(rowDestSecondary),
-		},
-		{
-			name: "coffee_create_pool_creator.provided_asset",
-			raw: models.RawAction{Type: "coffee_create_pool_creator", Asset: addrPtr(rowDestSecondary),
-				CoffeeCreatePoolProvidedAsset: addrPtr(rowAsset)},
-			pick: func(d any) string {
-				return addrString(d.(models.ActionDetailsCoffeeCreatePoolCreator).ProvidedAsset)
 			},
 			wantLegacy:  string(rowAsset),
 			wantPayload: string(rowDestSecondary),
