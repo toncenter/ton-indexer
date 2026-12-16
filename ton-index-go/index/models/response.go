@@ -104,6 +104,7 @@ type ActionsResponse struct {
 type DNSRecordsResponse struct {
 	Records     []DNSRecord `json:"records"`
 	AddressBook AddressBook `json:"address_book"`
+	NextCursor  *string     `json:"next_cursor,omitempty"`
 } // @name DNSRecordsResponse
 
 type DNSAuctionsResponse struct {
@@ -112,6 +113,12 @@ type DNSAuctionsResponse struct {
 	Metadata    Metadata     `json:"metadata"`
 	NextCursor  *string      `json:"next_cursor"`
 } // @name DNSAuctionsResponse
+
+type DNSAuctionParticipationResponse struct {
+	Auctions    []DNSAuctionParticipation `json:"auctions"`
+	AddressBook AddressBook               `json:"address_book"`
+	NextCursor  *string                   `json:"next_cursor"`
+} // @name DNSAuctionParticipationResponse
 
 type MultisigResponse struct {
 	Multisigs   []Multisig  `json:"multisigs"`

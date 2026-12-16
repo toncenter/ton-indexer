@@ -1,0 +1,31 @@
+# dns / DNS renew with query id key
+# note: A record change with no value and a key below 2^32 classifies as a DNS renewal
+# trace: 8PPUZWwgB21CD18CKWvQLEWv9SqG4QP03tfcqwA5psU=
+actions:
+  - type: renew_dns
+    matcher: change_dns
+    anchor: renew_dns@120717972000035
+    id: cIXXaSkr4fhIHSzU/LeXiSb+gbuq9chNwLV9yVkLn8U=
+    success: true
+    source: 0:EE21931225C298357BD36FD8B8DCC9F0CF37202FC0D6251B47ACB578E8F189D1
+    source_secondary: null
+    destination: 0:F330BB0A2B31964B009E89C405533D0DAABF0EC1172594935FF95BFB6AE34F54
+    destination_secondary: null
+    asset: 0:B774D95EB20543F186C06B371AB88AD704F7E256130CAF96189368A7D0CB6CCF
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: null
+    opcode: null
+    tx_hashes:
+      - 8PPUZWwgB21CD18CKWvQLEWv9SqG4QP03tfcqwA5psU=
+      - 97VHUsH65rtwGMBlZefjkAaWP/FSHS7976Qv4l5cEmE=
+    accounts:
+      - 0:EE21931225C298357BD36FD8B8DCC9F0CF37202FC0D6251B47ACB578E8F189D1
+      - 0:F330BB0A2B31964B009E89C405533D0DAABF0EC1172594935FF95BFB6AE34F54
+    start_lt: 120717972000035
+    end_lt: 120717972000036
+    start_utime: 1796300769
+    end_utime: 1796300769
+    mc_seqno_end: 109418829

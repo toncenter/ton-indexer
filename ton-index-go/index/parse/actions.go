@@ -103,6 +103,9 @@ func CollectAddressesFromAction(addr_list *map[models.AccountAddress]bool, raw_a
 	if v := raw_action.NFTTransferResponseDestination; v != nil {
 		(*addr_list)[*v] = true
 	}
+	if v := raw_action.NFTTransferRealPrevOwner; v != nil {
+		(*addr_list)[*v] = true
+	}
 	if v := raw_action.JettonSwapSender; v != nil {
 		(*addr_list)[*v] = true
 	}
@@ -971,6 +974,14 @@ func ParseRawAction(raw *models.RawAction) (*models.Action, error) {
 		details.NftCollection = raw.Asset
 		details.NftItemIndex = raw.NFTTransferNFTItemIndex
 		details.Value = raw.Value
+		details.PrevOwner = raw.NFTTransferRealPrevOwner
+		details.PayoutAmount = raw.NFTTransferPayoutAmount
+		act.Details = &details
+	case "dns_edit_content":
+		var details models.ActionDetailsDnsEditContent
+		details.Source = raw.Source
+		details.NftItem = raw.Destination
+		details.NftCollection = raw.Asset
 		act.Details = &details
 	case "nft_offer_create":
 		var details models.ActionDetailsNftOfferCreate

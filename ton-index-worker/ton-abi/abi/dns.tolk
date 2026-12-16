@@ -12,7 +12,12 @@ struct (0x4ed14b65) DnsReleaseBalanceWithQuery {
 
 struct (0x4ed14b65) DnsReleaseBalanceNoQuery {}
 
-type AllowedMessage = AuctionFillUpWithQuery | DnsReleaseBalanceWithQuery
+struct (0x1a0b9d51) DnsEditContent {
+    query_id: uint64;
+    content: cell;
+}
+
+type AllowedMessage = AuctionFillUpWithQuery | DnsReleaseBalanceWithQuery | DnsEditContent
 
 // AuctionFillUpNoQuery and DnsReleaseBalanceNoQuery can't join AllowedMessage
 // (they share opcodes with their WithQuery twins); forceAbiExport keeps them

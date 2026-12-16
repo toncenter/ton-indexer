@@ -1,0 +1,91 @@
+# dns / DNS testnet bid and outbid
+# note: A testnet .ton bid refunds the previous bidder and classifies as an auction bid and outbid
+# trace: nBjsslJOjIeRWiSob8HBPVbcWoKeJFovSonenNhlacg=
+actions:
+  - type: auction_bid
+    matcher: auction_bid
+    anchor: auction_bid@112720229000002
+    id: y6GalkdUbkbl/FLErR+ec5MIKnNXYZt5H49SwZrGI38=
+    success: true
+    source: 0:D6BE03809AC9A3CF3DB7A8CBCFD331E3C75D4967CF5124E2FAB836B537811952
+    source_secondary: null
+    destination: 0:52194833F800D7B97ADF22CEC86BFCB822D15C4ADCCD0A7853664F5B902CF069
+    destination_secondary: null
+    asset: 0:E33ED33A42EB2032059F97D90C706F8400BB256D32139CA707F1564AD699C7DD
+    asset_secondary: 0:52194833F800D7B97ADF22CEC86BFCB822D15C4ADCCD0A7853664F5B902CF069
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 1050000000
+    opcode: null
+    data:
+      nft_index: 99214460163900017114015900906214189794496794923174183534659357993208637292544
+    tx_hashes:
+      - nBjsslJOjIeRWiSob8HBPVbcWoKeJFovSonenNhlacg=
+      - Qrzw+hADOxG7IP2bq2kYpEYjiPi3zNhSmHM5Ho0dBQI=
+    accounts:
+      - 0:52194833F800D7B97ADF22CEC86BFCB822D15C4ADCCD0A7853664F5B902CF069
+      - 0:D6BE03809AC9A3CF3DB7A8CBCFD331E3C75D4967CF5124E2FAB836B537811952
+    start_lt: 112720229000002
+    end_lt: 112720229000003
+    start_utime: 1795869899
+    end_utime: 1795869899
+    mc_seqno_end: 100922940
+  - type: auction_outbid
+    matcher: auction_outbid
+    anchor: auction_outbid@112720229000004
+    id: 4/ujUn+KyOKwnYMypW71zb1gzYm7h3mCLbHV30gY9kQ=
+    success: true
+    source: 0:52194833F800D7B97ADF22CEC86BFCB822D15C4ADCCD0A7853664F5B902CF069
+    source_secondary: 0:D6BE03809AC9A3CF3DB7A8CBCFD331E3C75D4967CF5124E2FAB836B537811952
+    destination: 0:21B82AD03C66C471B14E0CC853092719780F45CAF78990BDA10318A3E3CF621D
+    destination_secondary: null
+    asset: 0:E33ED33A42EB2032059F97D90C706F8400BB256D32139CA707F1564AD699C7DD
+    asset_secondary: 0:52194833F800D7B97ADF22CEC86BFCB822D15C4ADCCD0A7853664F5B902CF069
+    asset2: null
+    asset2_secondary: null
+    amount: 997212132
+    value: null
+    opcode: null
+    data:
+    tx_hashes:
+      - Qrzw+hADOxG7IP2bq2kYpEYjiPi3zNhSmHM5Ho0dBQI=
+      - UxlkYXj1b5v3cXQ/JnYqXQa5tGLdbnFprYA9li5qvsY=
+    accounts:
+      - 0:21B82AD03C66C471B14E0CC853092719780F45CAF78990BDA10318A3E3CF621D
+      - 0:52194833F800D7B97ADF22CEC86BFCB822D15C4ADCCD0A7853664F5B902CF069
+      - 0:D6BE03809AC9A3CF3DB7A8CBCFD331E3C75D4967CF5124E2FAB836B537811952
+    start_lt: 112720229000004
+    end_lt: 112720229000005
+    start_utime: 1795869899
+    end_utime: 1795869899
+    mc_seqno_end: 100922940
+  - type: call_contract
+    anchor: call_contract#557cea20@112720229000004
+    id: QoThFTaQW1Z1krENPTu+pt95ru2tHxVlBoW7Gk2K/c8=
+    success: true
+    source: 0:52194833F800D7B97ADF22CEC86BFCB822D15C4ADCCD0A7853664F5B902CF069
+    source_secondary: null
+    destination: 0:21B82AD03C66C471B14E0CC853092719780F45CAF78990BDA10318A3E3CF621D
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 997212132
+    opcode: 0x557cea20
+    tx_hashes:
+      - Qrzw+hADOxG7IP2bq2kYpEYjiPi3zNhSmHM5Ho0dBQI=
+      - UxlkYXj1b5v3cXQ/JnYqXQa5tGLdbnFprYA9li5qvsY=
+    accounts:
+      - 0:21B82AD03C66C471B14E0CC853092719780F45CAF78990BDA10318A3E3CF621D
+      - 0:52194833F800D7B97ADF22CEC86BFCB822D15C4ADCCD0A7853664F5B902CF069
+    start_lt: 112720229000004
+    end_lt: 112720229000005
+    start_utime: 1795869899
+    end_utime: 1795869899
+    mc_seqno_end: 100922940
+    parent_action_id: 4/ujUn+KyOKwnYMypW71zb1gzYm7h3mCLbHV30gY9kQ=
+    ancestor_type:
+      - auction_outbid

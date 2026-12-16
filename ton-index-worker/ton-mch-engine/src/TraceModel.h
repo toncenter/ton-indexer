@@ -71,6 +71,7 @@ struct Transaction {
   std::string descr;  // "ord" | "tick_tock" | ...
   std::string orig_status;
   std::string end_status;
+  std::string state_hash_before;  // base64 hash of the account state the transaction starts from
   std::optional<std::string> skipped_reason;  // "no_state" | "bad_state" | "no_gas" | "suspended"
   std::optional<std::int64_t> compute_exit_code;
   bool aborted{false};
@@ -91,6 +92,8 @@ struct Trace {
   // bin->Bytes, map->Dict, array->List; floats have no Value kind -> Null.
   std::map<std::string, Value> interfaces;
   std::map<std::string, Value> code_hashes;
+  // Account data BOCs keyed by account state hash, for state-hash lookups.
+  std::map<std::string, Value> account_states;
 };
 
 // Derives Trace's five aggregates from `trace.transactions`: min/max lt, min/max

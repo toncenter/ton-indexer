@@ -212,7 +212,7 @@ TEST(TonDbScanner, ActionDetector_parse_jetton_burn) {
   schema::JettonWalletDataV2 jetton_wallet;
   jetton_wallet.jetton = jetton_master_address.move_as_ok();
 
-  ActionDetector detector(nullptr, td::Promise<ParsedBlockPtr>());
+  ActionDetector detector(0, nullptr, td::Promise<ParsedBlockPtr>());
   auto result = detector.parse_jetton_burn(jetton_wallet, transaction, message_payload);
   CHECK(result.is_ok());
   auto burn = result.move_as_ok();
@@ -263,7 +263,7 @@ td::Ref<vm::CellSlice> change_dns_record_body(td::Slice key, bool with_value) {
 }  // namespace
 
 TEST(TonDbScanner, ActionDetector_parse_dns_wallet_write) {
-  ActionDetector detector(nullptr, td::Promise<ParsedBlockPtr>());
+  ActionDetector detector(0, nullptr, td::Promise<ParsedBlockPtr>());
   auto transaction = make_dns_item_transaction(true);
   auto item = make_dot_ton_item();
 
@@ -287,7 +287,7 @@ TEST(TonDbScanner, ActionDetector_parse_dns_wallet_write) {
 }
 
 TEST(TonDbScanner, ActionDetector_parse_dns_wallet_write_rejects) {
-  ActionDetector detector(nullptr, td::Promise<ParsedBlockPtr>());
+  ActionDetector detector(0, nullptr, td::Promise<ParsedBlockPtr>());
   auto transaction = make_dns_item_transaction(true);
   auto item = make_dot_ton_item();
 
@@ -308,6 +308,296 @@ TEST(TonDbScanner, ActionDetector_parse_dns_wallet_write_rejects) {
   schema::NFTItemDataV2 other_item;
   other_item.collection_address = block::StdAddress::parse("0:BDF3FA8098D129B54B4F73B5BAC5D1E1FD91EB054169C3916DFC8CCD536D1000").move_as_ok();
   CHECK(!detector.parse_dns_wallet_write(other_item, transaction, change_dns_record_body("wallet", true)));
+}
+
+namespace {
+
+td::Bits256 bits256_from_base64(td::Slice b64) {
+  auto decoded = td::base64_decode(b64).move_as_ok();
+  CHECK(decoded.size() == 32);
+  td::Bits256 res;
+  res.as_slice().copy_from(td::Slice(decoded.data(), decoded.size()));
+  return res;
+}
+
+td::Ref<vm::Cell> make_op_body(uint32_t op, uint64_t query_id = 0) {
+  vm::CellBuilder cb;
+  CHECK(cb.store_long_bool(op, 32));
+  CHECK(cb.store_long_bool(query_id, 64));
+  return cb.finalize();
+}
+
+td::Ref<vm::Cell> make_dns_deploy_body(const block::StdAddress& bidder, td::Slice domain) {
+  vm::CellBuilder domain_cb;
+  CHECK(domain_cb.store_bytes_bool(domain));
+  vm::CellBuilder cb;
+  CHECK(block::tlb::t_MsgAddressInt.store_std_address(cb, bidder));
+  CHECK(cb.store_ref_bool(domain_cb.finalize()));
+  return cb.finalize();
+}
+
+td::Ref<vm::Cell> make_dns_item_data_cell(const block::StdAddress& collection,
+                                          bool initialized,
+                                          const std::optional<block::StdAddress>& owner = std::nullopt,
+                                          const std::optional<ActionDetector::DnsItemAuction>& auction = std::nullopt,
+                                          uint64_t last_fill_up_time = 0) {
+  vm::CellBuilder cb;
+  CHECK(cb.store_bits_bool(td::Bits256::ones()));
+  CHECK(block::tlb::t_MsgAddressInt.store_std_address(cb, collection));
+  if (!initialized) {
+    return cb.finalize();
+  }
+  if (owner) {
+    CHECK(block::tlb::t_MsgAddressInt.store_std_address(cb, *owner));
+  } else {
+    CHECK(cb.store_long_bool(0, 2));  // addr_none
+  }
+  CHECK(cb.store_ref_bool(vm::CellBuilder().finalize()));
+  CHECK(cb.store_ref_bool(vm::CellBuilder().finalize()));
+  if (auction) {
+    vm::CellBuilder acb;
+    CHECK(block::tlb::t_MsgAddressInt.store_std_address(acb, auction->max_bid_address));
+    CHECK(block::tlb::t_Grams.store_integer_ref(acb, auction->max_bid_amount));
+    CHECK(acb.store_long_bool(auction->auction_end_time, 64));
+    CHECK(cb.store_maybe_ref(acb.finalize()));
+  } else {
+    CHECK(cb.store_maybe_ref(td::Ref<vm::Cell>{}));
+  }
+  CHECK(cb.store_long_bool(last_fill_up_time, 64));
+  return cb.finalize();
+}
+
+schema::Transaction make_dns_auction_tx(const block::StdAddress& item,
+                                        td::Slice hash_b64,
+                                        uint64_t lt,
+                                        uint32_t now,
+                                        const block::StdAddress& source,
+                                        int64_t value,
+                                        td::Ref<vm::Cell> body,
+                                        std::vector<schema::Message> out_msgs = {},
+                                        bool success = true,
+                                        bool aborted = false,
+                                        bool bounced = false) {
+  schema::Transaction tx;
+  tx.account = item;
+  tx.hash = bits256_from_base64(hash_b64);
+  tx.lt = lt;
+  tx.now = now;
+  tx.mc_seqno = 46000000;
+  tx.in_msg = schema::Message{};
+  tx.in_msg->source = convert::to_raw_address(source);
+  tx.in_msg->destination = convert::to_raw_address(item);
+  tx.in_msg->value = schema::CurrencyCollection{td::make_refint(td::BigInt256(value)), {}};
+  tx.in_msg->bounced = bounced;
+  tx.in_msg->body = std::move(body);
+  tx.out_msgs = std::move(out_msgs);
+  auto* descr = std::get_if<schema::TransactionDescr_ord>(&tx.description);
+  CHECK(descr != nullptr);
+  descr->aborted = aborted;
+  schema::TrComputePhase_vm compute{};
+  compute.success = success;
+  descr->compute_ph = compute;
+  return tx;
+}
+
+schema::Message make_dns_out_msg(const block::StdAddress& dest, int64_t value, uint32_t op) {
+  schema::Message msg;
+  msg.destination = convert::to_raw_address(dest);
+  msg.value = schema::CurrencyCollection{td::make_refint(td::BigInt256(value)), {}};
+  msg.body = make_op_body(op);
+  return msg;
+}
+
+}  // namespace
+
+TEST(TonDbScanner, ActionDetector_parse_dns_item_state) {
+  auto mainnet_root = block::StdAddress::parse("0:B774D95EB20543F186C06B371AB88AD704F7E256130CAF96189368A7D0CB6CCF").move_as_ok();
+  auto owner = block::StdAddress::parse("0:6540EEDC059E667A3F8475C718251D2FF5514348A622838E0AFB2610B85C43F2").move_as_ok();
+  auto bidder = block::StdAddress::parse("0:24658F45A9FEEE05ED0D06A0A19C5C665A9465259A6B5EC1ABB7194F4FCC3BCE").move_as_ok();
+
+  auto null_state = ActionDetector::parse_dns_item_state({}).move_as_ok();
+  ASSERT_TRUE(!null_state.initialized);
+
+  auto uninit_state = ActionDetector::parse_dns_item_state(make_dns_item_data_cell(mainnet_root, false)).move_as_ok();
+  ASSERT_TRUE(!uninit_state.initialized);
+
+  ActionDetector::DnsItemAuction auc{bidder, td::make_refint(td::BigInt256(997259531)), 1796301647};
+  auto active_auc = ActionDetector::parse_dns_item_state(
+      make_dns_item_data_cell(mainnet_root, true, std::nullopt, auc, 1796298047)).move_as_ok();
+  ASSERT_TRUE(active_auc.initialized);
+  ASSERT_TRUE(!active_auc.owner_address.has_value());
+  CHECK(active_auc.auction.has_value());
+  ASSERT_EQ(bidder, active_auc.auction->max_bid_address);
+  ASSERT_EQ("997259531", active_auc.auction->max_bid_amount->to_dec_string());
+  ASSERT_EQ(1796301647u, active_auc.auction->auction_end_time);
+
+  auto owned = ActionDetector::parse_dns_item_state(
+      make_dns_item_data_cell(mainnet_root, true, owner, std::nullopt, 1764419937)).move_as_ok();
+  ASSERT_TRUE(owned.initialized);
+  CHECK(owned.owner_address.has_value());
+  ASSERT_EQ(owner, *owned.owner_address);
+  ASSERT_TRUE(!owned.auction.has_value());
+}
+
+TEST(TonDbScanner, ActionDetector_dns_auction_replay) {
+  auto mainnet_root = block::StdAddress::parse("0:B774D95EB20543F186C06B371AB88AD704F7E256130CAF96189368A7D0CB6CCF").move_as_ok();
+  auto testnet_root = block::StdAddress::parse("0:E33ED33A42EB2032059F97D90C706F8400BB256D32139CA707F1564AD699C7DD").move_as_ok();
+  CHECK(NftItemDetectorR::is_dot_ton_dns_root_addr(mainnet_root));
+  CHECK(NftItemDetectorR::is_dot_ton_dns_root_addr(testnet_root));
+
+  // Open by deploy
+  {
+    auto item = block::StdAddress::parse("0:8B98C2771DA12C48E13AFE190639E5CC0E8D2434C84656A1478E47D3C0388F37").move_as_ok();
+    auto bidder = block::StdAddress::parse("0:24658F45A9FEEE05ED0D06A0A19C5C665A9465259A6B5EC1ABB7194F4FCC3BCE").move_as_ok();
+    auto tx = make_dns_auction_tx(item, "dCQtHoR0VxXvdM4YIdIPI4efEWDiFzcXp7nmLq/YFxc=", 120711163000044, 1796298047,
+                                  mainnet_root, 997259531, make_dns_deploy_body(bidder, "hooverhning"));
+    ActionDetector::DnsItemState final_state{true, std::nullopt,
+        ActionDetector::DnsItemAuction{bidder, td::make_refint(td::BigInt256(997259531)), 1796301647}};
+    auto events = ActionDetector::replay_dns_auction_block(mainnet_root, ActionDetector::DnsItemState{}, final_state, {&tx});
+    ASSERT_EQ(1u, events.size());
+    ASSERT_TRUE(!events[0].claim);
+    ASSERT_TRUE(!events[0].release);
+    CHECK(events[0].bid.has_value());
+    ASSERT_EQ(bidder, events[0].bid->bidder);
+    ASSERT_EQ("997259531", events[0].bid->amount->to_dec_string());
+    ASSERT_EQ("deploy", events[0].bid->opens.value());
+    ASSERT_EQ(1796301647u, events[0].bid->auction_end_time.value());
+    ASSERT_TRUE(!events[0].bid->outbid.has_value());
+  }
+
+  // Bid with outbid on testnet
+  {
+    auto item = block::StdAddress::parse("0:52194833F800D7B97ADF22CEC86BFCB822D15C4ADCCD0A7853664F5B902CF069").move_as_ok();
+    auto prev_bidder = block::StdAddress::parse("0:21B82AD03C66C471B14E0CC853092719780F45CAF78990BDA10318A3E3CF621D").move_as_ok();
+    auto bidder = block::StdAddress::parse("0:D6BE03809AC9A3CF3DB7A8CBCFD331E3C75D4967CF5124E2FAB836B537811952").move_as_ok();
+    auto tx = make_dns_auction_tx(item, "Qrzw+hADOxG7IP2bq2kYpEYjiPi3zNhSmHM5Ho0dBQI=", 112720229000003, 1795869899,
+                                  bidder, 1050000000, vm::CellBuilder().finalize(),
+                                  {make_dns_out_msg(prev_bidder, 997212132, 0x557cea20)});
+    ActionDetector::DnsItemState seed{true, std::nullopt,
+        ActionDetector::DnsItemAuction{prev_bidder, td::make_refint(td::BigInt256(997212132)), 1795869950}};
+    ActionDetector::DnsItemState final_state{true, std::nullopt,
+        ActionDetector::DnsItemAuction{bidder, td::make_refint(td::BigInt256(1050000000)), 1795869959}};
+    auto events = ActionDetector::replay_dns_auction_block(testnet_root, seed, final_state, {&tx});
+    ASSERT_EQ(1u, events.size());
+    CHECK(events[0].bid.has_value());
+    ASSERT_EQ(bidder, events[0].bid->bidder);
+    ASSERT_EQ("1050000000", events[0].bid->amount->to_dec_string());
+    ASSERT_TRUE(!events[0].bid->opens.has_value());
+    ASSERT_EQ(1795869959u, events[0].bid->auction_end_time.value());
+    CHECK(events[0].bid->outbid.has_value());
+    ASSERT_EQ(prev_bidder, events[0].bid->outbid->address);
+    ASSERT_EQ("997212132", events[0].bid->outbid->amount->to_dec_string());
+  }
+
+  // Claim
+  {
+    auto item = block::StdAddress::parse("0:88BDC2CC32C2D6D09B71E48CCD77E307825DF39D071F1DEA2AE60C4FD23554DD").move_as_ok();
+    auto winner = block::StdAddress::parse("0:6540EEDC059E667A3F8475C718251D2FF5514348A622838E0AFB2610B85C43F2").move_as_ok();
+    auto tx = make_dns_auction_tx(item, "Ie/VipzBCoEW2fGsNOWrp6drsDTLH1H04w8osgvxOR8=", 64122209000003, 1764419937,
+                                  winner, 15000000, make_op_body(0x4eb1f0f9),
+                                  {make_dns_out_msg(mainnet_root, 4764226242, 0x370fec51)});
+    ActionDetector::DnsItemState seed{true, std::nullopt,
+        ActionDetector::DnsItemAuction{winner, td::make_refint(td::BigInt256(4886683878)), 1736670300}};
+    ActionDetector::DnsItemState final_state{true, winner, std::nullopt};
+    auto events = ActionDetector::replay_dns_auction_block(mainnet_root, seed, final_state, {&tx});
+    ASSERT_EQ(1u, events.size());
+    CHECK(events[0].claim);
+    ASSERT_TRUE(!events[0].release);
+    ASSERT_TRUE(!events[0].bid.has_value());
+  }
+
+  // Release
+  {
+    auto item = block::StdAddress::parse("0:88BDC2CC32C2D6D09B71E48CCD77E307825DF39D071F1DEA2AE60C4FD23554DD").move_as_ok();
+    auto prev_owner = block::StdAddress::parse("0:6540EEDC059E667A3F8475C718251D2FF5514348A622838E0AFB2610B85C43F2").move_as_ok();
+    auto releaser = block::StdAddress::parse("0:0C293593D25DBB037AE4A160D69977ADFBA3ED96BA043661EDD617ACB79E1684").move_as_ok();
+    auto tx = make_dns_auction_tx(item, "t82hC/6tR0Kh/4gis7ejVJrgLYHDUGI9oFwCRTwv98U=", 120073139000040, 1796043101,
+                                  releaser, 1000000000, make_op_body(0x4ed14b65),
+                                  {make_dns_out_msg(prev_owner, 1787570, 0x4ed14b65)});
+    ActionDetector::DnsItemState seed{true, prev_owner, std::nullopt};
+    ActionDetector::DnsItemState final_state{true, std::nullopt,
+        ActionDetector::DnsItemAuction{releaser, td::make_refint(td::BigInt256(1000000000)), 1796647901}};
+    auto events = ActionDetector::replay_dns_auction_block(mainnet_root, seed, final_state, {&tx});
+    ASSERT_EQ(1u, events.size());
+    ASSERT_TRUE(!events[0].claim);
+    CHECK(events[0].release);
+    CHECK(events[0].bid.has_value());
+    ASSERT_EQ(releaser, events[0].bid->bidder);
+    ASSERT_EQ("1000000000", events[0].bid->amount->to_dec_string());
+    ASSERT_EQ("release", events[0].bid->opens.value());
+    ASSERT_EQ(1796647901u, events[0].bid->auction_end_time.value());
+
+  }
+
+  // Forfeit: claim + release + bid in one transaction
+  {
+    auto item = block::StdAddress::parse("0:EBB5B2FAF907A9A9326516F9E471D3172040EA44A58800EB9C4211E3C423CF60").move_as_ok();
+    auto winner = block::StdAddress::parse("0:6540EEDC059E667A3F8475C718251D2FF5514348A622838E0AFB2610B85C43F2").move_as_ok();
+    auto releaser = block::StdAddress::parse("0:0C293593D25DBB037AE4A160D69977ADFBA3ED96BA043661EDD617ACB79E1684").move_as_ok();
+    auto tx = make_dns_auction_tx(item, "Ie/VipzBCoEW2fGsNOWrp6drsDTLH1H04w8osgvxOR8=", 120073139000050, 1796043101,
+                                  releaser, 1000000000, make_op_body(0x4ed14b65),
+                                  {make_dns_out_msg(mainnet_root, 500000000, 0x370fec51)});
+    ActionDetector::DnsItemState seed{true, std::nullopt,
+        ActionDetector::DnsItemAuction{winner, td::make_refint(td::BigInt256(1500000000)), 1764000000}};
+    ActionDetector::DnsItemState final_state{true, std::nullopt,
+        ActionDetector::DnsItemAuction{releaser, td::make_refint(td::BigInt256(1000000000)), 1796647901}};
+    auto events = ActionDetector::replay_dns_auction_block(mainnet_root, seed, final_state, {&tx});
+    ASSERT_EQ(1u, events.size());
+    CHECK(events[0].claim);
+    CHECK(events[0].release);
+    CHECK(events[0].bid.has_value());
+    ASSERT_EQ(releaser, events[0].bid->bidder);
+    ASSERT_EQ("release", events[0].bid->opens.value());
+    ASSERT_EQ(1796647901u, events[0].bid->auction_end_time.value());
+  }
+
+  // Two bids in one block (deploy + op-0 bid, plus get_static_data after)
+  {
+    auto item = block::StdAddress::parse("0:8B98C2771DA12C48E13AFE190639E5CC0E8D2434C84656A1478E47D3C0388F37").move_as_ok();
+    auto bidder1 = block::StdAddress::parse("0:24658F45A9FEEE05ED0D06A0A19C5C665A9465259A6B5EC1ABB7194F4FCC3BCE").move_as_ok();
+    auto bidder2 = block::StdAddress::parse("0:D6BE03809AC9A3CF3DB7A8CBCFD331E3C75D4967CF5124E2FAB836B537811952").move_as_ok();
+    auto tx1 = make_dns_auction_tx(item, "dCQtHoR0VxXvdM4YIdIPI4efEWDiFzcXp7nmLq/YFxc=", 120711163000044, 1796298047,
+                                   mainnet_root, 997259531, make_dns_deploy_body(bidder1, "hooverhning"));
+    auto tx2 = make_dns_auction_tx(item, "Qrzw+hADOxG7IP2bq2kYpEYjiPi3zNhSmHM5Ho0dBQI=", 120711163000046, 1796298047,
+                                   bidder2, 1050000000, vm::CellBuilder().finalize(),
+                                   {make_dns_out_msg(bidder1, 997259531, 0x557cea20)});
+    auto tx3 = make_dns_auction_tx(item, "et41BbL9Ig7tGfDM+kWcNCQPiDzmtW52PZP03+bHYAE=", 120711163000048, 1796298047,
+                                   bidder1, 10000000, make_op_body(0x2fcb26a2));
+    ActionDetector::DnsItemState final_state{true, std::nullopt,
+        ActionDetector::DnsItemAuction{bidder2, td::make_refint(td::BigInt256(1050000000)), 1796301647}};
+    auto events = ActionDetector::replay_dns_auction_block(mainnet_root, ActionDetector::DnsItemState{}, final_state,
+                                                           {&tx1, &tx2, &tx3});
+    ASSERT_EQ(2u, events.size());
+    ASSERT_TRUE(!events[0].bid->auction_end_time.has_value());
+    ASSERT_EQ("deploy", events[0].bid->opens.value());
+    ASSERT_TRUE(!events[1].bid->opens.has_value());
+    ASSERT_EQ(1796301647u, events[1].bid->auction_end_time.value());
+  }
+
+  // Transactions that leave no record
+  {
+    auto item = block::StdAddress::parse("0:52194833F800D7B97ADF22CEC86BFCB822D15C4ADCCD0A7853664F5B902CF069").move_as_ok();
+    auto bidder = block::StdAddress::parse("0:D6BE03809AC9A3CF3DB7A8CBCFD331E3C75D4967CF5124E2FAB836B537811952").move_as_ok();
+    ActionDetector::DnsItemState active_seed{true, std::nullopt,
+        ActionDetector::DnsItemAuction{bidder, td::make_refint(td::BigInt256(1050000000)), 1795869959}};
+
+    auto failed = make_dns_auction_tx(item, "Qrzw+hADOxG7IP2bq2kYpEYjiPi3zNhSmHM5Ho0dBQI=", 112720229000003, 1795869899,
+                                      bidder, 1060000000, vm::CellBuilder().finalize(), {}, false, false, false);
+    auto aborted = make_dns_auction_tx(item, "Qrzw+hADOxG7IP2bq2kYpEYjiPi3zNhSmHM5Ho0dBQI=", 112720229000004, 1795869899,
+                                       bidder, 1060000000, vm::CellBuilder().finalize(), {}, true, true, false);
+    auto bounced = make_dns_auction_tx(item, "Qrzw+hADOxG7IP2bq2kYpEYjiPi3zNhSmHM5Ho0dBQI=", 112720229000005, 1795869899,
+                                       bidder, 1060000000, vm::CellBuilder().finalize(), {}, true, false, true);
+    auto refund = make_dns_auction_tx(item, "dCQtHoR0VxXvdM4YIdIPI4efEWDiFzcXp7nmLq/YFxc=", 112720229000006, 1795869899,
+                                      testnet_root, 1000000000, make_dns_deploy_body(bidder, "example"));
+    auto events = ActionDetector::replay_dns_auction_block(testnet_root, active_seed, active_seed,
+                                                           {&failed, &aborted, &bounced, &refund});
+    ASSERT_EQ(0u, events.size());
+
+    ActionDetector::DnsItemState owned_seed{true, bidder, std::nullopt};
+    auto op0_renew = make_dns_auction_tx(item, "Qrzw+hADOxG7IP2bq2kYpEYjiPi3zNhSmHM5Ho0dBQI=", 112720229000007, 1795869899,
+                                         bidder, 100000000, vm::CellBuilder().finalize());
+    ASSERT_EQ(0u, ActionDetector::replay_dns_auction_block(testnet_root, owned_seed, owned_seed, {&op0_renew}).size());
+  }
 }
 
 

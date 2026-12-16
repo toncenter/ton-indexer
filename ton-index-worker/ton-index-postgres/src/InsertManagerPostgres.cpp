@@ -485,6 +485,7 @@ struct PreparedNftItemRow {
 struct PreparedDnsEntryRow {
   block::StdAddress nft_item_address;
   std::optional<block::StdAddress> nft_item_owner;
+  std::optional<block::StdAddress> real_owner;
   std::string domain;
   std::optional<block::StdAddress> dns_next_resolver;
   std::optional<block::StdAddress> dns_wallet;
@@ -498,6 +499,7 @@ struct PreparedDnsEntryRow {
   bool destroyed;
   std::uint32_t source_mc_seqno;
 
+  // Postgres dns_entries has no real_owner column; real_owner is kvrocks-only.
   PREPARED_ROW_AS_TUPLE(nft_item_address, nft_item_owner, domain, dns_next_resolver, dns_wallet,
                         dns_site_adnl, dns_storage_bag_id, max_bid_address, max_bid_amount,
                         auction_end_time, last_fill_up_time, last_transaction_lt, destroyed);
@@ -835,6 +837,7 @@ struct PreparedBatchPostgres {
   std::vector<PreparedNftItemRow> nft_items;
   std::vector<PreparedDnsEntryRow> dns_entries;
   std::vector<PreparedDnsWalletWriterRow> dns_wallet_writers;
+  std::vector<kvrocks_state::PreparedDnsAuctionEventRow> dns_auction_events;
   std::vector<PreparedGetgemsSaleRow> getgems_nft_sales;
   std::vector<PreparedGetgemsAuctionRow> getgems_nft_auctions;
   std::vector<PreparedMultisigContractRow> multisig_contracts;
@@ -991,6 +994,7 @@ kvrocks_state::StateBatch make_kvrocks_state_batch(const PreparedBatchPostgres& 
     result.dns_entries.push_back({
       .nft_item_address = row.nft_item_address,
       .nft_item_owner = row.nft_item_owner,
+      .real_owner = row.real_owner,
       .domain = row.domain,
       .dns_next_resolver = row.dns_next_resolver,
       .dns_wallet = row.dns_wallet,
@@ -1017,6 +1021,8 @@ kvrocks_state::StateBatch make_kvrocks_state_batch(const PreparedBatchPostgres& 
       .source_mc_seqno = row.source_mc_seqno,
     });
   }
+
+  result.dns_auction_events = batch.dns_auction_events;
 
   result.getgems_nft_sales.reserve(batch.getgems_nft_sales.size());
   for (const auto& row : batch.getgems_nft_sales) {
@@ -1326,6 +1332,7 @@ PreparedDnsEntryRow make_destroyed_dns_entry_row(const DestroyedAccountState& st
   return {
     .nft_item_address = state.address,
     .nft_item_owner = std::nullopt,
+    .real_owner = std::nullopt,
     .domain = "",
     .dns_next_resolver = std::nullopt,
     .dns_wallet = std::nullopt,
@@ -1783,6 +1790,32 @@ void collect_and_prepare_batch_rows(const std::vector<InsertTaskStruct>& insert_
     for (const auto& [_, row_ptr] : ordered_dns_wallet_writers) {
       prepared_batch.dns_wallet_writers.push_back(*row_ptr);
     }
+  }
+
+  {
+    std::unordered_map<td::Bits256, kvrocks_state::PreparedDnsAuctionEventRow> dns_auction_events;
+    for (const auto& task : insert_tasks) {
+      for (const auto& event : task.parsed_block_->get_events<schema::DnsAuctionEvent>()) {
+        dns_auction_events.try_emplace(event.transaction_hash, kvrocks_state::PreparedDnsAuctionEventRow{
+          .tx_hash = event.transaction_hash,
+          .tx_lt = event.transaction_lt,
+          .utime = event.transaction_now,
+          .nft_item_address = event.nft_item_address,
+          .claim = event.claim,
+          .release = event.release,
+          .bid = event.bid,
+          .source_mc_seqno = task.mc_seqno_,
+        });
+      }
+    }
+    prepared_batch.dns_auction_events.reserve(dns_auction_events.size());
+    for (auto& [_, row] : dns_auction_events) {
+      prepared_batch.dns_auction_events.push_back(std::move(row));
+    }
+    std::sort(prepared_batch.dns_auction_events.begin(), prepared_batch.dns_auction_events.end(),
+              [](const auto& a, const auto& b) {
+                return std::tie(a.tx_lt, a.tx_hash) < std::tie(b.tx_lt, b.tx_hash);
+              });
   }
 
   {
@@ -2389,6 +2422,7 @@ void collect_and_prepare_batch_rows(const std::vector<InsertTaskStruct>& insert_
         prepared_batch.dns_entries.push_back(PreparedDnsEntryRow{
           .nft_item_address = nft_item.address,
           .nft_item_owner = nft_item.owner_address,
+          .real_owner = real_owner,
           .domain = nft_item.dns_entry->domain,
           .dns_next_resolver = nft_item.dns_entry->next_resolver,
           .dns_wallet = nft_item.dns_entry->wallet,
@@ -3367,6 +3401,11 @@ void InsertBatchPostgres::insert_kvrocks() {
     writer.write();
     exec_elapsed_millis = script_load_timer.elapsed() * 1e3 + writer.exec_elapsed_millis();
   }
+  // Repair reads kvrocks after this batch's writes so parallel item and sale batches see each other.
+  td::Timer repair_timer;
+  kvrocks_state::repair_nft_real_owners_with_script_reload(*kvrocks_, kvrocks_batch);
+  repair_timer.pause();
+  exec_elapsed_millis += repair_timer.elapsed() * 1e3;
   claim_kvrocks_written_ranges();
   kvrocks_timer.pause();
 

@@ -4,6 +4,7 @@
 #include "DetectorInterfaceAdapter.h"
 #include "JvaultLookup.h"
 #include "LookupKinds.h"
+#include "host/HostDns.h"
 #include "host/HostNftFixedSale.h"
 #include "host/HostNftOffer.h"
 
@@ -186,6 +187,7 @@ Value CelldbTier2Lookup::resolve(const std::string &kind, const block::StdAddres
       });
       break;
     case LookupHandler::JvaultAssets:
+    case LookupHandler::DnsItemState:
       break;
   }
   if (!iface) {
@@ -238,7 +240,43 @@ Value CelldbTier2Lookup::jvault_assets(const block::StdAddress &stake_wallet) {
                        std::move(jvault_asset));
 }
 
+// Reads a state the transaction started from; only states at block boundaries are in the cell DB.
+Value CelldbTier2Lookup::dns_item_state(const std::string &state_hash) {
+  auto r_hash = td::base64_decode(td::Slice(state_hash));
+  if (!state_source_ || r_hash.is_error() || r_hash.ok().size() != 32) {
+    return Value::null();
+  }
+  const std::string key = "dns_item_state" + std::string(1, '\0') + state_hash;
+  auto it = value_memo_.find(key);
+  if (it != value_memo_.end()) {
+    stats_.memo_hits++;
+    return it->second;
+  }
+  stats_.fetched++;
+  td::Bits256 hash;
+  hash.as_slice().copy_from(r_hash.ok());
+  Value v;
+  try {
+    auto r_state = state_source_(hash);
+    if (r_state.is_ok()) {
+      auto r_item = parse_dns_item(r_state.ok().data);
+      if (r_item.is_ok()) v = r_item.move_as_ok();
+    }
+  } catch (const std::bad_alloc &) {
+    throw;
+  } catch (...) {
+    LOG(WARNING) << "Tier-2 state lookup failed: state_hash=" << state_hash
+                 << " status=exception: " << exception_message(std::current_exception());
+  }
+  value_memo_.emplace(key, v);
+  return v;
+}
+
 Value CelldbTier2Lookup::fetch(const std::string &kind, const std::vector<Value> &args) {
+  const LookupKind *row = lookup_kind(kind);
+  if (row != nullptr && row->handler == LookupHandler::DnsItemState) {
+    return args.size() == 1 && args[0].t == VType::Str ? dns_item_state(args[0].str) : Value::null();
+  }
   if (shard_states_ == nullptr || shard_states_->empty()) {
     return Value::null();
   }
