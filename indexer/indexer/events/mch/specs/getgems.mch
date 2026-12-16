@@ -10,6 +10,7 @@ matcher getgems_nft_purchase {
     }
 
     # The sibling payout takes precedence when both payout forms match.
+    reject when nft.failed
     require seller_payout = sib_payout ?? payout
     out {
         nft_address:              nft.data.nft.address

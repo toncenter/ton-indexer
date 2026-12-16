@@ -1,0 +1,322 @@
+# stonfi-v2-swaps / Stonfi v2 provide liquidity to two pools in one message
+# trace: 1WHD7-G2i0XjbI2dCyx-YJS8NYKxXK32HGEh6haDCmM=
+actions:
+  - type: contract_deploy
+    anchor: contract_deploy#178d4519@121613015000026
+    id: wC0wYmAvW3sOpg4pzeJK077r2cnkgrO1800V5jvd5aY=
+    success: true
+    source: 0:30ACF056322408FB4BA7873A18423FC2783D05FAAAEE1B0439A08C00DBAC3711
+    source_secondary: null
+    destination: 0:3F878BBE7D650A114C9A5AB9CBA06EF1D43ED0E1A4487D19A316CC68E030B6E2
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 498645931
+    opcode: 0x178d4519
+    tx_hashes:
+      - S9IgsNsq3djbWXhWWzKerNqMNYUza9ZyiC5PQcrNxvY=
+      - p1plTD0RjmoxbPHtlOqVXeWtPJYv7ENVsoYn2wlRs8c=
+    accounts:
+      - 0:30ACF056322408FB4BA7873A18423FC2783D05FAAAEE1B0439A08C00DBAC3711
+      - 0:3F878BBE7D650A114C9A5AB9CBA06EF1D43ED0E1A4487D19A316CC68E030B6E2
+    start_lt: 121613015000026
+    end_lt: 121613015000027
+    start_utime: 1796658423
+    end_utime: 1796658423
+    mc_seqno_end: 110306068
+  - type: contract_deploy
+    anchor: contract_deploy#178d4519@121613015000028
+    id: ovCuYAGdOzSQPM+Mbjv9MCYwANedKwd9Ped+UNcI118=
+    success: true
+    source: 0:30ACF056322408FB4BA7873A18423FC2783D05FAAAEE1B0439A08C00DBAC3711
+    source_secondary: null
+    destination: 0:0823A1B7D41FC5F2F5E91EAFAC10352D2AB51B8981F8B0BEAFB9327BC8850A5A
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 498645931
+    opcode: 0x178d4519
+    tx_hashes:
+      - saDoA5TX01ppVMh+U+kvB1rqeUNzhprTWmwPXhxd/l8=
+      - JU/KZJjGOKsz3dzi/J3uJIyWt5xkQrH3+f7+kmQDipI=
+    accounts:
+      - 0:0823A1B7D41FC5F2F5E91EAFAC10352D2AB51B8981F8B0BEAFB9327BC8850A5A
+      - 0:30ACF056322408FB4BA7873A18423FC2783D05FAAAEE1B0439A08C00DBAC3711
+    start_lt: 121613015000028
+    end_lt: 121613015000029
+    start_utime: 1796658423
+    end_utime: 1796658423
+    mc_seqno_end: 110306068
+  - type: contract_deploy
+    anchor: contract_deploy#178d4519@121613015000036
+    id: tDH4XvIP0aVKCtKNPTHvX4qF9uFD0iymugdjvUY+ke4=
+    success: true
+    source: 0:78091A18B2F12AB2D59CB50D025060D4B041C0107CB1674CC640D6BA6208C8A2
+    source_secondary: null
+    destination: 0:AE36FBB47BF3961FC81BAF5ED8E17F1AEC77D782CA388AA0368782200134C1FE
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 346077191
+    opcode: 0x178d4519
+    tx_hashes:
+      - J5udYXWDK6ZFSli34XT50dFAkfdNv0AtCAkx/zfKQ0s=
+      - YVivssvJ/rgrYA56O/FCE4QRtv6ShNZPdXErtQUCSZs=
+    accounts:
+      - 0:78091A18B2F12AB2D59CB50D025060D4B041C0107CB1674CC640D6BA6208C8A2
+      - 0:AE36FBB47BF3961FC81BAF5ED8E17F1AEC77D782CA388AA0368782200134C1FE
+    start_lt: 121613015000036
+    end_lt: 121613015000037
+    start_utime: 1796658423
+    end_utime: 1796658423
+    mc_seqno_end: 110306068
+  - type: contract_deploy
+    anchor: contract_deploy#178d4519@121613015000039
+    id: jyBvei6NqLxfFsjx2TISoXBwNEIBqP7/T0zMlIFk3vk=
+    success: true
+    source: 0:630474C256099B8DE0323FD49F506FD036257BD93DCC93B5349E8AB71B110D02
+    source_secondary: null
+    destination: 0:E9142E14B67306459D2F4DE85B45AC3E0884C8D566CD1D103B23927DFAC15AD5
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 346083924
+    opcode: 0x178d4519
+    tx_hashes:
+      - I53+sTmPu+DxKKap942nh6T1pA1olBPiH3dIk9KC5S8=
+      - PdwUPWcpTuuwkk0+9Ub/nck0SX8QeqmU4ELSk4jnwt8=
+    accounts:
+      - 0:630474C256099B8DE0323FD49F506FD036257BD93DCC93B5349E8AB71B110D02
+      - 0:E9142E14B67306459D2F4DE85B45AC3E0884C8D566CD1D103B23927DFAC15AD5
+    start_lt: 121613015000039
+    end_lt: 121613015000040
+    start_utime: 1796658423
+    end_utime: 1796658423
+    mc_seqno_end: 110306068
+  - type: contract_deploy
+    anchor: contract_deploy#37c096df@121613015000027
+    id: DeSrYRu7dXJNJXJmhOy48WL3xzB9OAtY5N7nW/xXF2Q=
+    success: true
+    source: 0:F1FBE8D453D3D4B4796D3D8657EF0773222D123D8DCA67C9EF3ACD2266F40977
+    source_secondary: null
+    destination: 0:78091A18B2F12AB2D59CB50D025060D4B041C0107CB1674CC640D6BA6208C8A2
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 447756994
+    opcode: 0x37c096df
+    tx_hashes:
+      - qgyKdv4biko2GmFY9Z93OsXJsljqY8yxBr/+cmPPssE=
+      - 0/PcZR0t1XluViurIDAgL08Zx0TsMEc5eZ40QghXnVc=
+    accounts:
+      - 0:78091A18B2F12AB2D59CB50D025060D4B041C0107CB1674CC640D6BA6208C8A2
+      - 0:F1FBE8D453D3D4B4796D3D8657EF0773222D123D8DCA67C9EF3ACD2266F40977
+    start_lt: 121613015000027
+    end_lt: 121613015000028
+    start_utime: 1796658423
+    end_utime: 1796658423
+    mc_seqno_end: 110306068
+  - type: contract_deploy
+    anchor: contract_deploy#37c096df@121613015000031
+    id: ZlHRQMEIZiXDEk6+qpQ1L5R3sxHPKQCHqkXgccD5Ho0=
+    success: true
+    source: 0:C03F27BB1C03C0025E165E9CF98CE09D85FD87F61F50924CD143EE8AE6EB22B9
+    source_secondary: null
+    destination: 0:630474C256099B8DE0323FD49F506FD036257BD93DCC93B5349E8AB71B110D02
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 348460727
+    opcode: 0x37c096df
+    tx_hashes:
+      - EJXEfxBhKup5BtzUeNeM5UCqW/zwxt4ZHrNUSOyRrwE=
+      - lMm2hhZNvZHwi5NR8MoSMikzyQ74jzIjCEok62AVWjc=
+    accounts:
+      - 0:630474C256099B8DE0323FD49F506FD036257BD93DCC93B5349E8AB71B110D02
+      - 0:C03F27BB1C03C0025E165E9CF98CE09D85FD87F61F50924CD143EE8AE6EB22B9
+    start_lt: 121613015000031
+    end_lt: 121613015000032
+    start_utime: 1796658423
+    end_utime: 1796658423
+    mc_seqno_end: 110306068
+  - type: contract_deploy
+    anchor: contract_deploy#50c6a654@121613015000029
+    id: vN1I801o1wm7f1W7i8PUR21yx9KcjVHOLT/Q/JGQgT4=
+    success: true
+    source: 0:78091A18B2F12AB2D59CB50D025060D4B041C0107CB1674CC640D6BA6208C8A2
+    source_secondary: null
+    destination: 0:14979E7CFB381783E95187C0975111C946D68D569D0191E59DCC52CB16505976
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 436603458
+    opcode: 0x50c6a654
+    tx_hashes:
+      - 0/PcZR0t1XluViurIDAgL08Zx0TsMEc5eZ40QghXnVc=
+      - pBHaVfnshYpO6SaEy1IDsLcJWhnAzaEAClzxqZgaDnI=
+    accounts:
+      - 0:14979E7CFB381783E95187C0975111C946D68D569D0191E59DCC52CB16505976
+      - 0:78091A18B2F12AB2D59CB50D025060D4B041C0107CB1674CC640D6BA6208C8A2
+    start_lt: 121613015000029
+    end_lt: 121613015000030
+    start_utime: 1796658423
+    end_utime: 1796658423
+    mc_seqno_end: 110306068
+  - type: contract_deploy
+    anchor: contract_deploy#50c6a654@121613015000033
+    id: pMwP1T4AM3LLllOjhxp/X5BnSjFhRN+zfzedXWRSOAE=
+    success: true
+    source: 0:630474C256099B8DE0323FD49F506FD036257BD93DCC93B5349E8AB71B110D02
+    source_secondary: null
+    destination: 0:E2FA26DD434E404E52D52B7EF51E2E57B38BC024F0B0CC6D57215EE0CFAAC373
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 337307725
+    opcode: 0x50c6a654
+    tx_hashes:
+      - lMm2hhZNvZHwi5NR8MoSMikzyQ74jzIjCEok62AVWjc=
+      - wSdxemwuOgSZg4MZmrLhpd0xi8p7wKIMM1YPNGgj+mE=
+    accounts:
+      - 0:630474C256099B8DE0323FD49F506FD036257BD93DCC93B5349E8AB71B110D02
+      - 0:E2FA26DD434E404E52D52B7EF51E2E57B38BC024F0B0CC6D57215EE0CFAAC373
+    start_lt: 121613015000033
+    end_lt: 121613015000034
+    start_utime: 1796658423
+    end_utime: 1796658423
+    mc_seqno_end: 110306068
+  - type: dex_deposit_liquidity
+    matcher: stonfi_v2_provide_partial
+    anchor: dex_deposit_liquidity@121613015000023
+    id: 6FIRmwpGyMaOW5IMF/0ITXSXhp9HGYJCIEAS90pYLrg=
+    success: true
+    source: 0:96D099C4DF096F5821D2B7DD740FD5B5E4A027156229C821C2B6BA1A7B94F658
+    source_secondary: null
+    destination: 0:78091A18B2F12AB2D59CB50D025060D4B041C0107CB1674CC640D6BA6208C8A2
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: null
+    opcode: null
+    data:
+      legs:
+        - amount: 75000000000
+        - amount: 75000000000
+          asset: 0:D469871794E3F1BE1B3AB23E283F41201BF95B4513AD9FC5516AA48E2446B883
+          user_jetton_wallet: 0:30ACF056322408FB4BA7873A18423FC2783D05FAAAEE1B0439A08C00DBAC3711
+      protocol: stonfi_v2
+      tokens_minted: 74999998999
+    tx_hashes:
+      - S7yXV+auxmKWYd7+c6UrapiMKqJhusO0dvFq73Bx9+4=
+      - 0/PcZR0t1XluViurIDAgL08Zx0TsMEc5eZ40QghXnVc=
+      - 1g+y3Ae+kmgSkUfBL3/E8MRdhbRyNDnsQ3CX3SuTgrE=
+      - BJDjrQeLq67F20yPhy3RPXLUvS7GCtj1y5vwO/2e0t8=
+      - DFo7wYcsd19eDEbAz60A+O8hX1SkjPeHI9DNhGZ+Cis=
+      - J5udYXWDK6ZFSli34XT50dFAkfdNv0AtCAkx/zfKQ0s=
+      - S41PTPW1t9iLTHYDvFBEC1ra4UO698K50TxeK2TdxlE=
+      - S9IgsNsq3djbWXhWWzKerNqMNYUza9ZyiC5PQcrNxvY=
+      - YVivssvJ/rgrYA56O/FCE4QRtv6ShNZPdXErtQUCSZs=
+      - p1plTD0RjmoxbPHtlOqVXeWtPJYv7ENVsoYn2wlRs8c=
+      - pBHaVfnshYpO6SaEy1IDsLcJWhnAzaEAClzxqZgaDnI=
+      - qgyKdv4biko2GmFY9Z93OsXJsljqY8yxBr/+cmPPssE=
+      - wFwNM44D6ihbxADlSHeB9CNvSHfar6uDKlT+r/8O1ew=
+      - wGEPCrwufo6L4B6OvGufA5x+6PdBuhac72PTZDp4wZ4=
+    accounts:
+      - 0:14979E7CFB381783E95187C0975111C946D68D569D0191E59DCC52CB16505976
+      - 0:30ACF056322408FB4BA7873A18423FC2783D05FAAAEE1B0439A08C00DBAC3711
+      - 0:3F878BBE7D650A114C9A5AB9CBA06EF1D43ED0E1A4487D19A316CC68E030B6E2
+      - 0:78091A18B2F12AB2D59CB50D025060D4B041C0107CB1674CC640D6BA6208C8A2
+      - 0:96D099C4DF096F5821D2B7DD740FD5B5E4A027156229C821C2B6BA1A7B94F658
+      - 0:AE36FBB47BF3961FC81BAF5ED8E17F1AEC77D782CA388AA0368782200134C1FE
+      - 0:F03B20E57B01B0F0C91E5E067FA0E98F4C8849225689C212667F87DF20F2AFFB
+      - 0:F1FBE8D453D3D4B4796D3D8657EF0773222D123D8DCA67C9EF3ACD2266F40977
+    start_lt: 121613015000023
+    end_lt: 121613015000039
+    start_utime: 1796658423
+    end_utime: 1796658423
+    mc_seqno_end: 110306068
+  - type: dex_deposit_liquidity
+    matcher: stonfi_v2_provide_final
+    anchor: dex_deposit_liquidity@121613015000025
+    id: dlfMtGAmlssgXiupxdqQ6/oVn+0GBqzZRYoZ1qHa1lc=
+    success: true
+    source: 0:96D099C4DF096F5821D2B7DD740FD5B5E4A027156229C821C2B6BA1A7B94F658
+    source_secondary: null
+    destination: 0:630474C256099B8DE0323FD49F506FD036257BD93DCC93B5349E8AB71B110D02
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: null
+    opcode: null
+    data:
+      legs:
+        - amount: 225029969048
+          asset: 0:D469871794E3F1BE1B3AB23E283F41201BF95B4513AD9FC5516AA48E2446B883
+          user_jetton_wallet: 0:30ACF056322408FB4BA7873A18423FC2783D05FAAAEE1B0439A08C00DBAC3711
+        - amount: 178000000
+          asset: 0:B113A994B5024A16719F69139328EB759596C38A25F59028B146FECDC3621DFE
+          user_jetton_wallet: 0:D4E01A304A2ED7E55FF01BC6D0EE3168582C3CE3924B752CE9C20193400009D7
+      protocol: stonfi_v2
+      tokens_minted: 6328927383
+    tx_hashes:
+      - fB8flBPYI6ND9EqsG+n08ea2V4H6i3lbfJm6nyTyYBA=
+      - 3hq642tqVUkFpTvk0P8nf97oV/Ijoqgd4NUmG15xERA=
+      - EJXEfxBhKup5BtzUeNeM5UCqW/zwxt4ZHrNUSOyRrwE=
+      - H1Jh0o5eMv4cNs+NYCFE7UzehwnTlaznZG8VLoEjxF4=
+      - I53+sTmPu+DxKKap942nh6T1pA1olBPiH3dIk9KC5S8=
+      - ILe7Bwrv5XTwhc0XuQZFHS1aj6x8aHRxcGMXn3F9KJw=
+      - JU/KZJjGOKsz3dzi/J3uJIyWt5xkQrH3+f7+kmQDipI=
+      - PdwUPWcpTuuwkk0+9Ub/nck0SX8QeqmU4ELSk4jnwt8=
+      - QzlX6BDQChi+NfWskGS6nTxq2QEixM6N3QzJ8/7Juuc=
+      - TIDNCSehR7ioc96Heyf5j0Atr2eNwmBK27HTkNnOcBw=
+      - dH7X3nHq/CpLxADuUzGo9NjUCtjSFEs04cQlApDF0hw=
+      - lMm2hhZNvZHwi5NR8MoSMikzyQ74jzIjCEok62AVWjc=
+      - saDoA5TX01ppVMh+U+kvB1rqeUNzhprTWmwPXhxd/l8=
+      - taQJ52h+GZZj2DawrX5fhd+ERE+t0q/niMSCmNKU7eY=
+      - w3KyFEJvkiFjL0S7F5vH/WkcqHrN6hXeAb/wsxfN7Os=
+      - wSdxemwuOgSZg4MZmrLhpd0xi8p7wKIMM1YPNGgj+mE=
+    accounts:
+      - 0:0823A1B7D41FC5F2F5E91EAFAC10352D2AB51B8981F8B0BEAFB9327BC8850A5A
+      - 0:30ACF056322408FB4BA7873A18423FC2783D05FAAAEE1B0439A08C00DBAC3711
+      - 0:630474C256099B8DE0323FD49F506FD036257BD93DCC93B5349E8AB71B110D02
+      - 0:96D099C4DF096F5821D2B7DD740FD5B5E4A027156229C821C2B6BA1A7B94F658
+      - 0:C03F27BB1C03C0025E165E9CF98CE09D85FD87F61F50924CD143EE8AE6EB22B9
+      - 0:C11667330E48C47CA9C02B7E976F3259A9B77B0C418AED1989955731C6946027
+      - 0:D4E01A304A2ED7E55FF01BC6D0EE3168582C3CE3924B752CE9C20193400009D7
+      - 0:E2FA26DD434E404E52D52B7EF51E2E57B38BC024F0B0CC6D57215EE0CFAAC373
+      - 0:E9142E14B67306459D2F4DE85B45AC3E0884C8D566CD1D103B23927DFAC15AD5
+    start_lt: 121613015000025
+    end_lt: 121613015000042
+    start_utime: 1796658423
+    end_utime: 1796658423
+    mc_seqno_end: 110306068
