@@ -4,7 +4,7 @@
 #include "td/actor/coro.h"
 
 // The progress row is only updated after history commits. No batch holds
-// its lock and no classification marker can advance or stall the frontier.
+// its lock. With MCH enabled the same frontier covers actions.
 class ProgressTracker final : public td::actor::Actor {
  public:
   explicit ProgressTracker(std::string dsn) : dsn_(std::move(dsn)) {}

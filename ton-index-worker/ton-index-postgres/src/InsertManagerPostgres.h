@@ -36,7 +36,7 @@ private:
   std::optional<ArchiveRange> archive_;
   std::vector<td::actor::ActorOwn<HistoryWriter>> idle_writers_;
   td::actor::Task<td::Unit> write_batch(std::vector<InsertTaskStruct> tasks, td::Promise<InsertResult> done);
-  bool collect_gramstat_;
+  bool collect_gramstat_, classifier_;
   std::shared_ptr<FailoverBaseline> failover_baseline_;
 
   td::actor::ActorOwn<LeaderLease> lease_;
@@ -50,9 +50,9 @@ private:
 public:
   InsertManagerPostgres(Credential credential, PartitionManagerConfig partitions, storage::Bodies bodies,
                         std::optional<ArchiveRange> archive, std::shared_ptr<FailoverBaseline> baseline,
-                        bool gramstat)
+                        bool gramstat, bool classifier)
       : credential_(std::move(credential)), partition_config_(partitions), bodies_(bodies), archive_(archive),
-        collect_gramstat_(gramstat), failover_baseline_(std::move(baseline)) {}
+        collect_gramstat_(gramstat), classifier_(classifier), failover_baseline_(std::move(baseline)) {}
 
   void start_up() override;
 

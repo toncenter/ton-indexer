@@ -13,24 +13,32 @@ def exercise(binary, env, psql):
         return subprocess.check_output([psql, "-XAtq", "-v", "ON_ERROR_STOP=1", "-c", query],
                                        env=env, text=True).strip()
 
-    # The sequence survives rollback. Both failed COPYs must release the
-    # transaction and roll back all earlier tables before the next attempt.
+    # Failed input and even an error after successful history/action inserts
+    # must leave the entire sparse batch absent, including the empty block.
+    sql("ALTER TABLE action_accounts ADD CONSTRAINT reject_all CHECK (false)")
+    for mode, message in [("incomplete", "skipped_incomplete"), ("missing", "Missing block classification"),
+                          ("omitted", "Missing trace classification"), ("no-rescue", "No actions or unknown"),
+                          ("rejected", "Cannot persist actions")]:
+        proc = subprocess.run([binary, mode], env=env, text=True, cwd=env["PGHOST"],
+                              capture_output=True, timeout=20)
+        assert proc.returncode and message in proc.stderr, proc.stderr
+        for table in ("blocks", "traces", "actions", "action_accounts", "_classifier_failed_traces"):
+            assert sql(f"SELECT count(*) FROM {table}") == "0", (mode, table)
+    # pg_current_xact_id() reports the top-level xid even inside a savepoint.
     sql("""
+        ALTER TABLE action_accounts DROP CONSTRAINT reject_all;
         ALTER TABLE actions ADD CONSTRAINT test_reject CHECK (type <> 'reject');
-        -- A pending row must share the history xid. The completion marker
-        -- must observe both committed history and a different xid.
         CREATE FUNCTION check_xid() RETURNS trigger LANGUAGE plpgsql AS $$
         DECLARE history_xid xid;
         BEGIN
-          SELECT xmin INTO STRICT history_xid FROM blocks WHERE workchain=-1 AND seqno=NEW.mc_seqno;
-          IF (history_xid = pg_current_xact_id()::xid) <> (TG_TABLE_NAME = '_classifier_block_issues') THEN
+          SELECT xmin INTO STRICT history_xid FROM blocks WHERE workchain=-1 AND seqno=NEW.trace_mc_seqno_end;
+          IF history_xid <> pg_current_xact_id()::xid THEN
             RAISE EXCEPTION 'wrong transaction for %', TG_TABLE_NAME;
           END IF;
           RETURN NEW;
         END $$;
-        CREATE TRIGGER pending BEFORE INSERT ON _classifier_block_issues FOR EACH ROW
-          WHEN (NEW.reason = 'live_write_pending') EXECUTE FUNCTION check_xid();
-        CREATE TRIGGER marker BEFORE INSERT ON _blocks_classified FOR EACH ROW EXECUTE FUNCTION check_xid();
+        CREATE TRIGGER check_xid BEFORE INSERT ON actions FOR EACH ROW EXECUTE FUNCTION check_xid();
+        CREATE TRIGGER check_xid BEFORE INSERT ON action_accounts FOR EACH ROW EXECUTE FUNCTION check_xid();
         CREATE SEQUENCE attempts;
         CREATE FUNCTION fail_twice() RETURNS trigger LANGUAGE plpgsql AS $$
         DECLARE attempt bigint := nextval('attempts');
@@ -41,10 +49,8 @@ def exercise(binary, env, psql):
         END $$;
         CREATE TRIGGER fail_twice BEFORE INSERT ON messages FOR EACH STATEMENT EXECUTE FUNCTION fail_twice();
     """)
-    # Lose the replies to both the history and the classifier commits.
-    asyncio.run(fault(binary, env, "lost-commit", drop_count=2))
-    assert sql("SELECT array_agg(mc_seqno ORDER BY mc_seqno) FROM _blocks_classified") == "{5,9,10}"
-    assert sql("SELECT mc_seqno,reason FROM _classifier_block_issues") == "11|skipped_incomplete"
+    # Lose the reply to the only COMMIT of the sparse batch.
+    asyncio.run(fault(binary, env, "lost-commit"))
     assert sql("SELECT count(*) FROM _classifier_failed_traces") == "1"
     assert sql("SELECT array_agg(type ORDER BY end_lt) FROM actions") == "{unknown,valid,unknown}"
     assert sql("SELECT count(*) FROM action_accounts WHERE trace_end_utime=4294967295") == "3"
@@ -75,6 +81,12 @@ def exercise(binary, env, psql):
         "11|" + b"escaped\\text\t\n\r".hex() + "|" + str(coins))
     assert sql("SELECT total_weight FROM validator_cycles") == str(uint64)
     assert sql("SELECT unfreeze_utime,total_stake,bonuses FROM validator_round_results") == f"{stamp}|{coins}|{coins}"
+    # A reclassified action need not have the original identity. Replaying
+    # history must not add back the original or duplicate failure records.
+    sql("DELETE FROM action_accounts WHERE action_end_lt=91; DELETE FROM actions WHERE end_lt=91")
+    subprocess.run([binary, "replay"], env=env, timeout=20, check=True)
+    assert sql("SELECT count(*) FROM actions WHERE end_lt=91") == "0"
+    assert sql("SELECT count(*) FROM _classifier_failed_traces") == "1"
     print("archive transaction recovery, snapshots, events and PQ OK")
 
 

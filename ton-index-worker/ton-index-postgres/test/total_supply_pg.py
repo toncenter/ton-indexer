@@ -113,7 +113,9 @@ def main():
                 assert sql("SELECT to_regclass('latest_account_states') IS NOT NULL", db) == (
                     "t" if role == "standalone" else "f")
                 assert sql("SELECT to_regclass('account_states') "
-                           "IS NULL AND to_regclass('_classifier_progress') IS NULL", db) == "t"
+                           "IS NULL AND to_regclass('_classifier_progress') IS NULL "
+                           "AND to_regclass('_blocks_classified') IS NULL "
+                           "AND to_regclass('_classifier_block_issues') IS NULL", db) == "t"
                 assert sql("SELECT count(*) FROM information_schema.columns WHERE table_name='actions'", db) == "30"
                 assert sql("SELECT is_nullable FROM information_schema.columns WHERE table_name='actions' "
                            "AND column_name='payload'", db) == "NO"

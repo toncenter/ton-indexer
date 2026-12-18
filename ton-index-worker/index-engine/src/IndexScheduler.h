@@ -69,7 +69,6 @@ private:
   std::vector<td::Bits256> warmup_seeds_;
   std::vector<td::Bits256> warmup_pending_ids_;
   std::uint64_t restore_failures_{0};
-  std::uint64_t worker_errors_{0};
   std::optional<mch::TracePayloadBuffer> payload_buffer_;
   std::map<mch::TraceOutcome, std::uint64_t> classify_outcomes_;
   mch::ClassifyStats classify_stats_;
@@ -172,7 +171,7 @@ private:
   void collect_token_history(std::uint32_t mc_seqno);
   void drain_classify_queue();
   void classify_seqno(std::uint32_t mc_seqno);
-  void seqno_trace_classified(std::uint32_t mc_seqno, schema::Trace original, td::Result<mch::TraceClassificationResult> result,
+  void seqno_trace_classified(std::uint32_t mc_seqno, td::Result<mch::TraceClassificationResult> result,
                               td::Promise<td::Unit> promise);
   void seqno_classified(std::uint32_t mc_seqno, td::Result<td::Unit> result);
   void abort_classification(std::uint32_t mc_seqno, td::Status error);
@@ -200,8 +199,7 @@ private:
   void process_resume_seqno(td::Result<InsertManagerInterface::ResumeState> R);
   void process_replay_resume(InsertManagerInterface::ResumeState resume, td::Result<ton::BlockSeqno> oldest);
   void process_replay_snapshot(std::uint32_t next_seqno, std::uint32_t pg_next_seqno,
-                               std::uint32_t oldest_available, td::Result<PendingSummary> summary,
-                               std::optional<std::pair<std::uint32_t, std::uint32_t>> fallback_frontiers = std::nullopt);
+                               std::uint32_t oldest_available, td::Result<PendingSummary> summary);
   void process_archive_existing_seqnos(td::Result<std::vector<std::uint32_t>> R);
   void start_from_seqno(ton::BlockSeqno seqno, bool reset_trace_assembler);
   void got_newest_mc_seqno(std::uint32_t newest_mc_seqno);

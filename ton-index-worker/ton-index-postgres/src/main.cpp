@@ -504,7 +504,7 @@ int main(int argc, char *argv[]) {
   });
   
   // in-process classification
-  p.add_option('\0', "enable-classifier", "Classify completed traces in-process and write actions in a post-commit classification transaction", [&]() {
+  p.add_option('\0', "enable-classifier", "Classify completed traces in-process and write actions in the history transaction", [&]() {
     enable_classifier = true;
   });
   auto mch_uint_option = [&](td::Slice name, td::Slice help, auto setter) {
@@ -743,7 +743,7 @@ int main(int argc, char *argv[]) {
   td::actor::Scheduler scheduler({td::actor::Scheduler::NodeInfo{threads, io_workers}});
   if (!mch_task_mode) scheduler.run_in_context([&] {
     insert_manager_ = td::actor::create_actor<InsertManagerPostgres>(
-        "insertmanager", credential, partition_config, layout.bodies, archive, failover_baseline, gramstat);
+        "insertmanager", credential, partition_config, layout.bodies, archive, failover_baseline, gramstat, enable_classifier);
   });
   scheduler.run_in_context([&] { parse_manager_ = td::actor::create_actor<ParseManager>("parsemanager"); });
   scheduler.run_in_context([&] {

@@ -21,8 +21,8 @@ def run_suite(env, binary, migrate, worker, psql):
     def sql(query, db="postgres"):
         return run(psql, "-XqAt", "-v", "ON_ERROR_STOP=1", "-c", query, db=db)
 
-    def init(mch=True, error=None):
-        run(psql, "-Xq", "-v", "first=101", "-v", "last=104", "-v", f"mch={mch}",
+    def init(error=None):
+        run(psql, "-Xq", "-v", "first=101", "-v", "last=104", "-v",
             "-f", Path(__file__).resolve().parents[1] / "init-archive-progress.sql", error=error)
 
     for role in ("cold", "hot", "standalone", "state"):
@@ -55,19 +55,12 @@ def run_suite(env, binary, migrate, worker, psql):
     progress = "SELECT finalized_mc_seqno FROM _ton_indexer_progress"
     insert = "INSERT INTO blocks(workchain,shard,seqno,mc_block_seqno) "
     sql(insert + "VALUES (-1,1,101,101),(-1,1,103,103),(-1,1,104,104),(0,1,102,102)")
-    init(False, "Missing masterchain")
+    init("Missing masterchain")
     sql(insert + "VALUES (-1,1,102,102)")
-    init(True, "Incomplete classification")
-    sql("INSERT INTO _blocks_classified SELECT generate_series(101,104); "
-        "INSERT INTO _classifier_block_issues(mc_seqno,reason) VALUES(102,'live_write_pending')")
-    init(True, "Incomplete classification")
     assert not sql(progress)
-    sql("DELETE FROM _classifier_block_issues")
     init()
     assert sql(progress) == "104"
-    init(False, "already initialized")
-    sql("TRUNCATE _blocks_classified, _ton_indexer_progress")
-    init(False)
+    init("already initialized")
 
     sql("UPDATE _ton_indexer_progress SET finalized_mc_seqno=100; "
         "DELETE FROM blocks WHERE workchain=-1 AND seqno=102; "
@@ -126,13 +119,13 @@ def run_suite(env, binary, migrate, worker, psql):
     sql("INSERT INTO _ton_indexer_progress(id,finalized_mc_seqno) VALUES(1,99); "
         "CREATE FUNCTION slow_mch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
         "PERFORM pg_sleep(22); RETURN NEW; END $$; CREATE TRIGGER slow_mch "
-        "BEFORE INSERT ON _blocks_classified FOR EACH ROW WHEN (NEW.mc_seqno=100) EXECUTE FUNCTION slow_mch()",
+        "BEFORE INSERT ON actions FOR EACH ROW WHEN (NEW.trace_mc_seqno_end=100) EXECUTE FUNCTION slow_mch()",
         "election")
     restart = "Postgres leader or resume frontier changed"
     run(binary, "handoff", db="election", error=restart, timeout=75)
     assert sql(progress, "election") == "101"
     assert sql("SELECT leader_worker_id FROM _ton_indexer_leader", "election") == "second"
-    assert sql("SELECT array_agg(mc_seqno ORDER BY mc_seqno) FROM _blocks_classified", "election") == "{100,101}"
+    assert sql("SELECT array_agg(trace_mc_seqno_end ORDER BY trace_mc_seqno_end) FROM actions", "election") == "{100,101}"
     # Reject an outdated prepared batch both after F advances and between
     # the raw COMMIT of its successor and the progress notification.
     run(binary, "stale-frontier", db="election", error=restart)
@@ -140,14 +133,15 @@ def run_suite(env, binary, migrate, worker, psql):
     run(binary, "stale-frontier", db="election", error=restart)
     assert sql("SELECT leader_worker_id FROM _ton_indexer_leader", "election") == "second"
 
-    # Verify the history COMMIT fence, both body layouts, and notification
-    # even when classification is incomplete for an earlier block.
+    # Verify the shared COMMIT fence, both body layouts and notification.
     for role in ("cold", "hot", "standalone"):
         sql("INSERT INTO _ton_indexer_progress(id,finalized_mc_seqno) VALUES(1,10)", role)
         if role == "cold":
             run(binary, "fenced", db=role, error="Lost leadership before history COMMIT")
             assert sql("SELECT count(*) FROM blocks", role) == "0"
-            assert sql("SELECT count(*) FROM _classifier_block_issues", role) == "0"
+            assert sql("SELECT count(*) FROM actions", role) == "0"
+            assert sql("SELECT count(*) FROM action_accounts", role) == "0"
+            assert sql(progress, role) == "10"
             sql("UPDATE _ton_indexer_leader SET last_heartbeat=now()-interval '1 minute'", role)
             # Kill a writer after the actual COMMIT and before the tracker
             # can publish it.
@@ -166,6 +160,8 @@ def run_suite(env, binary, migrate, worker, psql):
                         raise AssertionError("Writer notification missing")
                     assert sql(progress, role) == "10"
                     assert sql("SELECT count(*) FROM blocks", role) == "2"
+                    assert sql("SELECT count(*) FROM actions", role) == "1"
+                    assert sql("SELECT count(*) FROM action_accounts", role) == "1"
                 finally:
                     proc.kill()
                     proc.wait(timeout=5)
@@ -176,7 +172,7 @@ def run_suite(env, binary, migrate, worker, psql):
         else:
             run(binary, role, db=role)
         assert sql(progress, role) == "12"
-        assert sql("SELECT mc_seqno FROM _blocks_classified", role) == "12"
+        assert sql("SELECT trace_mc_seqno_end FROM actions", role) == "12"
         if role == "hot":
             assert sql("SELECT count(*),count(DISTINCT hash) FROM message_contents_hot", role) == "4|2"
         else:

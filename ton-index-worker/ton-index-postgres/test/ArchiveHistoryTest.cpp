@@ -85,7 +85,7 @@ InsertTaskStruct fixture(std::uint32_t seqno) {
   parsed.validator_complaints_.push_back({100, "complaint", "validator", {}, "escaped\\text\t\n\r",
       UINT32_MAX, 1, wallet, coins, coins, 0, "[]", "vset", -1, 75.25, true, seqno});
   // Block 5 intentionally has no actions. 9 exercises isolation of a
-  // rejected row, 10 a capped summary, 11 a recoverable classification gap.
+  // rejected row, 10 a capped summary, 11 a lone tick-tock.
   parsed.classification_ = std::make_shared<mch::BlockClassification>();
   auto trace = [&](int id, mch::TraceOutcome outcome) -> mch::TraceClassificationResult& {
     auto& t = parsed.classification_->traces.emplace_back();
@@ -94,6 +94,7 @@ InsertTaskStruct fixture(std::uint32_t seqno) {
     t.trace.start_utime = t.trace.end_utime = UINT32_MAX;
     t.trace.start_lt = t.trace.end_lt = id;
     t.trace.nodes_ = 1;
+    parsed.traces_.push_back(t.trace);
     t.outcome = outcome;
     return t;
   };
@@ -110,11 +111,11 @@ InsertTaskStruct fixture(std::uint32_t seqno) {
       t.rescue = a;
       t.rescue.type = "unknown";
     }
-  } else if (seqno == 10) {
-    auto& t = trace(100, mch::TraceOutcome::skipped_capped);
+  } else if (seqno == 10 || seqno == 12 || seqno >= 100) {
+    auto& t = trace(seqno * 10, mch::TraceOutcome::skipped_capped);
     t.capped_summary = mch::CappedTraceSummary{1, false, {wallet, wallet}};
   } else if (seqno == 11) {
-    trace(110, mch::TraceOutcome::skipped_incomplete);
+    trace(110, mch::TraceOutcome::skipped_lone_tick_tock);
   }
   return task;
 }
@@ -144,7 +145,7 @@ class Test : public td::actor::Actor {
         "SELECT leader_worker_id FROM _ton_indexer_leader") == "none");
 
     const auto write = [&](const char* worker, std::uint32_t seqno) -> Task<td::Unit> {
-      auto writer = create_actor<HistoryWriter>("Writer", "", true, false, storage::Bodies::ByHash,
+      auto writer = create_actor<HistoryWriter>("Writer", "", true, false, true, storage::Bodies::ByHash,
                                                 LiveHistory{progress.get(), worker, {}});
       std::vector<InsertTaskStruct> tasks;
       tasks.push_back(fixture(seqno));
@@ -210,17 +211,16 @@ class Test : public td::actor::Actor {
       CHECK(last == 12);
       pqxx::connection c;
       pqxx::work txn(c);
-      // A second connection can still see neither block nor the pending
-      // classification. No leader lock may be held during the wait.
+      // A second connection must see neither history nor actions. No leader lock may be held during the wait.
       CHECK(!txn.query_value<bool>("SELECT EXISTS (SELECT FROM blocks)"));
-      CHECK(!txn.query_value<bool>("SELECT EXISTS (SELECT FROM _classifier_block_issues)"));
+      CHECK(!txn.query_value<bool>("SELECT EXISTS (SELECT FROM actions UNION ALL SELECT FROM action_accounts)"));
       txn.exec("SET LOCAL lock_timeout = '2s'");
       txn.exec("SELECT * FROM _ton_indexer_leader FOR UPDATE");
       if (mode_ == "fenced") txn.exec("UPDATE _ton_indexer_leader SET leader_worker_id='successor'");
       txn.commit();
       co_return td::Unit{};
     }};
-    auto writer = create_actor<HistoryWriter>("Writer", "", true, false, bodies, std::move(live));
+    auto writer = create_actor<HistoryWriter>("Writer", "", true, false, true, bodies, std::move(live));
     std::vector<InsertTaskStruct> batch;
     batch.push_back(fixture(12));
     batch.push_back(fixture(11));
@@ -239,6 +239,24 @@ class Test : public td::actor::Actor {
   }
 
   td::actor::Task<td::Unit> run() {
+    if (mode_ == "incomplete" || mode_ == "missing" || mode_ == "omitted" || mode_ == "no-rescue" ||
+        mode_ == "rejected" || mode_ == "replay") {
+      auto writer = td::actor::create_actor<HistoryWriter>("FaultWriter", "", mode_ == "replay", false, true);
+      std::vector<InsertTaskStruct> batch;
+      batch.push_back(fixture(5));
+      batch.push_back(fixture(9));
+      auto& bc = batch.back().parsed_block_->classification_;
+      if (mode_ == "incomplete") bc->traces.front().outcome = mch::TraceOutcome::skipped_incomplete;
+      if (mode_ == "missing") bc.reset();
+      if (mode_ == "omitted") bc->traces.pop_back();
+      if (mode_ == "no-rescue") {
+        bc->traces.front().rows.clear();
+        bc->traces.front().rescue = {};
+      }
+      co_await td::actor::ask(writer.get(), &HistoryWriter::write, std::move(batch));
+      td::actor::SchedulerContext::get().stop();
+      co_return td::Unit{};
+    }
     if (mode_ != "lost-commit") {
       (co_await live_test().wrap()).ensure();
       td::actor::SchedulerContext::get().stop();
@@ -246,7 +264,7 @@ class Test : public td::actor::Actor {
     }
     // Deliberately out of order. Participant in 11 has the same values
     // as in 9, but must still protect against an older snapshot from 10.
-    auto writer = td::actor::create_actor<HistoryWriter>("Writer", "", false, false);
+    auto writer = td::actor::create_actor<HistoryWriter>("Writer", "", false, false, true);
     for (auto seqno : {9u, 11u, 10u}) {
       std::vector<InsertTaskStruct> batch;
       batch.push_back(fixture(seqno));

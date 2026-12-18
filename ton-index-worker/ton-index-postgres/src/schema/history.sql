@@ -449,19 +449,6 @@ create table validator_complaints
     primary key (election_id, complaint_hash)
 );
 
-create table _blocks_classified
-(
-    mc_seqno integer not null primary key
-);
-
-create table _classifier_block_issues
-(
-    id         serial primary key,
-    mc_seqno   integer not null,
-    reason     varchar not null,
-    created_at timestamptz not null default now()
-);
-
 create table _classifier_tasks
 (
     id          serial primary key,

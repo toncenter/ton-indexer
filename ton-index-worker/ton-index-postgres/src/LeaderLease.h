@@ -3,7 +3,7 @@
 #include "PgConnectionActor.h"
 #include "td/actor/coro.h"
 
-// Also run this as the last statement of each live history and MCH
+// Also run this as the last statement of each live history
 // transaction. The row lock fences takeover through COMMIT.
 inline constexpr auto kCheckLeader = R"SQL(
   UPDATE _ton_indexer_leader SET last_heartbeat = clock_timestamp()

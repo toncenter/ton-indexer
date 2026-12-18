@@ -17,9 +17,9 @@ struct LiveHistory {
 // One CPU actor and one reusable poll actor per busy insert slot.
 class HistoryWriter final : public td::actor::Actor {
  public:
-  HistoryWriter(std::string conninfo, bool replay, bool gramstat,
+  HistoryWriter(std::string conninfo, bool replay, bool gramstat, bool classifier,
                 storage::Bodies bodies = storage::Bodies::ByHash, std::optional<LiveHistory> live = {})
-      : conninfo_(std::move(conninfo)), replay_(replay), gramstat_(gramstat),
+      : conninfo_(std::move(conninfo)), replay_(replay), gramstat_(gramstat), classifier_(classifier),
         bodies_(bodies), live_(std::move(live)) {}
 
   void write(std::vector<InsertTaskStruct> tasks, td::Promise<td::Unit> done);
@@ -27,7 +27,7 @@ class HistoryWriter final : public td::actor::Actor {
  private:
   td::actor::Task<td::Unit> run(std::vector<InsertTaskStruct> tasks, td::Promise<td::Unit> done);
   std::string conninfo_;
-  bool replay_, gramstat_;
+  bool replay_, gramstat_, classifier_;
   storage::Bodies bodies_;
   std::optional<LiveHistory> live_;
   td::actor::ActorOwn<pg::PgConnectionActor> connection_;

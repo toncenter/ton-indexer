@@ -1,46 +1,28 @@
 #pragma once
 
-#include "ClassifierFailure.h"
 #include "ClassifyCore.h"
 #include "PgConnectionActor.h"
 #include "td/actor/coro.h"
 
-#include <pqxx/pqxx>
-
-#include <chrono>
-#include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
-#include <optional>
-#include <string>
 #include <vector>
 
 namespace mch {
 
 using PgId = td::actor::ActorId<pg::PgConnectionActor>;
-pg::Request pending_blocks_request(const std::vector<std::uint32_t>& seqnos);
-void record_pending_blocks(pqxx::dbtransaction &txn, const std::vector<std::uint32_t> &seqnos);
-bool has_fresh_pending_blocks(pqxx::dbtransaction &txn, const std::vector<std::uint32_t> &seqnos,
-                              std::chrono::seconds max_age = std::chrono::seconds{45});
-std::optional<std::uint32_t> find_recent_pending_seqno(
-    pqxx::dbtransaction &txn, std::uint32_t min_seqno, std::uint32_t max_seqno,
-    std::chrono::seconds max_age = std::chrono::seconds{600});
-
 struct ClassifierWriterStats {
-  std::uint64_t blocks_written{0}, blocks_already_marked{0}, rows{0}, account_rows{0}, failed_traces{0};
-  std::uint64_t rejected_traces{0};
-  std::uint64_t blocks_unmarked{0}, rescue_unset{0}, rescue_rejected{0};
+  std::uint64_t rows{0}, account_rows{0}, failed_traces{0}, rejected_traces{0};
 };
 
-struct LiveBlockWrite {
-  std::uint32_t mc_seqno;
-  std::shared_ptr<const BlockClassification> bc;
-};
+// Render on the history CPU actor. The result owns all data needed for retries.
+struct PreparedBlock;
+using PreparedActions = std::map<std::uint32_t, std::shared_ptr<const PreparedBlock>>;
+std::shared_ptr<const PreparedBlock> prepare_actions(std::uint32_t seqno, const BlockClassification& bc);
 
-// Both paths own a separate result transaction. Inputs remain owned by
-// the calling CPU actor until the coroutine returns.
-td::actor::Task<ClassifierWriterStats> classify_live_batch(
-    PgId db, const std::vector<LiveBlockWrite>& blocks, std::string leader = {}, bool only_pending = false);
+// Uses the caller's open history transaction. Only explicit tasks own a transaction.
+td::actor::Task<td::Unit> write_actions(PgId db, std::uint64_t lease, const PreparedActions& blocks);
 
 struct TaskWrite {
   std::uint32_t mc_seqno;

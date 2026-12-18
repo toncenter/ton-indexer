@@ -297,54 +297,20 @@ void IndexScheduler::process_replay_resume(InsertManagerInterface::ResumeState r
         return;
     }
     const auto A = std::max(oldest.move_as_ok(), FIRST_INDEXABLE_MC_SEQNO);
-    const auto raw_N = std::max(resume.next_seqno, FIRST_INDEXABLE_MC_SEQNO);
-    const auto raw_C1 = std::max(resume.pg_next_seqno, FIRST_INDEXABLE_MC_SEQNO);
-    auto N = raw_N;
-    auto C1 = raw_C1;
-    std::optional<std::pair<std::uint32_t, std::uint32_t>> fallback_frontiers;
-    if (resume.pending_write_seqno) {
-        const auto P = *resume.pending_write_seqno;
-        if (P < A) {
-            LOG(WARNING) << "Pending classification seqno " << P << " is below oldest available " << A
-                         << "; leaving for task repair";
-        } else if (P < raw_C1) {
-            N = std::min(raw_N, P);
-            C1 = std::min(raw_C1, P);
-            fallback_frontiers = std::make_pair(raw_N, raw_C1);
-            LOG(WARNING) << "Pending classification at seqno " << P << " below Postgres resume seqno " << raw_C1
-                         << "; rewinding by " << (raw_C1 - P) << " blocks";
-        }
-    }
+    const auto N = std::max(resume.next_seqno, FIRST_INDEXABLE_MC_SEQNO);
+    const auto C1 = std::max(resume.pg_next_seqno, FIRST_INDEXABLE_MC_SEQNO);
     auto P = td::PromiseCreator::lambda(
-        [SelfId = actor_id(this), N, C1, A, fallback_frontiers](td::Result<PendingSummary> summary) {
-            td::actor::send_closure(SelfId, &IndexScheduler::process_replay_snapshot, N, C1, A,
-                                    std::move(summary), fallback_frontiers);
+        [SelfId = actor_id(this), N, C1, A](td::Result<PendingSummary> summary) {
+            td::actor::send_closure(SelfId, &IndexScheduler::process_replay_snapshot, N, C1, A, std::move(summary));
         });
     td::actor::send_closure(trace_assembler_, &TraceAssembler::preload_state,
                             N - 1, run_->policy.trace_cap, A, std::move(P));
 }
 
 void IndexScheduler::process_replay_snapshot(
-    std::uint32_t N, std::uint32_t C1, std::uint32_t A, td::Result<PendingSummary> r,
-    std::optional<std::pair<std::uint32_t, std::uint32_t>> fallback_frontiers) {
-    const auto retry_at_fallback = [&]() {
-        const auto fb = *fallback_frontiers;
-        auto retry = td::PromiseCreator::lambda(
-            [SelfId = actor_id(this), fb, A](td::Result<PendingSummary> summary) {
-                td::actor::send_closure(SelfId, &IndexScheduler::process_replay_snapshot,
-                                        fb.first, fb.second, A, std::move(summary), std::nullopt);
-            });
-        td::actor::send_closure(trace_assembler_, &TraceAssembler::preload_state,
-                                fb.first - 1, run_->policy.trace_cap, A, std::move(retry));
-    };
+    std::uint32_t N, std::uint32_t C1, std::uint32_t A, td::Result<PendingSummary> r) {
     std::optional<mch::SnapshotInfo> snap;
     if (r.is_error()) {
-        if (fallback_frontiers && N > FIRST_INDEXABLE_MC_SEQNO) {
-            LOG(WARNING) << "No usable TraceAssembler snapshot below pending rewind seqno " << N
-                         << "; resuming from " << fallback_frontiers->first << " and leaving pending blocks for task repair";
-            retry_at_fallback();
-            return;
-        }
         ++restore_failures_;
         LOG(WARNING) << "No usable TraceAssembler snapshot below " << N << ": " << r.move_as_error()
                      << "; starting fresh, traces straddling " << N << " become broken roots";
@@ -362,12 +328,6 @@ void IndexScheduler::process_replay_snapshot(
             snapshot_seqno_ = 0;
             snapshot_healthy_ = 0;
             warmup_seeds_.clear();
-            if (fallback_frontiers && N > FIRST_INDEXABLE_MC_SEQNO) {
-                LOG(WARNING) << "TraceAssembler snapshot " << s.seqno << " unusable for pending rewind seqno " << N
-                             << "; resuming from " << fallback_frontiers->first << " and leaving pending blocks for task repair";
-                retry_at_fallback();
-                return;
-            }
             ++restore_failures_;
             LOG(WARNING) << "TraceAssembler snapshot " << s.seqno << " unusable (oldest_available=" << A
                          << " next_seqno=" << N << " oldest_healthy=" << snap->oldest_healthy
@@ -455,9 +415,9 @@ void IndexScheduler::start_from_seqno(ton::BlockSeqno seqno, bool reset_trace_as
     if (reset_trace_assembler) {
         td::actor::send_closure(trace_assembler_, &TraceAssembler::reset_state);
         if (run_) {
-            // A capped trace may start in a different archive worker's range.
-            // Keep its summary during prewarm even if those transactions are not in PostgreSQL yet.
-            payload_buffer_.emplace(run_->policy, run_->mode == mch::RunMode::task || is_bounded_archive_range());
+            // Adjacent batches may still be uncommitted. Build capped unknowns
+            // from the scan wherever possible, including live indexing.
+            payload_buffer_.emplace(run_->policy, true);
             classify_outcomes_.clear();
             block_results_.clear();
             ready_to_classify_.clear();
@@ -791,10 +751,10 @@ void IndexScheduler::classify_seqno(std::uint32_t mc_seqno) try {
         }));
     for (auto &input : jobs) {
         auto promise = td::PromiseCreator::lambda(
-            [SelfId = actor_id(this), mc_seqno, original = input.trace, done = guard.get_promise()]
+            [SelfId = actor_id(this), mc_seqno, done = guard.get_promise()]
             (td::Result<mch::TraceClassificationResult> result) mutable {
                 td::actor::send_closure(SelfId, &IndexScheduler::seqno_trace_classified,
-                                        mc_seqno, std::move(original), std::move(result), std::move(done));
+                                        mc_seqno, std::move(result), std::move(done));
             });
         td::actor::send_closure(classify_workers_[jobs_dispatched_ % classify_workers_.size()].get(), &mch::ClassifyWorker::classify,
                                 mch::ClassifyJob{std::move(input), parsed_block}, std::move(promise));
@@ -806,20 +766,12 @@ void IndexScheduler::classify_seqno(std::uint32_t mc_seqno) try {
     abort_classification(mc_seqno, td::Status::Error("Unknown classification dispatch exception"));
 }
 
-void IndexScheduler::seqno_trace_classified(std::uint32_t mc_seqno, schema::Trace original,
+void IndexScheduler::seqno_trace_classified(std::uint32_t mc_seqno,
                                             td::Result<mch::TraceClassificationResult> result,
                                             td::Promise<td::Unit> promise) try {
     if (result.is_error()) {
-        if (run_ && run_->mode == mch::RunMode::task) {
-            abort_classification(mc_seqno, result.move_as_error());
-            return;
-        }
-        ++worker_errors_;
-        auto error = result.move_as_error();
-        LOG(ERROR) << "Classification worker error seqno=" << mc_seqno
-                   << " trace=" << td::base64_encode(original.trace_id.as_slice()) << ": " << error;
-        result = mch::TraceClassificationResult{std::move(original), mch::TraceOutcome::skipped_incomplete,
-                                      {}, error.message().str()};
+        abort_classification(mc_seqno, result.move_as_error());
+        return;
     }
     auto trace = result.move_as_ok();
     ++jobs_done_;
@@ -1092,7 +1044,7 @@ void IndexScheduler::print_stats() {
            << " no_insert_below=" << run_->no_insert_below
            << " suppressed=" << suppressed_
            << " snapshot=" << snapshot_seqno_ << " warmup=" << warmup_until_
-           << " restore_failures=" << restore_failures_ << " worker_errors=" << worker_errors_ << "]";
+           << " restore_failures=" << restore_failures_ << "]";
     }
     LOG(INFO) << sb.as_cslice().str();
 }
