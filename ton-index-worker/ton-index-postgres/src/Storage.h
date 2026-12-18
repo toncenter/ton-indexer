@@ -13,8 +13,10 @@ enum class Bodies { ByHash, ByBlock };
 enum class StateTarget { None, Local, External };
 
 struct Layout {
-  Bodies bodies;
+  Role history;
   StateTarget state;
+
+  Bodies bodies() const { return history == Role::Hot ? Bodies::ByBlock : Bodies::ByHash; }
 };
 
 inline Role read_role(pqxx::dbtransaction& txn) {
@@ -43,16 +45,15 @@ inline Layout resolve(Role history, std::optional<Role> state, bool archive) {
     if (history == Role::Hot || state) {
       throw std::runtime_error("Bounded archive indexing requires cold or standalone without --state-pg");
     }
-    return {Bodies::ByHash, StateTarget::None};
+    return {history, StateTarget::None};
   }
   if (state && *state != Role::State) throw std::runtime_error("--state-pg requires a state database");
   if (history == Role::Standalone) {
     if (state) throw std::runtime_error("standalone already contains state, omit --state-pg");
-    return {Bodies::ByHash, StateTarget::Local};
+    return {history, StateTarget::Local};
   }
   if (history == Role::Hot && !state) throw std::runtime_error("hot requires --state-pg");
-  return {history == Role::Hot ? Bodies::ByBlock : Bodies::ByHash,
-          state ? StateTarget::External : StateTarget::None};
+  return {history, state ? StateTarget::External : StateTarget::None};
 }
 
 }  // namespace storage

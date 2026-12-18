@@ -353,22 +353,25 @@ int main(int argc, char** argv) {
                 txn.exec0("INSERT INTO message_contents SELECT msg_hash, 'te6ccgEBAQEAAwAAAgE=' FROM messages "
                           "ON CONFLICT DO NOTHING");
             }
+            txn.exec0("INSERT INTO blocks(workchain,shard,seqno,mc_block_seqno,end_lt,gen_utime) "
+                      "VALUES(-1,0,100,100,1000,2000)");
+            txn.exec0("UPDATE _ton_indexer_leader SET leader_worker_id='test', last_heartbeat=now()");
             txn.exec0("INSERT INTO _ton_indexer_progress(id, finalized_mc_seqno) VALUES (1,104)");
             txn.commit();
         }
-        PartitionManagerPostgres(config).drop_old_partitions(connection); // zero retention
-        if (!hot) {
-            auto retained = config;
-            retained.retention_mc_seqnos = 1;
-            PartitionManagerPostgres(retained).publish_split(connection);
-        }
-        PartitionManagerPostgres({.enabled = false, .retention_mc_seqnos = 2}).drop_old_partitions(connection);
+        CHECK(PartitionManagerPostgres(config).maintain(connection, "test")); // zero retention
+        CHECK(PartitionManagerPostgres({.enabled = false, .retention_mc_seqnos = 2}).maintain(connection, "test"));
         for (std::string table : {"jetton_wallet_states", "nft_item_states"}) {
             CHECK(count(observer, table + "_p_100_102") == 2);
             CHECK(count(observer, table + "_p_102_104") == 2);
         }
         config.retention_mc_seqnos = 2;
-        PartitionManagerPostgres(config).drop_old_partitions(connection);
+        config.before_drop_split_guard = 0;
+        config.trace_split_safe_guard = 1;
+        CHECK(PartitionManagerPostgres(config).maintain(connection, "former_leader"));
+        CHECK(count(observer, "messages") == 2);
+        if (hot) CHECK(count(observer, "_ton_hot_cold_split") == 0);
+        CHECK(PartitionManagerPostgres(config).maintain(connection, "test"));
         for (std::string table : {"jetton_wallet_states", "nft_item_states"}) {
             CHECK(count(observer, table) == (hot ? 2 : 4));
             CHECK(pqxx::read_transaction(observer).query_value<bool>(

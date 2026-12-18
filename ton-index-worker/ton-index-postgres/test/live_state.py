@@ -1,8 +1,10 @@
 """Exercise the production insert manager without a TON node."""
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
 
 from pg_connection_actor import temporary_server
@@ -43,7 +45,7 @@ def suite(env, binary, migrate, psql):
         for _ in range(seconds * 10):
             if test():
                 return
-            assert proc.poll() is None, proc.stderr.read()
+            assert proc.poll() is None, proc.stderr.read() if proc.stderr else proc.returncode
             time.sleep(.1)
         raise AssertionError("timed out waiting for writer")
 
@@ -59,6 +61,24 @@ def suite(env, binary, migrate, psql):
             if proc.poll() is None:
                 proc.kill()
                 proc.wait()
+
+    @contextmanager
+    def index(h, s, last, mode="rotate"):
+        expire(h)
+        with tempfile.TemporaryFile(mode="w+") as log:
+            proc = subprocess.Popen(args(h, s, 100, last, mode), cwd=env["PGHOST"], env=env, stderr=log)
+            try:
+                wait(lambda: sql(h, "SELECT finalized_mc_seqno FROM _ton_indexer_progress") == str(last), proc)
+                yield proc
+                assert proc.poll() is None
+            except Exception:
+                log.seek(0)
+                print(log.read()[-1800:], file=sys.stderr)
+                raise
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                proc.wait(timeout=5)
 
     h = create("single_db", "standalone")
     run(*args(h, h, 0), error="Quick start requires --from")
@@ -220,6 +240,63 @@ def suite(env, binary, migrate, psql):
     assert sql(c, "SELECT finalized_mc_seqno FROM _ton_indexer_progress") == "40"
     check(h, s, 39)
     print("Seven snapshot tables and independent cold indexing OK")
+
+    h, s = create("rotate_hot", "hot"), create("rotate_state", "state")
+    split = "SELECT seqno,lt,utime FROM _ton_hot_cold_split"
+    blocks = "SELECT min(seqno),max(seqno),count(*) FROM blocks WHERE workchain=-1"
+    with index(h, s, 113, "keep"):
+        assert not sql(h, split)
+    # Catch up on startup, even without a new block. Publish two MCs before expiry.
+    with index(h, s, 113) as proc:
+        wait(lambda: sql(h, split) == "106|1050|1700000105", proc)
+        assert sql(h, blocks) == "100|113|14"
+
+    sql(h, """INSERT INTO blocks(workchain,shard,seqno,mc_block_seqno,end_lt,gen_utime)
+              VALUES(0,1,1,106,9999,1800000000);
+              CREATE SEQUENCE attempts;
+              CREATE FUNCTION reject_once() RETURNS trigger LANGUAGE plpgsql AS $$
+              BEGIN
+                IF nextval('attempts') = 1 THEN RAISE EXCEPTION 'split failed'; END IF;
+                RETURN NEW;
+              END $$;
+              CREATE TRIGGER reject_once BEFORE INSERT ON _ton_hot_cold_split
+                FOR EACH ROW WHEN (NEW.seqno > 106) EXECUTE FUNCTION reject_once()""")
+    with index(h, s, 125) as proc:
+        wait(lambda: sql(h, "SELECT is_called FROM attempts") == "t", proc)
+        assert sql(h, split) == "106|1050|1700000105"
+        assert sql(h, blocks) == "100|125|26"
+        # Block one DROP. Other sessions must see the split before any partition disappears.
+        with subprocess.Popen([psql, "-XqAt", "-v", "ON_ERROR_STOP=1", "-d", h], env=env,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as lock:
+            lock.stdin.write("BEGIN; LOCK message_contents_hot_p_100_105 IN ACCESS SHARE MODE; SELECT 1;\n")
+            lock.stdin.flush()
+            assert lock.stdout.readline().strip() == "1"
+            wait(lambda: sql(h, split) == "116|9999|1800000000", proc, 15)
+            time.sleep(.4)
+            assert sql(h, blocks) == "100|125|26"
+            lock.communicate("ROLLBACK;\n", timeout=5)
+        wait(lambda: sql(h, blocks) == "115|125|11", proc, 15)
+        for table in ("blocks", "messages", "message_contents_hot", "traces", "actions", "action_accounts"):
+            for lo in (100, 105, 110, 115):
+                assert sql(h, f"SELECT to_regclass('{table}_p_{lo}_{lo+5}') IS NULL") == ("t" if lo < 115 else "f")
+        check(h, s, 125)
+
+    with index(h, s, 130) as proc:
+        wait(lambda: sql(h, blocks) == "120|130|11", proc)
+        assert sql(h, split) == "121|9999|1800000000"
+    for role in ("cold", "standalone"):
+        db = create("keep_" + role, role)
+        with index(db, db, 125):
+            assert sql(db, blocks) == "100|125|26"
+    # Accumulate more than one maintenance pass, then restart with no new blocks.
+    with index(h, s, 215, "keep"):
+        assert sql(h, blocks) == "120|215|96"
+    with index(h, s, 215) as proc:
+        wait(lambda: sql(h, blocks) == "200|215|16", proc)
+        assert sql(h, split) == "206|9999|1800000000"
+        wait(lambda: sql(h, blocks) == "205|215|11", proc)
+        check(h, s, 215)
+    print("Hot split before DROP, retry without new blocks, guard and retention OK")
 
 
 if __name__ == "__main__":

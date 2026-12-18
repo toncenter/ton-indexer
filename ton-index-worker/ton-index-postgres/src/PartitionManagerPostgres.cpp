@@ -36,6 +36,7 @@ struct PartitionToDrop {
   PartitionRange range;
 };
 
+constexpr std::size_t kMaxDropRanges = 16;
 constexpr int partition_manager_lock_namespace = 0x544f4e;  // "TON"
 constexpr int partition_manager_lock_id = 0x50415254;        // "PART"
 
@@ -317,31 +318,36 @@ void PartitionManagerPostgres::ensure_partitions(pqxx::connection& c, std::uint3
   txn.commit();
 }
 
-void PartitionManagerPostgres::drop_old_partitions(pqxx::connection& c) const {
-  if (!config_.enabled || config_.retention_mc_seqnos == 0) {
-    return;
-  }
+namespace {
 
-  pqxx::work txn(c);
-  if (!is_hot(txn) || !try_acquire_partition_manager_lock(txn)) {
-    LOG(INFO) << "Skipping partition drop on cold or while another partition manager is active";
-    txn.commit();
-    return;
-  }
-  txn.exec("SET LOCAL lock_timeout = '250ms'").no_rows();
+std::uint64_t leader_frontier(pqxx::work& txn, const std::string& worker) {
+  auto progress = txn.exec(R"SQL(
+    SELECT finalized_mc_seqno FROM _ton_indexer_progress JOIN _ton_indexer_leader USING (id)
+    WHERE id = 1 AND leader_worker_id = $1 AND last_heartbeat >= clock_timestamp() - interval '20 seconds'
+  )SQL", pqxx::params{worker});
+  return progress.empty() ? 0 : progress[0][0].as<std::uint64_t>();
+}
 
-  auto progress = txn.exec("SELECT finalized_mc_seqno FROM _ton_indexer_progress WHERE id = 1");
-  if (progress.empty()) {
-    txn.commit();
-    return;
-  }
-  const auto finalized_seqno = progress[0][0].as<std::int32_t>();
-  if (finalized_seqno <= 0 || static_cast<std::uint64_t>(finalized_seqno) <= config_.retention_mc_seqnos) {
-    txn.commit();
-    return;
-  }
+bool publish_split(pqxx::work& txn, std::uint64_t boundary) {
+  auto previous = txn.exec("SELECT seqno FROM _ton_hot_cold_split WHERE id = 1");
+  if (!previous.empty() && previous[0][0].as<std::uint64_t>() >= boundary) return true;
 
-  const auto drop_before = static_cast<std::uint64_t>(finalized_seqno) - config_.retention_mc_seqnos;
+  // Preserve maxima from partitions that have already been dropped.
+  auto rows = txn.exec(R"SQL(
+    INSERT INTO _ton_hot_cold_split AS s (id, lt, seqno, utime)
+    SELECT 1, max(end_lt), $1::bigint, max(gen_utime)
+    FROM blocks WHERE mc_block_seqno < $1
+    HAVING max(end_lt) IS NOT NULL AND max(gen_utime) IS NOT NULL
+    ON CONFLICT (id) DO UPDATE SET
+      lt = greatest(s.lt, excluded.lt), seqno = excluded.seqno, utime = greatest(s.utime, excluded.utime)
+    RETURNING seqno
+  )SQL", pqxx::params{boundary});
+  if (rows.empty()) return false;
+  LOG(INFO) << "Publishing hot/cold split at MC " << boundary;
+  return true;
+}
+
+void drop_old_partitions(pqxx::work& txn, std::uint64_t drop_before) {
   std::stringstream query;
   std::size_t dropped_count = 0;
   for (const auto& table : history_tables) {
@@ -373,94 +379,45 @@ void PartitionManagerPostgres::drop_old_partitions(pqxx::connection& c) const {
     LOG(WARNING) << "Dropping " << dropped_count << " old Postgres history partitions before seqno " << drop_before;
     txn.exec(query.str()).no_rows();
   }
-  txn.commit();
 }
 
-// Oldest live traces partition
-std::optional<PartitionRange> oldest_traces_partition(pqxx::work& txn) {
-  auto existing = get_existing_partitions(txn, "traces");
-  auto ranges = get_existing_partition_ranges(existing, "traces");
-  if (ranges.empty()) {
-    return std::nullopt;
-  }
-  const auto& oldest = ranges.front();
-  if (oldest.end <= oldest.start) {
-    return std::nullopt;
-  }
-  return oldest;
-}
+}  // namespace
 
-void PartitionManagerPostgres::publish_split(pqxx::connection &c) const {
-  if (!config_.enabled || config_.retention_mc_seqnos == 0) {
-    return;
-  }
+bool PartitionManagerPostgres::maintain(pqxx::connection& c, const std::string& worker) const {
+  if (!config_.enabled || !config_.retention_mc_seqnos) return true;
 
   pqxx::work txn(c);
-  if (!is_hot(txn) || !try_acquire_partition_manager_lock(txn)) {
-    txn.commit();
-    return;
+  txn.exec("SET LOCAL lock_timeout = '250ms'").no_rows();
+  if (!is_hot(txn)) return true;
+  if (!try_acquire_partition_manager_lock(txn)) return false;
+  const auto finalized = leader_frontier(txn, worker);
+  if (finalized <= config_.retention_mc_seqnos) return true;
+
+  const auto cursor = finalized - config_.retention_mc_seqnos;
+  const auto ranges = get_existing_partition_ranges(get_existing_partitions(txn, "traces"), "traces");
+  if (ranges.empty()) return true;
+
+  // A restart or a closed history gap can retire several partitions in one pass.
+  auto base = ranges.front().start;
+  for (const auto& range : ranges) {
+    if (range.end > cursor + config_.before_drop_split_guard) break;
+    base = range.end;
   }
-
-  auto progress = txn.exec("SELECT finalized_mc_seqno FROM _ton_indexer_progress WHERE id = 1");
-  if (progress.empty()) {
-    txn.commit();
-    return;
-  }
-
-  const auto finalized_signed = progress[0][0].as<std::int32_t>();
-  if (finalized_signed <= 0 || static_cast<std::uint64_t>(finalized_signed) <= config_.retention_mc_seqnos) {
-    txn.commit();
-    return;
-  }
-
-  auto oldest = oldest_traces_partition(txn);
-  if (!oldest.has_value()) {
-    txn.commit();
-    return;
-  }
-
-  // Calculate split boundary
-  // If oldest partition is about to drop (configured via before_drop_split guard) then switch to conservative mode
-  // Base seqno split point defined by oldest partition start in non-conservative mode.
-  // If conservative then oldest partition end used.
-  // trace_split_safe_guard ensures that long trace's transactions will be in hot db
-  bool conservative_split = false;
-  const auto finalized_seqno = static_cast<std::uint64_t>(finalized_signed);
-  const auto cursor = finalized_seqno > config_.retention_mc_seqnos
-    ? finalized_seqno - config_.retention_mc_seqnos : 0;
-
-  if (cursor + config_.before_drop_split_guard >= oldest->end) {
-    conservative_split = true;
-  }
-
-  const auto base = conservative_split ? oldest->end : oldest->start;
-  const auto seqno_split = base + config_.trace_split_safe_guard;
-
-  // Calculate sort-key split points as cumulative maximums over the cold side.
-  // Router code treats mc_seqno < seqno_split as cold, so LT/utime floors must
-  // cover every block in those masterchain rounds, including shard blocks.
-  auto lt_rows = txn.exec(R"SQL(
-    SELECT max(end_lt), max(gen_utime)
-    FROM blocks
-    WHERE mc_block_seqno < $1
-  )SQL", pqxx::params{seqno_split});
-
-  if (lt_rows.empty() || lt_rows[0][0].is_null() || lt_rows[0][1].is_null()) {
-    txn.commit();
-    return;
-  }
-  const auto lt_split = lt_rows[0][0].as<std::int64_t>();
-  const auto utime_split = lt_rows[0][1].as<std::int64_t>();
-
-  txn.exec(R"SQL(
-    INSERT INTO _ton_hot_cold_split
-      (id, lt, seqno, utime)
-    VALUES (1, $1, $2, $3)
-    ON CONFLICT (id) DO UPDATE SET
-      lt           = EXCLUDED.lt,
-      seqno        = EXCLUDED.seqno,
-      utime        = EXCLUDED.utime
-  )SQL", pqxx::params{lt_split, seqno_split, utime_split});
-
+  const auto split = std::min(base + config_.trace_split_safe_guard, finalized + 1);
+  if (!publish_split(txn, split)) return true;
   txn.commit();
+
+  if (split <= config_.trace_split_safe_guard) return true;
+  const auto cutoff = std::min(cursor, split - config_.trace_split_safe_guard);
+  if (ranges.front().end > cutoff) return true;
+
+  // Readers must be able to see the new split before DROP takes any table locks.
+  pqxx::work drop(c);
+  drop.exec("SET LOCAL lock_timeout = '250ms'").no_rows();
+  if (!try_acquire_partition_manager_lock(drop)) return false;
+  if (leader_frontier(drop, worker) < finalized) return true;
+  const bool more = ranges.size() > kMaxDropRanges && ranges[kMaxDropRanges].end <= cutoff;
+  drop_old_partitions(drop, more ? ranges[kMaxDropRanges - 1].end : cutoff);
+  drop.commit();
+  return !more;
 }

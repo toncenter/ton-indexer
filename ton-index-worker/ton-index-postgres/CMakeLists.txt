@@ -29,6 +29,8 @@ add_library(archive-history STATIC
     src/HistoryWriter.cpp
     src/LeaderLease.cpp
     src/ProgressTracker.cpp
+    src/PartitionMaintenance.cpp
+    src/PartitionManagerPostgres.cpp
     src/ClassifierWriter.cpp
     src/HistoryRows.cpp
     src/GramstatPostgres.cpp
@@ -45,7 +47,6 @@ add_library(live-writer STATIC
     src/FailoverWatchdog.cpp
     src/InsertManagerPostgres.cpp
     src/StateStartup.cpp
-    src/PartitionManagerPostgres.cpp
 )
 target_link_libraries(live-writer PUBLIC archive-history state-writer)
 

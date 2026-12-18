@@ -33,7 +33,7 @@ public:
 private:
   Credential credential_;
   PartitionManagerConfig partition_config_;
-  storage::Bodies bodies_;
+  storage::Layout layout_;
   std::optional<ArchiveRange> archive_;
   std::vector<td::actor::ActorOwn<HistoryWriter>> idle_writers_;
   td::actor::Task<td::Unit> write_batch(std::vector<InsertTaskStruct> tasks, td::Promise<InsertResult> done);
@@ -55,10 +55,10 @@ private:
   td::actor::Task<td::Unit> resume(td::Promise<ResumeState> promise, std::int32_t from_seqno);
 
 public:
-  InsertManagerPostgres(Credential credential, PartitionManagerConfig partitions, storage::Bodies bodies,
+  InsertManagerPostgres(Credential credential, PartitionManagerConfig partitions, storage::Layout layout,
                         std::optional<ArchiveRange> archive, std::shared_ptr<FailoverBaseline> baseline,
                         bool gramstat, bool classifier, std::optional<std::string> state_dsn, std::int32_t max_data_depth)
-      : credential_(std::move(credential)), partition_config_(partitions), bodies_(bodies), archive_(archive),
+      : credential_(std::move(credential)), partition_config_(partitions), layout_(layout), archive_(archive),
         collect_gramstat_(gramstat), classifier_(classifier), failover_baseline_(std::move(baseline)),
         state_dsn_(std::move(state_dsn)), max_data_depth_(max_data_depth) {}
 

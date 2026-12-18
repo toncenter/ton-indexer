@@ -19,6 +19,7 @@ ParsedBlockPtr fixture(std::uint32_t seqno) {
   mc.seqno = seqno;
   mc.mc_block_seqno = seqno;
   mc.global_id = -239;
+  mc.end_lt = seqno * 10;
   mc.gen_utime = 1700000000 + seqno;
   mc.root_hash = mc.file_hash = mc.rand_seed = mc.created_by = td::base64_encode(hash.as_slice());
   mc.global_balance = td::make_refint(seqno);
@@ -56,7 +57,13 @@ class Test final : public Actor {
         state ? std::optional{storage::read_role(*state)} : std::nullopt, false);
     if (layout.state == storage::StateTarget::Local) state = dsn_;
     auto baseline = std::make_shared<FailoverBaseline>();
-    auto manager = create_actor<Manager>("Manager", credential, PartitionManagerConfig{}, layout.bodies,
+    PartitionManagerConfig config;
+    if (mode_ == "rotate" || mode_ == "keep") {
+      config = {.enabled = true, .partition_size_mc_seqnos = 5,
+                .retention_mc_seqnos = mode_ == "rotate" ? 10u : 0u, .precreate_count = 1,
+                .before_drop_split_guard = 2, .trace_split_safe_guard = 1};
+    }
+    auto manager = create_actor<Manager>("Manager", credential, config, layout,
         std::optional<Manager::ArchiveRange>{}, baseline, false, false, state, 0);
     send_closure(manager, &Manager::set_parallel_inserts_actors, 12);
     auto [pending, result] = StartedTask<InsertManagerInterface::ResumeState>::make_bridge();
@@ -83,7 +90,7 @@ class Test final : public Actor {
       send(resume.next_seqno);
     }
     for (auto& job : jobs) (co_await std::move(job).wrap()).ensure();
-    if (mode_ == "hold" || mode_ == "shutdown") {
+    if (mode_ == "hold" || mode_ == "shutdown" || config.enabled) {
       LOG(INFO) << "Ready for failover";
       co_await coro_sleep(td::Timestamp::in(90));
     }

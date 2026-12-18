@@ -37,7 +37,11 @@ The `live_state` test uses the production insert manager. It holds back one
 MC block until all 12 history connections have timed out and retried, then
 checks heartbeat and commit order. It exercises both recovery directions,
 loss of progress, a stale writer generation, quick starts, published and
-interrupted scans, and the seven-table transfer to hot. See the
+interrupted scans, and the seven-table transfer to hot. The rotation case
+uses five-block partitions, fails one split publication and holds a lock
+on a message body partition. It checks the published split from another
+connection, automatic retry, startup with a backlog, and preservation of
+cold and standalone data. See the
 [live worker checks](../../../tests/pg-state/README.md#live-worker) for a run
 against a node.
 

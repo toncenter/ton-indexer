@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <utility>
 
 namespace pqxx {
@@ -23,8 +24,8 @@ public:
   static std::pair<std::uint32_t, std::uint32_t> get_action_seqno_bounds(pqxx::connection& c);
 
   void ensure_partitions(pqxx::connection& c, std::uint32_t min_seqno, std::uint32_t max_seqno) const;
-  void drop_old_partitions(pqxx::connection& c) const;
-  void publish_split(pqxx::connection& c) const;
+  // False requests a retry even if no new history arrives.
+  [[nodiscard]] bool maintain(pqxx::connection& c, const std::string& worker) const;
 
 private:
   PartitionManagerConfig config_;

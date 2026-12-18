@@ -681,7 +681,7 @@ int main(int argc, char *argv[]) {
   td::actor::Scheduler scheduler({td::actor::Scheduler::NodeInfo{threads, io_workers}});
   if (!mch_task_mode) scheduler.run_in_context([&] {
     insert_manager_ = td::actor::create_actor<InsertManagerPostgres>(
-        "insertmanager", credential, partition_config, layout.bodies, archive, failover_baseline, gramstat, enable_classifier,
+        "insertmanager", credential, partition_config, layout, archive, failover_baseline, gramstat, enable_classifier,
         state_pg, max_data_depth);
   });
   scheduler.run_in_context([&] { parse_manager_ = td::actor::create_actor<ParseManager>("parsemanager"); });

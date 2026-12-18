@@ -73,6 +73,26 @@ ton-index-postgres --db /tondb --working-dir "$COLD_WORKDIR" --from "$N" \
   --pg-partition-size-mc-seqnos "$P" --pg-partition-retention-mc-seqnos 0
 ```
 
+## Ротация партиций hot
+
+Включите `--pg-manage-partitions` и задайте положительное значение
+`--pg-partition-retention-mc-seqnos`. При запуске и после продвижения
+`F_hot` воркер проверяет границу split на отдельном соединении.
+Между проверками проходит не менее пяти секунд.
+
+Воркер сначала публикует границу для API, затем отдельной транзакцией
+удаляет целые партиции с правой границей до `F_hot − retention` включительно.
+За один проход он обрабатывает до 16 диапазонов. При блокировке или большом
+отставании повторяет проверку даже без новых блоков. При нулевом retention,
+в cold и в standalone ротация и публикация split отключены.
+
+Проверить границу и оставшиеся партиции в hot можно следующими запросами.
+
+```sql
+SELECT seqno, lt, utime FROM _ton_hot_cold_split WHERE id = 1;
+SELECT inhrelid::regclass FROM pg_inherits WHERE inhparent = 'blocks'::regclass;
+```
+
 ## Проверка и восстановление
 
 Выполните первый запрос в каждой базе истории, второй — в базе state.

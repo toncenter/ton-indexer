@@ -45,7 +45,11 @@ void InsertManagerPostgres::start_up() {
   } else {
     const auto worker = get_worker_id();
     lease_ = td::actor::create_actor<LeaderLease>("LeaderLease", dsn, worker);
-    progress_ = td::actor::create_actor<ProgressTracker>("ProgressTracker", dsn);
+    td::actor::ActorOwn<PartitionMaintenance> maintenance;
+    if (layout_.history == storage::Role::Hot && partition_config_.enabled && partition_config_.retention_mc_seqnos) {
+      maintenance = td::actor::create_actor<PartitionMaintenance>("PartitionMaintenance", dsn, partition_config_, worker);
+    }
+    progress_ = td::actor::create_actor<ProgressTracker>("ProgressTracker", dsn, std::move(maintenance));
     live_.emplace(LiveHistory{progress_.get(), worker, {}});
   }
   InsertManagerBase::start_up();
@@ -134,7 +138,7 @@ td::actor::Task<td::Unit> InsertManagerPostgres::write_batch(std::vector<InsertT
   if (idle_writers_.empty()) {
     idle_writers_.push_back(td::actor::create_actor<HistoryWriter>(
         "HistoryWriter", credential_.get_connection_string(), archive_ && archive_->force,
-        collect_gramstat_, classifier_, bodies_, live_, existing_));
+        collect_gramstat_, classifier_, layout_.bodies(), live_, existing_));
   }
   auto writer = std::move(idle_writers_.back());
   idle_writers_.pop_back();

@@ -100,6 +100,10 @@ td::actor::Task<td::Unit> ProgressTracker::drain() {
       alarm_timestamp() = td::Timestamp::in(1);
       break;
     }
+    if (!maintenance_.empty() && result.ok() > last_notified_) {
+      last_notified_ = result.ok();
+      send_closure(maintenance_.get(), &PartitionMaintenance::notify);
+    }
     if (!dirty_) {
       for (auto& waiter : waiters_) waiter.set_value(std::int32_t{result.ok()});
       waiters_.clear();
