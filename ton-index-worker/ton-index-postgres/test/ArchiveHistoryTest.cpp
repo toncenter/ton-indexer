@@ -244,6 +244,27 @@ class Test : public td::actor::Actor {
   }
 
   td::actor::Task<td::Unit> run() {
+    if (mode_ == "metrics" || mode_ == "mixed-metrics" || mode_ == "conflict") {
+      auto existing = std::make_shared<ExistingBlocks>();
+      const auto old = mode_ == "metrics" ? 5u : 9u;
+      std::vector<InsertTaskStruct> batch;
+      batch.push_back(fixture(old));
+      auto& parsed = *batch.front().parsed_block_;
+      parsed.classification_.reset();  // metric-only writes don't require MCH
+      existing->emplace(old, ExistingBlock{mode_ == "conflict" ? "wrong" : parsed.blocks_.front().root_hash, true});
+      if (mode_ == "mixed-metrics") batch.push_back(fixture(13));
+      for (auto& task : batch) {
+        const auto n = task.mc_seqno_;
+        task.parsed_block_->account_deltas_ = schema::AccountDeltas{n, 123, 1, 2, 3};
+        task.parsed_block_->deployments_.emplace().push_back(
+            {n, 123, block::StdAddress::parse(wallet).move_as_ok(), n, hash(n), {}, 0});
+      }
+      auto writer = td::actor::create_actor<HistoryWriter>("MetricsWriter", "", false, true, true,
+          storage::Bodies::ByHash, std::nullopt, std::move(existing));
+      co_await td::actor::ask(writer.get(), &HistoryWriter::write, std::move(batch));
+      td::actor::SchedulerContext::get().stop();
+      co_return td::Unit{};
+    }
     const bool replay = mode_ == "replay" || mode_ == "replay-raw";
     if (mode_ == "incomplete" || mode_ == "missing" || mode_ == "omitted" || mode_ == "no-rescue" ||
         mode_ == "rejected" || replay) {

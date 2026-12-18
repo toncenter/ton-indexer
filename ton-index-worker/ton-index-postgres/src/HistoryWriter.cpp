@@ -4,7 +4,6 @@
 #include "ClassifierWriter.h"
 #include "LeaderLease.h"
 
-#include <algorithm>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -102,6 +101,32 @@ Roots masterchain_roots(const std::vector<InsertTaskStruct>& tasks) {
   return roots;
 }
 
+// Keep only new history in tasks. Fully committed blocks are acknowledged
+// immediately. A metrics-only block still belongs to this batch's receipt.
+std::vector<InsertTaskStruct> skip_existing(std::vector<InsertTaskStruct>& tasks, Roots& roots,
+                                            const ExistingBlocks& existing,
+                                            const InsertManagerInterface::InsertResult& inserted) {
+  std::vector<InsertTaskStruct> fresh, metrics_only;
+  for (auto& task : tasks) {
+    auto it = existing.find(task.mc_seqno_);
+    if (it == existing.end()) {
+      fresh.push_back(std::move(task));
+      continue;
+    }
+    if (it->second.root_hash != roots.at(task.mc_seqno_)) {
+      throw std::runtime_error("Conflicting masterchain block at " + std::to_string(task.mc_seqno_));
+    }
+    if (it->second.needs_gramstat) {
+      metrics_only.push_back(std::move(task));
+    } else {
+      roots.erase(task.mc_seqno_);
+      task.promise_.set_result(inserted);
+    }
+  }
+  tasks = std::move(fresh);
+  return metrics_only;
+}
+
 std::shared_ptr<const mch::PreparedBlock> prepare_block_actions(const InsertTaskStruct& task) {
   const auto& parsed = *task.parsed_block_;
   if (!parsed.classification_) throw std::runtime_error("Missing block classification at MC " + std::to_string(task.mc_seqno_));
@@ -161,21 +186,12 @@ td::actor::Task<td::Unit> HistoryWriter::run(std::vector<InsertTaskStruct> tasks
   try {
     roots = masterchain_roots(tasks);
     std::vector<InsertTaskStruct> metrics_only;
-    if (existing_ && !existing_->empty()) {
-      std::erase_if(tasks, [&](auto& task) {
-        auto it = existing_->find(task.mc_seqno_);
-        if (it == existing_->end()) return false;
-        if (it->second.root_hash != roots.at(task.mc_seqno_)) {
-          throw std::runtime_error("Conflicting masterchain block at " + std::to_string(task.mc_seqno_));
-        }
-        if (it->second.needs_gramstat) {
-          metrics_only.push_back(std::move(task));
-        } else {
-          roots.erase(task.mc_seqno_);
-          task.promise_.set_result(inserted);
-        }
-        return true;
-      });
+    if (existing_ && !existing_->empty() && roots.begin()->first <= existing_->rbegin()->first) {
+      metrics_only = skip_existing(tasks, roots, *existing_, inserted);
+    }
+    if (roots.empty()) {
+      done.set_result(td::Unit{});
+      co_return td::Unit{};
     }
     if (!tasks.empty()) {
       batch = prepare_history(tasks, force_, bodies_);
@@ -193,19 +209,17 @@ td::actor::Task<td::Unit> HistoryWriter::run(std::vector<InsertTaskStruct> tasks
   } catch (const std::exception& e) {
     LOG(FATAL) << "Cannot prepare history starting at " << first << ": " << e.what();
   }
-  if (!tasks.empty()) {
-    if (connection_.empty()) {
-      connection_ = td::actor::create_actor<pg::PgConnectionActor>(
-          td::actor::ActorOptions().with_name("HistoryDB").with_poll(), conninfo_);
-    }
-    HistoryTransaction work{batch, actions, roots, force_, gramstat_, live_, roots.rbegin()->first};
-    auto result = co_await persist(connection_.get(), work).wrap();
-    if (result.is_error()) {
-      LOG(FATAL) << "Cannot commit history starting at " << first << ": " << result.error();
-    }
-    if (live_) td::actor::send_closure(live_->progress, &ProgressTracker::notify);
-    for (auto& task : tasks) task.promise_.set_result(inserted);
+  if (connection_.empty()) {
+    connection_ = td::actor::create_actor<pg::PgConnectionActor>(
+        td::actor::ActorOptions().with_name("HistoryDB").with_poll(), conninfo_);
   }
+  HistoryTransaction work{batch, actions, roots, force_, gramstat_, live_, roots.rbegin()->first};
+  auto result = co_await persist(connection_.get(), work).wrap();
+  if (result.is_error()) {
+    LOG(FATAL) << "Cannot commit history starting at " << first << ": " << result.error();
+  }
+  if (live_) td::actor::send_closure(live_->progress, &ProgressTracker::notify);
+  for (auto& task : tasks) task.promise_.set_result(inserted);
   done.set_result(td::Unit{});
   co_return td::Unit{};
 }

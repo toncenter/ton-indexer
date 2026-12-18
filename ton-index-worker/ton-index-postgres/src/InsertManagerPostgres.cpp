@@ -3414,8 +3414,9 @@ std::vector<std::uint32_t> InsertManagerPostgres::read_existing(std::int32_t fir
   std::string sql = "SELECT seqno";
   if (live_ || collect_gramstat_) sql += ", root_hash::text";
   if (collect_gramstat_) sql += ", NOT EXISTS (SELECT FROM gramstat.account_deltas WHERE mc_seqno = blocks.seqno)";
-  sql += " FROM blocks WHERE workchain = -1 AND seqno = mc_block_seqno AND mc_block_seqno >= $1";
-  if (last > 0) sql += " AND mc_block_seqno <= " + std::to_string(last);
+  // Constrain both the partition key and the partial masterchain index.
+  sql += " FROM blocks WHERE workchain = -1 AND seqno = mc_block_seqno AND mc_block_seqno >= $1 AND seqno >= $1";
+  if (last > 0) sql += " AND mc_block_seqno <= " + std::to_string(last) + " AND seqno <= " + std::to_string(last);
 
   auto existing = std::make_shared<ExistingBlocks>();
   std::vector<std::uint32_t> complete;

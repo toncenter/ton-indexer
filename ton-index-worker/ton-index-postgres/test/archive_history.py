@@ -119,7 +119,36 @@ def exercise(binary, env, psql):
     # replacement must restore the exact rows and keep diagnostics idempotent.
     asyncio.run(fault(binary, env, "lost-commit", client_mode="replay"))
     assert classification() == expected
-    print("archive transaction recovery, snapshots, events and PQ OK")
+    # A pre-existing root alone cannot confirm a metrics backfill. Losing
+    # the COMMIT reply must not cause a second UPSERT or any MCH replacement.
+    proc = subprocess.run([binary, "conflict"], env=env, cwd=env["PGHOST"], capture_output=True, text=True, timeout=20)
+    assert proc.returncode and "Conflicting masterchain block" in proc.stderr, proc.stderr
+    assert sql("SELECT count(*) FROM gramstat.account_deltas") == "0"
+    sql("""
+        CREATE SEQUENCE metrics_attempts;
+        CREATE FUNCTION uncertain_metrics() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          IF nextval('metrics_attempts') IN (1, 3) THEN RAISE SQLSTATE '40003'; END IF;
+          RETURN NEW;
+        END $$;
+        CREATE CONSTRAINT TRIGGER uncertain_metrics AFTER INSERT ON gramstat.account_deltas
+            DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.mc_seqno IN (5,9))
+            EXECUTE FUNCTION uncertain_metrics();
+        CREATE FUNCTION reject_update() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'repeated metrics write'; END $$;
+        CREATE TRIGGER reject_update BEFORE UPDATE ON gramstat.account_deltas
+            FOR EACH ROW EXECUTE FUNCTION reject_update();
+    """)
+    for mode in ("metrics", "mixed-metrics"):
+        asyncio.run(fault(binary, env, "lost-commit", client_mode=mode))
+        assert classification() == expected
+    assert sql("SELECT last_value FROM metrics_attempts") == "4"
+    assert sql("SELECT count(*) FROM blocks WHERE seqno=13") == "1"
+    for table in ("gramstat.account_deltas", "gramstat.deployments"):
+        assert sql(f"SELECT array_agg(mc_seqno ORDER BY mc_seqno) FROM {table}") == "{5,9,13}"
+    assert sql("SELECT count(DISTINCT xmin::text) FROM (SELECT xmin FROM blocks WHERE seqno=13 UNION ALL "
+               "SELECT xmin FROM gramstat.account_deltas WHERE mc_seqno IN (9,13)) AS writes") == "1"
+    print("archive transaction recovery, metrics, snapshots, events and PQ OK")
 
 
 def main():
