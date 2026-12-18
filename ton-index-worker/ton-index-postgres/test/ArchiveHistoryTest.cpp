@@ -111,7 +111,10 @@ InsertTaskStruct fixture(std::uint32_t seqno) {
       a.mc_seqno_end = seqno;
       t.rescue = a;
       t.rescue.type = "unknown";
-      if (id == 92) t.skipped_payload_actions = 1;  // only a partial action set survived encoding
+      if (id == 92) {
+        t.skipped_payload_actions = 1;
+        t.failure_reason = std::string(196, 'x') + "€€";
+      }
     }
   } else if (seqno == 10 || seqno == 12 || seqno >= 100) {
     auto& t = trace(seqno * 10, mch::TraceOutcome::skipped_capped);
@@ -241,9 +244,10 @@ class Test : public td::actor::Actor {
   }
 
   td::actor::Task<td::Unit> run() {
+    const bool replay = mode_ == "replay" || mode_ == "replay-raw";
     if (mode_ == "incomplete" || mode_ == "missing" || mode_ == "omitted" || mode_ == "no-rescue" ||
-        mode_ == "rejected" || mode_ == "replay") {
-      auto writer = td::actor::create_actor<HistoryWriter>("FaultWriter", "", mode_ == "replay", false, true);
+        mode_ == "rejected" || replay) {
+      auto writer = td::actor::create_actor<HistoryWriter>("FaultWriter", "", replay, false, mode_ != "replay-raw");
       std::vector<InsertTaskStruct> batch;
       batch.push_back(fixture(5));
       batch.push_back(fixture(9));

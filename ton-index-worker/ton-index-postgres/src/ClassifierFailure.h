@@ -1,7 +1,11 @@
 #pragma once
 
+#include "td/utils/utf8.h"
+
 #include <pqxx/pqxx>
 
+#include <algorithm>
+#include <bit>
 #include <exception>
 #include <new>
 #include <string>
@@ -28,8 +32,29 @@ inline bool is_connection_error(std::exception_ptr error) {
   }
 }
 
-inline std::string bounded_reason(std::string reason) {
-  return reason.substr(0, reason.find_first_of("\r\n")).substr(0, 200);
+inline std::string bounded_reason(std::string_view reason) {
+  constexpr std::size_t max_bytes = 200;
+  std::string result;
+  result.reserve(std::min(reason.size(), max_bytes));
+  while (!reason.empty() && result.size() < max_bytes) {
+    const auto first = static_cast<unsigned char>(reason.front());
+    if (first == '\r' || first == '\n') break;
+    if (first < 0x80) {
+      result.push_back(first == 0 ? '?' : reason.front());
+      reason.remove_prefix(1);
+      continue;
+    }
+    const std::string glyph(reason.substr(0, std::countl_one(first)));
+    if (!td::check_utf8(glyph)) {
+      result.push_back('?');
+      reason.remove_prefix(1);
+      continue;
+    }
+    if (result.size() + glyph.size() > max_bytes) break;
+    result += glyph;
+    reason.remove_prefix(glyph.size());
+  }
+  return result;
 }
 
 inline std::string classifier_failure_reason(std::exception_ptr error,

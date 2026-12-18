@@ -157,9 +157,9 @@ struct Output {
   ClassifierWriterStats stats;
   std::vector<std::string> failed, reasons;
 
-  void failure(const TraceRows& trace, std::string reason) {
+  void failure(const TraceRows& trace, const std::string& reason) {
     failed.push_back(trace.id);
-    reasons.push_back(bounded_reason(std::move(reason)));
+    reasons.push_back(reason);
   }
 };
 
@@ -248,7 +248,7 @@ Task<td::Unit> flush(const Tx& tx, std::span<const TraceRows* const> chunk, Outp
   co_return td::Status::Error(pg::InvalidRequest, "Cannot persist actions for trace " + first.id + ": " + reason);
 }
 
-Task<td::Unit> write_blocks(const Tx& tx, const PreparedActions& blocks, Output& out) {
+Task<td::Unit> write_blocks(const Tx& tx, const PreparedActions& blocks, Output& out, bool replay = false) {
   constexpr std::size_t max_bytes = 16u << 20;
   std::vector<const TraceRows*> chunk;
   std::size_t bytes = 0;
@@ -270,15 +270,36 @@ Task<td::Unit> write_blocks(const Tx& tx, const PreparedActions& blocks, Output&
   }
   co_await flush(tx, chunk, out);
   if (!out.failed.empty()) {
-    out.stats.failed_traces += affected(co_await tx.exec(kInsertFailuresBulk, {array(out.failed), array(out.reasons)}));
+    std::string sql = kInsertFailuresBulk;
+    if (replay) {
+      sql += " WHERE NOT EXISTS (SELECT FROM _classifier_failed_traces f "
+             "WHERE f.trace_id=u.t::tonhash AND NOT f.broken AND f.error=u.e)";
+    }
+    out.stats.failed_traces += affected(co_await tx.exec(std::move(sql), {array(out.failed), array(out.reasons)}));
   }
+  co_return td::Unit{};
+}
+
+// Take the same locks for history replay and explicit tasks. Use a separate
+// statement so subsequent deletes see the preceding writer's commit.
+Task<td::Unit> lock_blocks(const Tx& tx, const std::string& seqnos) {
+  co_await tx.exec("SELECT pg_advisory_xact_lock($2::bigint + seqno) "
+                   "FROM unnest($1::int[]) AS blocks(seqno) ORDER BY seqno",
+                   {seqnos, std::to_string(kClassifyLockBase)});
+  co_return td::Unit{};
+}
+
+Task<td::Unit> clear_blocks(const Tx& tx, const std::string& seqnos) {
+  co_await tx.exec("DELETE FROM action_accounts WHERE trace_mc_seqno_end=ANY($1::int[])", {seqnos});
+  co_await tx.exec("DELETE FROM actions WHERE trace_mc_seqno_end=ANY($1::int[])", {seqnos});
   co_return td::Unit{};
 }
 
 Task<TaskWriteResult> replace(const Tx& tx, const PreparedActions& blocks, const TaskWrite& task, Output& out) {
   co_await tx.exec("SET LOCAL lock_timeout='10s'");
   const auto key = std::to_string(task.mc_seqno);
-  co_await tx.exec("SELECT pg_advisory_xact_lock($1::bigint)", {std::to_string(kClassifyLockBase + task.mc_seqno)});
+  const auto seqnos = array(std::vector{task.mc_seqno});
+  co_await lock_blocks(tx, seqnos);
   // The task rows are the receipt for an ambiguous COMMIT. Lock them before
   // checking eligibility so a late worker cannot replace a newer result.
   const auto ids = array(task.task_ids);
@@ -289,8 +310,7 @@ Task<TaskWriteResult> replace(const Tx& tx, const PreparedActions& blocks, const
       "SELECT 1 FROM blocks WHERE workchain=-1 AND seqno=$1 AND mc_block_seqno=$1", {key});
   if (!PQntuples(history.get())) co_return TaskWriteResult::ineligible;
   if (task.whole_seqno) {
-    co_await tx.exec("DELETE FROM action_accounts WHERE trace_mc_seqno_end=$1", {key});
-    co_await tx.exec("DELETE FROM actions WHERE trace_mc_seqno_end=$1", {key});
+    co_await clear_blocks(tx, seqnos);
   } else {
     for (const auto& trace : task.bc->traces) {
       const auto ctx = row_context(trace.trace);
@@ -319,10 +339,17 @@ Task<TaskWriteResult> transaction(PgId db, const PreparedActions& blocks, const 
 
 }  // namespace
 
-Task<td::Unit> write_actions(PgId db, std::uint64_t lease, const PreparedActions& blocks) {
+Task<td::Unit> write_actions(PgId db, std::uint64_t lease, const PreparedActions& blocks, bool replay) {
   Tx tx{db, lease, std::chrono::steady_clock::now() + std::chrono::seconds(30)};
+  if (replay) {
+    std::vector<std::uint32_t> seqnos;
+    for (const auto& [seqno, _] : blocks) seqnos.push_back(seqno);
+    const auto keys = array(seqnos);
+    co_await lock_blocks(tx, keys);
+    co_await clear_blocks(tx, keys);
+  }
   Output out;
-  co_await write_blocks(tx, blocks, out);
+  co_await write_blocks(tx, blocks, out, replay);
   co_return td::Unit{};
 }
 

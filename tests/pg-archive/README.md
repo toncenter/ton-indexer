@@ -21,7 +21,7 @@ Add `--enable-classifier` to compute actions during import.
 
 Parallel workers must use disjoint ranges. Preserve the trace prewarm window
 at each boundary. Restart with the original arguments to fill missing blocks.
-A forced reindex uses staged upserts. It does not remove obsolete rows.
+A forced reindex uses staged upserts for raw history.
 
 ## Classify or replace an explicit range
 
@@ -33,7 +33,8 @@ complete result. The live frontier covers history and its actions together.
 Operators choose the flag independently on each invocation. Use it consistently
 on all writers if you need actions throughout the archive. Neither the flag nor
 per-block coverage is tracked in PostgreSQL. Ordinary resume skips imported
-blocks. Forced history replay also preserves existing classification.
+blocks. With `--force --enable-classifier`, replay replaces the full set of
+actions and account links for each processed block, including empty results.
 
 To classify a known range imported without the flag, or to update existing
 actions, verify history is present and enqueue its inclusive bounds. Use the

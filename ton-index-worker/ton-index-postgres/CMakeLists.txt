@@ -82,7 +82,7 @@ add_executable(classifier-failure-test
 )
 target_include_directories(classifier-failure-test PRIVATE src)
 target_compile_features(classifier-failure-test PRIVATE cxx_std_20)
-target_link_libraries(classifier-failure-test PRIVATE pqxx)
+target_link_libraries(classifier-failure-test PRIVATE pqxx tdutils)
 
 enable_testing()
 add_test(NAME classifier_failure COMMAND classifier-failure-test)

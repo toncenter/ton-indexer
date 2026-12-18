@@ -56,6 +56,8 @@ def exercise(binary, env, psql):
     assert sql("SELECT count(*) FROM action_accounts WHERE trace_end_utime=4294967295") == "5"
     assert sql("SELECT success,encode(payload,'hex') FROM actions WHERE trace_mc_seqno_end=10") == "f|0180"
     assert sql("SELECT type FROM actions WHERE end_lt=92") == "unknown"
+    assert sql("SELECT f.error FROM _classifier_failed_traces f JOIN actions a USING (trace_id) "
+               "WHERE a.end_lt=92") == "x" * 196 + "€"
     assert sql("SELECT count(*) FROM action_accounts WHERE trace_mc_seqno_end=11") == "1"
     assert sql("SELECT last_value FROM attempts") == "3"
     assert sql("SELECT array_agg(seqno ORDER BY seqno) FROM blocks") == "{5,9,10,11}"
@@ -83,12 +85,40 @@ def exercise(binary, env, psql):
         "11|" + b"escaped\\text\t\n\r".hex() + "|" + str(coins))
     assert sql("SELECT total_weight FROM validator_cycles") == str(uint64)
     assert sql("SELECT unfreeze_utime,total_stake,bonuses FROM validator_round_results") == f"{stamp}|{coins}|{coins}"
-    # A reclassified action need not have the original identity. Replaying
-    # history must not add back the original or duplicate failure records.
-    sql("DELETE FROM action_accounts WHERE action_end_lt=91; DELETE FROM actions WHERE end_lt=91")
-    subprocess.run([binary, "replay"], env=env, timeout=20, check=True)
-    assert sql("SELECT count(*) FROM actions WHERE end_lt=91") == "0"
-    assert sql("SELECT count(*) FROM _classifier_failed_traces") == "2"
+    def classification():
+        return [sql(f"SELECT to_jsonb(t) FROM {table} t ORDER BY to_jsonb(t)")
+                for table in ("actions", "action_accounts", "_classifier_failed_traces")]
+
+    sql("""
+        DROP TRIGGER check_xid ON actions;
+        DROP TRIGGER check_xid ON action_accounts;
+        INSERT INTO _classifier_failed_traces(trace_id, broken, error)
+        SELECT trace_id, false, 'earlier diagnosis' FROM actions WHERE end_lt=92;
+    """)
+    expected = classification()
+    # Seed a different action identity, a stale account for a retained action,
+    # and stale rows in block 5, whose new classification is empty.
+    sql("""
+        UPDATE actions SET action_id=repeat('A',43)||'=', type='obsolete' WHERE end_lt=91;
+        UPDATE action_accounts SET action_id=repeat('A',43)||'=' WHERE action_end_lt=91;
+        UPDATE action_accounts SET account='0:'||repeat('1',64) WHERE action_end_lt=92;
+        UPDATE actions SET trace_mc_seqno_end=5 WHERE end_lt=90;
+        UPDATE action_accounts SET trace_mc_seqno_end=5 WHERE action_end_lt=90;
+    """)
+    previous = classification()
+    subprocess.run([binary, "replay-raw"], env=env, timeout=20, check=True)
+    assert classification() == previous
+
+    sql("ALTER TABLE action_accounts ADD CONSTRAINT fail_replay CHECK (action_end_lt <> 91) NOT VALID")
+    proc = subprocess.run([binary, "replay"], env=env, cwd=env["PGHOST"], capture_output=True, text=True, timeout=20)
+    assert proc.returncode and "Cannot persist actions" in proc.stderr, proc.stderr
+    assert classification() == previous
+    sql("ALTER TABLE action_accounts DROP CONSTRAINT fail_replay")
+
+    # Both blocks already exist when the COMMIT reply is lost. Repeating the
+    # replacement must restore the exact rows and keep diagnostics idempotent.
+    asyncio.run(fault(binary, env, "lost-commit", client_mode="replay"))
+    assert classification() == expected
     print("archive transaction recovery, snapshots, events and PQ OK")
 
 

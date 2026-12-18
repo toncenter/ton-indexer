@@ -4,14 +4,17 @@ check_actions() { PYTHONPATH="$dir" python3 -c 'import compare; compare.compare_
 
 python3 "$dir/monitoring.py"
 
-# Replace obsolete actions for an explicit range. Ordinary archive resume
-# and forced history replay must leave the existing classification intact.
+# Ordinary resume skips the blocks. Forced replay recomputes their actions.
 first_block=$((A+2))
 last_block=$((A+4))
 sql -c "UPDATE actions SET type='obsolete' WHERE trace_mc_seqno_end BETWEEN $first_block AND $last_block"
 worker skipped "$A" "$B" --enable-classifier
-worker forced "$A" "$B" --enable-classifier --force
 [[ $(sql -c "SELECT count(*) FROM actions WHERE type='obsolete'") -gt 0 ]]
+worker forced "$A" "$B" --enable-classifier --force
+check_actions
+
+# An explicit task can replace the same obsolete results independently.
+sql -c "UPDATE actions SET type='obsolete' WHERE trace_mc_seqno_end BETWEEN $first_block AND $last_block"
 enqueue "$first_block" "$last_block"
 enqueue "$first_block" "$last_block"
 [[ $(sql -c "SELECT count(*) FROM _classifier_tasks") == 3 ]]

@@ -22,7 +22,7 @@ async def run(binary, mode, env):
         raise RuntimeError(f"PgConnectionActor {mode} exited with status {status}")
 
 
-async def fault(binary, env, mode, drop_count=1):
+async def fault(binary, env, mode, drop_count=1, *, client_mode=None):
     # A private Unix socket avoids opening any additional TCP listeners.
     port = int(env.get("PGPORT", "5432"))
     host = env["PGHOST"]
@@ -97,7 +97,7 @@ async def fault(binary, env, mode, drop_count=1):
         async with await asyncio.start_unix_server(relay, path=f"{root}/.s.PGSQL.{port}"):
             client = dict(env, PGHOST=root, PGSSLMODE="disable", PGGSSENCMODE="disable")
             client.pop("PGHOSTADDR", None)
-            await run(binary, mode, client)
+            await run(binary, client_mode or mode, client)
             if not injected.is_set():
                 raise AssertionError(f"{mode} fault was not reached")
 

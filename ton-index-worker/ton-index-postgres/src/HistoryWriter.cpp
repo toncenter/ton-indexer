@@ -18,9 +18,8 @@ Task<pg::Reply> send(Id db, pg::Request request) {
 
 using Roots = std::map<std::uint32_t, std::string>;
 
-// A durable MC block is a receipt for the entire batch, including actions.
-// Use only exact seqnos and verify roots, even for sparse replay batches.
-Task<Roots> missing_blocks(Id db, std::uint64_t tx, Roots expected) {
+// For a fresh archive batch, the exact MC roots are a receipt for its COMMIT.
+Task<Roots> missing_blocks(Id db, Roots expected) {
   std::string seqnos = "{";
   for (const auto& [seqno, _] : expected) {
     if (seqnos.size() > 1) seqnos += ',';
@@ -28,8 +27,7 @@ Task<Roots> missing_blocks(Id db, std::uint64_t tx, Roots expected) {
   }
   seqnos += '}';
   pg::Request query{.sql = "SELECT seqno, root_hash::text FROM blocks WHERE workchain=-1 "
-                           "AND mc_block_seqno = ANY($1::int[]) AND seqno=mc_block_seqno",
-                    .transaction = tx};
+                           "AND mc_block_seqno = ANY($1::int[]) AND seqno=mc_block_seqno"};
   query.params.emplace_back(std::move(seqnos));
   auto reply = co_await send(db, std::move(query));
   auto* result = reply.result.get();
@@ -53,23 +51,14 @@ struct HistoryTransaction {
 };
 
 Task<td::Unit> write_history(Id db, std::uint64_t tx, const HistoryTransaction& work) {
-  const auto& [batch, actions, roots, replay, live, last] = work;
-  // A live restart can span an already committed suffix. Never overwrite
-  // explicit reclassification or duplicate failure records on retry.
-  mch::PreparedActions fresh;
-  if (replay && !actions.empty()) {
-    auto missing = co_await missing_blocks(db, tx, roots);
-    for (const auto& [seqno, _] : missing) fresh.emplace(seqno, actions.at(seqno));
-  }
-  for (const auto& cmd : batch.commands) {
+  for (const auto& cmd : work.batch.commands) {
     co_await send(db, {.kind = cmd.chunks ? Kind::Copy : Kind::Query,
                        .sql = cmd.sql, .chunks = cmd.chunks, .transaction = tx});
   }
-  const auto& selected = replay ? fresh : actions;
-  if (!selected.empty()) co_await mch::write_actions(db, tx, selected);
-  if (live) {
+  if (!work.actions.empty()) co_await mch::write_actions(db, tx, work.actions, work.replay);
+  if (const auto& live = work.live) {
     // Do not hold the shared leader row while waiting for state.
-    if (live->wait_for_state) co_await live->wait_for_state(last);
+    if (live->wait_for_state) co_await live->wait_for_state(work.last);
     pg::Request check{.sql = kCheckLeader, .transaction = tx};
     check.params.emplace_back(live->leader);
     auto lease = co_await send(db, std::move(check));
@@ -135,14 +124,14 @@ Task<td::Unit> persist(Id db, const HistoryTransaction& work) {
     auto error = result.move_as_error();
     uncertain |= error.code() == pg::CommitUnknown;
     LOG(WARNING) << "History batch with " << roots.size() << " MC blocks: " << error;
-    if (uncertain) {
-      const auto missing = co_await missing_blocks(db, 0, roots);
-      // Replay batches may include blocks that predate this attempt.
-      if (!work.replay && missing.empty()) {
+    // On replay the blocks may predate this attempt. Repeat the replacement.
+    if (uncertain && !work.replay) {
+      const auto missing = co_await missing_blocks(db, roots);
+      if (missing.empty()) {
         LOG(INFO) << "Confirmed history COMMIT for " << roots.size() << " masterchain blocks";
         co_return td::Unit{};
       }
-      if (!work.replay && missing.size() != roots.size()) {
+      if (missing.size() != roots.size()) {
         co_return td::Status::Error("Partial history batch after uncertain COMMIT");
       }
     }

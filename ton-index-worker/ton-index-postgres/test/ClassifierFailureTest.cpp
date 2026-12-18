@@ -42,6 +42,12 @@ void check_propagates(std::exception_ptr error, const char *description) {
 }  // namespace
 
 int main() {
+  const std::string prefix(197, 'x');
+  check(mch::bounded_reason(prefix + "€!") == prefix + "€", "keep a character ending at byte 200");
+  check(mch::bounded_reason(prefix + "🙂!") == prefix, "omit a character crossing byte 200");
+  check(mch::bounded_reason("до\xff после\r\nnext") == "до? после", "preserve text around an invalid byte");
+  check(mch::bounded_reason(std::string("a\0b\nc", 5)) == "a?b", "replace NUL and stop at newline");
+
   const auto rejected = capture(pqxx::unique_violation{"duplicate key", "INSERT", "23505"});
   check(mch::classifier_failure_reason(rejected, "sql: ", "exception: ") ==
             "sql: 23505 duplicate key",

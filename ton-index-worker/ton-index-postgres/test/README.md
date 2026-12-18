@@ -15,7 +15,8 @@ The archive test drops the response to the shared history and MCH COMMIT.
 It checks transaction IDs for blocks, actions and account links, empty blocks,
 capped traces with and without a summary, whole-trace fallback, and rollback
 when classification is missing, incomplete or rejected. History replay
-preserves existing classification and does not duplicate failure records.
+with MCH replaces obsolete actions and account links, clears empty blocks,
+and preserves prior diagnostics across a lost COMMIT reply.
 The test also covers SQLSTATE 40001 and 40003 during COPY,
 out-of-order validator snapshots, PQ commitments, sparse events, COPY
 escaping and integer bounds. For a replay of historical blocks against a
