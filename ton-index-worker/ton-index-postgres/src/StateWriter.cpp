@@ -65,10 +65,34 @@ void StateWriter::push(std::uint32_t seqno, state::Block block, td::Promise<bool
   if (head_.watermark == selected_ && pending_.contains(selected_ + 1)) drain().start_immediate().detach();
 }
 
+void StateWriter::wait_for_space(std::uint32_t seqno, td::Promise<td::Unit> ready) {
+  if (error_.is_error()) return ready.set_error(error_.clone());
+  if (seqno <= selected_ + 1 || pending_.size() < options_.buffer_blocks) return ready.set_value(td::Unit{});
+  wait_until_committed(head_.watermark + 1, std::move(ready));
+}
+
 void StateWriter::wait_until_committed(std::uint32_t seqno, td::Promise<td::Unit> done) {
+  wait_for_history(seqno, 0, std::move(done));
+}
+
+void StateWriter::wait_for_history(std::uint32_t seqno, double timeout, td::Promise<td::Unit> done) {
   if (error_.is_error()) return done.set_error(error_.clone());
   if (seqno <= head_.watermark) return done.set_value(td::Unit{});
-  waiters_.emplace(seqno, std::move(done));
+  const auto deadline = timeout > 0 ? td::Timestamp::in(timeout) : td::Timestamp::never();
+  waiters_.emplace(seqno, Waiter{deadline, std::move(done)});
+  alarm_timestamp().relax(deadline);
+}
+
+void StateWriter::alarm() {
+  for (auto it = waiters_.begin(); it != waiters_.end();) {
+    if (it->second.deadline && it->second.deadline.is_in_past()) {
+      auto expired = waiters_.extract(it++);
+      expired.mapped().done.set_error(td::Status::Error(WaitExpired, "Timeout waiting for state COMMIT"));
+    } else {
+      alarm_timestamp().relax(it->second.deadline);
+      ++it;
+    }
+  }
 }
 
 void StateWriter::cancel(td::Status reason) {
@@ -77,7 +101,7 @@ void StateWriter::cancel(td::Status reason) {
   error_ = std::move(reason);
   db_.reset();
   pending_.clear();
-  for (auto& [_, done] : waiters_) done.set_error(error_.clone());
+  for (auto& [_, waiter] : waiters_) waiter.done.set_error(error_.clone());
   waiters_.clear();
 }
 
@@ -117,9 +141,10 @@ Task<td::Unit> StateWriter::drain() {
       break;
     }
     head_.watermark = selected_;
+    if (baseline_) baseline_->state_watermark.store(selected_);
     while (!waiters_.empty() && waiters_.begin()->first <= head_.watermark) {
       auto waiter = waiters_.extract(waiters_.begin());
-      waiter.mapped().set_value(td::Unit{});
+      waiter.mapped().done.set_value(td::Unit{});
     }
   }
   co_return td::Unit{};

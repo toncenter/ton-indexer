@@ -138,3 +138,30 @@ IDs, row heights or account timestamps, which have different snapshot
 semantics. Code and method dictionaries may retain additional entries.
 The [synthetic cases](../../ton-index-worker/ton-index-postgres/test/README.md#state-writer)
 cover historical DNS authors, which cannot be reconstructed from a snapshot.
+
+## Live worker
+
+Build `ton-index-postgres` and `ton-index-postgres-migrate`. Use the Linux
+[archive test environment](../pg-archive/README.md) with Docker, pgton,
+`PGPASSWORD`, a writable absolute `OUT` path and a readable node at `TON_DB`.
+Choose a fresh prefix and an inclusive MC interval already loaded into
+`LIVE_CONTROL_DB` by a continuous v1.4 archive run with MCH.
+
+```bash
+export LIVE_CONTROL_DB=archive_mch LIVE_CONTROL_PORT=5010
+export A=111856200 B=111856263
+for role in standalone split cold hot; do
+    tests/pg-state/live.sh demo "$role" || exit 1
+done
+```
+
+The script creates `demo_<role>` in hot (5000) or cold (5010). Split and
+hot also create `demo_<role>_state` on 5020. Each worker reads the node
+through a read-only mount. After the live frontier reaches B the script
+stops its own container and compares blocks, transactions, messages, traces,
+actions and account links in [A, B]. A live run can commit beyond B.
+
+Split also creates `demo_split_restored` on both 5010 and 5020. It restarts
+once with an older state and once with an older history, passing a different
+`--from`. Triggers reject writes to previously committed data. Use these
+databases only for testing.

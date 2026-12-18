@@ -368,5 +368,7 @@ create table _ton_state_watermark
     id           integer primary key check (id = 1),
     value        integer not null check (value >= 0),
     writer_epoch uuid not null,
+    live_from    integer check (live_from > 0 AND live_from::bigint <= value::bigint + 1),
+    incomplete   boolean not null default false,
     updated_at   timestamptz not null default now()
 );

@@ -81,7 +81,7 @@ def compare_classification(expect_deferred=False):
 def compare_live(mch):
     # Live can commit past B before the test stops it. Compare only the
     # completed interval against an uninterrupted 1.4 archive.
-    control = (os.environ["LIVE_CONTROL_DB"], COLD[1])
+    control = (os.environ["LIVE_CONTROL_DB"], os.getenv("LIVE_CONTROL_PORT", COLD[1]))
     bounds = (int(os.environ["A"]), int(os.environ["B"]))
     keys = {"blocks": "mc_block_seqno", "transactions": "mc_block_seqno",
             "messages": "mc_seqno", "traces": "mc_seqno_end"}

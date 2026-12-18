@@ -106,7 +106,7 @@ psql -X -d "$STATE_PG" -v seqno="$S" -f ton-index-worker/ton-index-postgres/init
 При успехе скрипт создаёт одну строку с `value=S` и новым `writer_epoch`.
 Ошибки откатывают транзакцию. Повторный запуск не заменяет поколение.
 После публикации scanner и загрузка авторов в эту базу запрещены.
-Прогресс истории `F` устанавливается отдельно.
+Порядок инициализации истории и запуска воркеров описан в [инструкции по live-индексации](live-indexing.md).
 
 ```sql
 SELECT value, writer_epoch, dns_from, dns_writers

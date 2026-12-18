@@ -56,6 +56,5 @@ SELECT write_op, count(*), max(source_mc_seqno)
 FROM dns_wallet_writers GROUP BY write_op;
 ```
 
-Восстановление готовит данные снимка. Обновление авторов после `S`
-и чтение таблицы в API требуют подключения `StateWriter` и перевода
-API на PostgreSQL. Пока API читает эти данные из Kvrocks.
+После публикации снимка [live-воркер](live-indexing.md) обновляет
+авторов начиная с `S + 1`. Пока API читает эти данные из Kvrocks.

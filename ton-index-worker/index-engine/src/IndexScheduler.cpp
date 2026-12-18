@@ -246,8 +246,8 @@ void IndexScheduler::process_resume_seqno(td::Result<InsertManagerInterface::Res
     }
     LOG(INFO) << "Next seqno from indexer progress: " << next_seqno;
 
-    if (resume_state.initialized_from_cli) {
-        LOG(INFO) << "Initialized indexer progress from --from; starting exactly from " << next_seqno;
+    if (resume_state.new_history) {
+        LOG(INFO) << "Initialized history, starting at " << next_seqno;
         start_from_seqno(next_seqno, true);
         return;
     }

@@ -14,7 +14,6 @@
 #include "FailoverWatchdog.h"
 #include "InsertManagerPostgres.h"
 #include "Storage.h"
-#include "KvrocksClient.h"
 #include "TraceAssembler.h"
 #include "ClassificationTaskRunner.h"
 
@@ -57,14 +56,12 @@ int main(int argc, char *argv[]) {
   bool custom_types = false;
   bool create_indexes = true;
   bool run_migrations = true;
-  bool kvrocks_skip_current_tables = false;
   std::optional<std::string> state_pg;
   bool pg_no_copy = false;
   bool gramstat = false;
   double failover_check_interval = 10.0;
   std::uint32_t failover_strikes = 3;
   InsertManagerPostgres::Credential credential;
-  KvrocksConfig kvrocks_config;
   PartitionManagerConfig partition_config;
   bool testnet = false;
 
@@ -143,51 +140,6 @@ int main(int argc, char *argv[]) {
   p.add_option('d', "dbname", "PostgreSQL database name", [&](td::Slice value) {
     LOG(WARNING) << "Using --dbname option is deprecated, use --pg with connection string instead";
     credential.dbname = value.str();
-  });
-
-  p.add_option('\0', "kvrocks", "Kvrocks direct Redis URI, e.g. tcp://127.0.0.1:6666/0", [&](td::Slice value) {
-    kvrocks_config.enabled = true;
-    kvrocks_config.uri = value.str();
-  });
-  p.add_checked_option('\0', "kvrocks-sentinels", "Comma-separated Kvrocks Sentinel nodes, e.g. 127.0.0.1:26379,127.0.0.1:26380", [&](td::Slice value) {
-    try {
-      kvrocks_config.enabled = true;
-      kvrocks_config.sentinel_nodes = parse_kvrocks_sentinel_nodes(value.str());
-    } catch (const std::exception &e) {
-      return td::Status::Error(ton::ErrorCode::error, PSLICE() << "bad value for --kvrocks-sentinels: " << e.what());
-    }
-    return td::Status::OK();
-  });
-  p.add_option('\0', "kvrocks-master", "Kvrocks Sentinel master name", [&](td::Slice value) {
-    kvrocks_config.sentinel_master_name = value.str();
-  });
-  p.add_option('\0', "kvrocks-user", "Kvrocks username", [&](td::Slice value) {
-    kvrocks_config.user = value.str();
-  });
-  p.add_option('\0', "kvrocks-password", "Kvrocks password", [&](td::Slice value) {
-    kvrocks_config.password = value.str();
-  });
-  p.add_option('\0', "kvrocks-skip-current-tables", "Write only Kvrocks lookup tables; skip current/upsert tables", [&]() {
-    kvrocks_skip_current_tables = true;
-  });
-  p.add_checked_option('\0', "kvrocks-db", "Kvrocks logical database number", [&](td::Slice value) {
-    int v;
-    try {
-      v = std::stoi(value.str());
-    } catch (...) {
-      return td::Status::Error(ton::ErrorCode::error, "bad value for --kvrocks-db: not a number");
-    }
-    if (v < 0) {
-      return td::Status::Error(ton::ErrorCode::error, "bad value for --kvrocks-db: must be non-negative");
-    }
-    kvrocks_config.db = v;
-    return td::Status::OK();
-  });
-  p.add_option('\0', "kvrocks-sentinel-user", "Kvrocks Sentinel username", [&](td::Slice value) {
-    kvrocks_config.sentinel_user = value.str();
-  });
-  p.add_option('\0', "kvrocks-sentinel-password", "Kvrocks Sentinel password", [&](td::Slice value) {
-    kvrocks_config.sentinel_password = value.str();
   });
 
   p.add_option('\0', "pg-manage-partitions", "Manage PostgreSQL range partitions for historical tables", [&]() {
@@ -357,7 +309,7 @@ int main(int argc, char *argv[]) {
     return td::Status::OK();
   });
 
-  p.add_checked_option('\0', "failover-check-interval", "Seconds between failover watchdog checks for Postgres/Kvrocks progress regression; 0 disables the watchdog (default: 10)", [&](td::Slice value) {
+  p.add_checked_option('\0', "failover-check-interval", "Seconds between failover watchdog checks for history and state progress regression; 0 disables the watchdog (default: 10)", [&](td::Slice value) {
     double v;
     try {
       v = std::stod(value.str());
@@ -634,20 +586,6 @@ int main(int argc, char *argv[]) {
     LOG(ERROR) << "Classification workers and trace cap must be positive";
     return 2;
   }
-  if (kvrocks_config.enabled) {
-    if (kvrocks_config.use_sentinel() && kvrocks_config.uri.size() > 0) {
-      LOG(ERROR) << "Use either --kvrocks or --kvrocks-sentinels, not both";
-      std::_Exit(2);
-    }
-    if (kvrocks_config.use_sentinel() && kvrocks_config.sentinel_master_name.empty()) {
-      LOG(ERROR) << "--kvrocks-master is required with --kvrocks-sentinels";
-      std::_Exit(2);
-    }
-  }
-  if (kvrocks_skip_current_tables && !kvrocks_config.enabled) {
-    LOG(ERROR) << "--kvrocks-skip-current-tables requires --kvrocks or --kvrocks-sentinels";
-    std::_Exit(2);
-  }
   if (working_dir.size() == 0) {
     LOG(ERROR) << "Please specify working directory with -W or --working-dir";
     std::_Exit(2);
@@ -680,8 +618,8 @@ int main(int argc, char *argv[]) {
   }
   std::optional<InsertManagerPostgres::ArchiveRange> archive;
   if (bounded_archive_range) {
-    if (!no_leader || kvrocks_config.enabled || pg_no_copy) {
-      LOG(ERROR) << "Archive indexing requires --no-leader and COPY, without Kvrocks";
+    if (!no_leader || pg_no_copy) {
+      LOG(ERROR) << "Archive indexing requires --no-leader and COPY";
       return 2;
     }
     archive = InsertManagerPostgres::ArchiveRange{from_seqno, to_seqno, force_index};
@@ -697,13 +635,13 @@ int main(int argc, char *argv[]) {
       std::optional<storage::Role> state;
       if (state_pg) state = storage::read_role(*state_pg);
       layout = storage::resolve(history, state, bounded_archive_range);
-      if (layout.state != storage::StateTarget::None) {
-        LOG(ERROR) << "Live indexing requires " << (state_pg ? "external" : "local")
-                   << " StateWriter, which is not available yet";
+      if (layout.state == storage::StateTarget::Local) state_pg = credential.get_connection_string();
+      if (!bounded_archive_range && max_insert_actors > 12) {
+        LOG(ERROR) << "Live indexing supports at most 12 parallel history writers";
         return 2;
       }
-      if (kvrocks_config.enabled || pg_no_copy) {
-        LOG(ERROR) << "History indexing requires COPY without Kvrocks";
+      if (pg_no_copy) {
+        LOG(ERROR) << "History indexing requires COPY";
         return 2;
       }
     } catch (const std::exception& e) {
@@ -743,7 +681,8 @@ int main(int argc, char *argv[]) {
   td::actor::Scheduler scheduler({td::actor::Scheduler::NodeInfo{threads, io_workers}});
   if (!mch_task_mode) scheduler.run_in_context([&] {
     insert_manager_ = td::actor::create_actor<InsertManagerPostgres>(
-        "insertmanager", credential, partition_config, layout.bodies, archive, failover_baseline, gramstat, enable_classifier);
+        "insertmanager", credential, partition_config, layout.bodies, archive, failover_baseline, gramstat, enable_classifier,
+        state_pg, max_data_depth);
   });
   scheduler.run_in_context([&] { parse_manager_ = td::actor::create_actor<ParseManager>("parsemanager"); });
   scheduler.run_in_context([&] {
@@ -801,18 +740,12 @@ int main(int argc, char *argv[]) {
     });
     if (!bounded_archive_range && failover_check_interval > 0) {
       scheduler.run_in_context([&] {
-        std::shared_ptr<sw::redis::Redis> watchdog_kvrocks;
-        if (kvrocks_config.enabled && !kvrocks_skip_current_tables) {
-          auto watchdog_kvrocks_config = kvrocks_config;
-          watchdog_kvrocks_config.pool_size = 2;
-          watchdog_kvrocks = KvrocksClient(watchdog_kvrocks_config).make_redis();
-        }
         auto scheduler_actor = index_scheduler_.get();
         FailoverWatchdog::ContiguousIndexedSeqnoGetter getter = [scheduler_actor](td::Promise<std::int32_t> promise) {
           td::actor::send_closure(scheduler_actor, &IndexScheduler::get_contiguous_indexed_seqno, std::move(promise));
         };
         failover_watchdog_ = td::actor::create_actor<FailoverWatchdog>(
-            "failoverwatchdog", credential.get_connection_string(), std::move(watchdog_kvrocks), std::move(getter),
+            "failoverwatchdog", credential.get_connection_string(), state_pg, std::move(getter),
             failover_baseline, FailoverWatchdog::Options{failover_check_interval, failover_strikes});
       });
     }

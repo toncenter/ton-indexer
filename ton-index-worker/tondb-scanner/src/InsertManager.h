@@ -26,9 +26,9 @@ public:
   };
   struct ResumeState {
     std::uint32_t next_seqno;
-    bool initialized_from_cli;
+    bool new_history;
     std::uint32_t pg_next_seqno;
-    std::optional<std::uint32_t> kvrocks_next_seqno;
+    std::optional<std::uint32_t> state_next_seqno;
   };
 
   struct TraceInventoryRow {

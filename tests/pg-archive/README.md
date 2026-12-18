@@ -56,10 +56,8 @@ preserves the previous results. The worker can exit with deferred tasks.
 
 ## Start a live history worker
 
-Live indexing supports a cold database without `--state-pg`.
-A standalone database selects local state. A cold or hot database with
-`--state-pg` selects a separate state database. These configurations fail
-before writing until StateWriter is integrated. Hot requires a state DSN.
+This example runs a cold history worker without `--state-pg`. For standalone,
+cold with state, and hot with state, see the [live startup procedure](../../docs/runbooks/procedures/live-indexing.md).
 Partition management is independent of state selection.
 
 Stop archive writers before initializing the archive frontier. For the

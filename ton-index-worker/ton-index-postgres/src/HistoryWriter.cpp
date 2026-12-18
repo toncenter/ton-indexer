@@ -3,6 +3,7 @@
 #include "GramstatPostgres.h"
 #include "ClassifierWriter.h"
 #include "LeaderLease.h"
+#include "StateWriter.h"
 
 #include <map>
 #include <set>
@@ -61,7 +62,13 @@ Task<td::Unit> write_history(Id db, std::uint64_t tx, const HistoryTransaction& 
   if (!work.actions.empty()) co_await mch::write_actions(db, tx, work.actions, work.force);
   if (const auto& live = work.live) {
     // Do not hold the shared leader row while waiting for state.
-    if (live->wait_for_state) co_await live->wait_for_state(work.last);
+    if (live->wait_for_state) {
+      auto ready = co_await live->wait_for_state(work.last).wrap();
+      if (ready.is_error()) {
+        if (ready.error().code() == StateWriter::WaitExpired) co_return ready.move_as_error();
+        co_return td::Status::Error(pg::InvalidRequest, PSLICE() << "State writer stopped: " << ready.error());
+      }
+    }
     pg::Request check{.sql = kCheckLeader, .transaction = tx};
     check.params.emplace_back(live->leader);
     auto lease = co_await send(db, std::move(check));
@@ -147,7 +154,8 @@ std::shared_ptr<const mch::PreparedBlock> prepare_block_actions(const InsertTask
 Task<td::Unit> persist(Id db, const HistoryTransaction& work) {
   const auto& roots = work.roots;
   bool uncertain = false;
-  for (int attempt = 0; ; ++attempt) {
+  int retries = 0;
+  for (;;) {
     auto result = co_await write_transaction(db, work).wrap();
     if (result.is_ok()) co_return td::Unit{};
     auto error = result.move_as_error();
@@ -164,10 +172,11 @@ Task<td::Unit> persist(Id db, const HistoryTransaction& work) {
         co_return td::Status::Error("Partial history batch after uncertain COMMIT");
       }
     }
-    if (attempt >= 3 || error.code() == pg::InvalidRequest) {
+    if (error.code() == StateWriter::WaitExpired) continue;
+    if (retries >= 3 || error.code() == pg::InvalidRequest) {
       co_return std::move(error);
     }
-    co_await coro_sleep(td::Timestamp::in(0.25 * (1 << attempt)));
+    co_await coro_sleep(td::Timestamp::in(0.25 * (1 << retries++)));
   }
 }
 }  // namespace

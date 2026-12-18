@@ -41,31 +41,20 @@ target_link_libraries(archive-history PUBLIC tondb-scanner pqxx pg-connection-ac
 add_executable(test-archive-history EXCLUDE_FROM_ALL test/ArchiveHistoryTest.cpp)
 target_link_libraries(test-archive-history PRIVATE archive-history)
 
-add_executable(ton-index-postgres
-    src/main.cpp
+add_library(live-writer STATIC
     src/FailoverWatchdog.cpp
     src/InsertManagerPostgres.cpp
-    src/ClassificationTaskRunner.cpp
-    src/KvrocksClient.cpp
-    src/KvrocksProgress.cpp
+    src/StateStartup.cpp
     src/PartitionManagerPostgres.cpp
 )
+target_link_libraries(live-writer PUBLIC archive-history state-writer)
 
-target_include_directories(ton-index-postgres
-    PUBLIC ${CMAKE_CURRENT_BINARY_DIR}/../external/redis-plus-plus/src
-)
-target_compile_features(ton-index-postgres PRIVATE cxx_std_20)
-target_link_libraries(
-    ton-index-postgres
-    archive-history
-    index-engine-core
-    tondb-scanner
-    ton-kvrocks-state
-    ton-observability
-    mch-classify
-    pqxx
-    redis++_static
-)
+add_executable(test-live-state EXCLUDE_FROM_ALL test/LiveStateTest.cpp)
+target_link_libraries(test-live-state PRIVATE live-writer)
+add_dependencies(test-live-state ton-index-postgres-migrate test-archive-history)
+
+add_executable(ton-index-postgres src/main.cpp src/ClassificationTaskRunner.cpp)
+target_link_libraries(ton-index-postgres PRIVATE live-writer)
 target_link_options(ton-index-postgres PUBLIC -rdynamic)
 
 install(TARGETS ton-index-postgres RUNTIME DESTINATION bin)
@@ -130,6 +119,11 @@ if (Python3_Interpreter_FOUND AND GRAMSTAT_INITDB AND GRAMSTAT_PG_CTL)
         $<TARGET_FILE:test-state-writer> ${GRAMSTAT_INITDB} ${GRAMSTAT_PG_CTL}
         $<TARGET_FILE:ton-index-postgres-migrate>)
     set_tests_properties(state_writer PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    add_test(NAME live_state COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test/live_state.py
+        $<TARGET_FILE:test-live-state> ${GRAMSTAT_INITDB} ${GRAMSTAT_PG_CTL}
+        $<TARGET_FILE:ton-index-postgres-migrate>)
+    set_tests_properties(live_state PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 150)
     add_test(NAME live_history COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/test/live_history.py
         $<TARGET_FILE:test-archive-history> ${GRAMSTAT_INITDB} ${GRAMSTAT_PG_CTL}

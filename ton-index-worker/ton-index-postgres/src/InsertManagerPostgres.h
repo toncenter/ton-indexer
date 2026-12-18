@@ -8,6 +8,7 @@
 #include "FailoverBaseline.h"
 #include "InsertManagerBase.h"
 #include "LeaderLease.h"
+#include "StateWriter.h"
 #include "PartitionManagerPostgres.h"
 
 
@@ -42,6 +43,10 @@ private:
   td::actor::ActorOwn<LeaderLease> lease_;
   td::actor::ActorOwn<ProgressTracker> progress_;
   std::optional<LiveHistory> live_;
+  std::optional<std::string> state_dsn_;
+  std::int32_t max_data_depth_;
+  td::actor::ActorOwn<StateWriter> state_;
+  td::actor::Task<td::Unit> submit(InsertTaskStruct task, bool force, td::Promise<QueueState> queued);
   std::int32_t resume_frontier_{0};
   std::shared_ptr<const ExistingBlocks> existing_;
   std::vector<std::uint32_t> read_existing(std::int32_t first, std::int32_t last);
@@ -52,11 +57,14 @@ private:
 public:
   InsertManagerPostgres(Credential credential, PartitionManagerConfig partitions, storage::Bodies bodies,
                         std::optional<ArchiveRange> archive, std::shared_ptr<FailoverBaseline> baseline,
-                        bool gramstat, bool classifier)
+                        bool gramstat, bool classifier, std::optional<std::string> state_dsn, std::int32_t max_data_depth)
       : credential_(std::move(credential)), partition_config_(partitions), bodies_(bodies), archive_(archive),
-        collect_gramstat_(gramstat), classifier_(classifier), failover_baseline_(std::move(baseline)) {}
+        collect_gramstat_(gramstat), classifier_(classifier), failover_baseline_(std::move(baseline)),
+        state_dsn_(std::move(state_dsn)), max_data_depth_(max_data_depth) {}
 
   void start_up() override;
+  void insert(std::uint32_t seqno, ParsedBlockPtr block, bool force, td::Promise<QueueState> queued,
+              td::Promise<InsertResult> inserted) override;
 
   void create_insert_actor(std::vector<InsertTaskStruct> insert_tasks,
                            td::Promise<InsertManagerInterface::InsertResult> promise) override;

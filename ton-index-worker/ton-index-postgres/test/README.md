@@ -7,7 +7,7 @@ configuring CMake. Run as a regular user.
 ```bash
 pg=ton-index-worker/ton-index-postgres
 cmake --build build -j4 --target ton-index-postgres ton-index-postgres-migrate test-gramstat-postgres \
-    classifier-failure-test test-pg-connection-actor test-archive-history test-state-writer
+    classifier-failure-test test-pg-connection-actor test-archive-history test-state-writer test-live-state
 ctest --test-dir "build/$pg" --output-on-failure
 ```
 
@@ -32,6 +32,14 @@ longer than the lease, takeover with the next block, and fencing
 of the returning worker. A separate test kills a writer during a stalled
 progress update and reconciles without new blocks.
 It also exercises concurrent updates, transient errors and the window limit.
+
+The `live_state` test uses the production insert manager. It holds back one
+MC block until all 12 history connections have timed out and retried, then
+checks heartbeat and commit order. It exercises both recovery directions,
+loss of progress, a stale writer generation, quick starts, published and
+interrupted scans, and the seven-table transfer to hot. See the
+[live worker checks](../../../tests/pg-state/README.md#live-worker) for a run
+against a node.
 
 The tests start private PostgreSQL instances on Unix sockets. The schema test
 uses text domains to exercise the migrator without installing pgton. It tests

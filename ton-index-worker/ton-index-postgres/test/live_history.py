@@ -34,15 +34,15 @@ def run_suite(env, binary, migrate, worker, psql):
         for role, separate, error in [
             ("hot", None, "hot requires --state-pg"),
             ("standalone", "state", "already contains state"),
-            ("standalone", None, "local StateWriter"),
-            ("cold", "state", "external StateWriter"),
-            ("hot", "state", "external StateWriter"),
+            ("cold", "absent_state", "Cannot configure PostgreSQL writer"),
             ("cold", "hot", "requires a state database"),
             ("state", None, "must point to a history database"),
             ("state", "state", "must point to a history database"),
         ]:
             args = ["--state-pg", "dbname=" + separate] if separate else []
             run(worker, "--pg", "dbname=" + role, "--working-dir", "work", *args, *manage, error=error)
+    run(worker, "--pg", "dbname=standalone", "--working-dir", "work", "--max-insert-actors", "13",
+        error="at most 12 parallel history writers")
     sql("UPDATE ton_db_version SET patch=99", "state")
     run(worker, "--pg", "dbname=cold", "--state-pg", "dbname=state", "--working-dir", "work",
         error="schema version")
