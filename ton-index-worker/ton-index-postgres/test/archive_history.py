@@ -99,9 +99,9 @@ def exercise(binary, env, psql):
     # Seed a different action identity, a stale account for a retained action,
     # and stale rows in block 5, whose new classification is empty.
     sql("""
-        UPDATE actions SET action_id=repeat('A',43)||'=', type='obsolete' WHERE end_lt=91;
-        UPDATE action_accounts SET action_id=repeat('A',43)||'=' WHERE action_end_lt=91;
-        UPDATE action_accounts SET account='0:'||repeat('1',64) WHERE action_end_lt=92;
+        UPDATE actions SET action_id=(repeat('A',43)||'=')::tonhash, type='obsolete' WHERE end_lt=91;
+        UPDATE action_accounts SET action_id=(repeat('A',43)||'=')::tonhash WHERE action_end_lt=91;
+        UPDATE action_accounts SET account=('0:'||repeat('1',64))::tonaddr WHERE action_end_lt=92;
         UPDATE actions SET trace_mc_seqno_end=5 WHERE end_lt=90;
         UPDATE action_accounts SET trace_mc_seqno_end=5 WHERE action_end_lt=90;
     """)
