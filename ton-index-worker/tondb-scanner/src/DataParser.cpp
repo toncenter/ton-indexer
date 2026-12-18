@@ -827,11 +827,16 @@ td::Result<std::vector<schema::Transaction>> ParseQuery::parse_transactions(cons
   return res;
 }
 
-td::Result<std::vector<schema::AccountState>> ParseQuery::parse_account_states_new(ton::WorkchainId workchain_id, uint32_t gen_utime, std::map<td::Bits256, AccountStateShort> &account_states, vm::CellDbReader& reader) {
+td::Result<std::vector<schema::AccountState>> ParseQuery::parse_account_states_new(ton::WorkchainId workchain_id, uint32_t gen_utime,
+    const std::map<td::Bits256, AccountStateShort>& account_states, vm::CellDbReader& reader) {
+  // A deleted account is absent from the shard dictionary. Its post-state is exactly account_none$0.
+  static const auto account_none = vm::CellBuilder{}.store_long(0, 1).finalize();
+  const td::Bits256 none_hash = account_none->get_hash().bits();
   std::vector<schema::AccountState> res;
   res.reserve(account_states.size());
-  for (auto &[addr, state_short] : account_states) {
-    auto account_cell_r = reader.load_cell(state_short.account_cell_hash.as_slice());
+  for (const auto& [addr, state_short] : account_states) {
+    auto account_cell_r = state_short.account_cell_hash == none_hash
+                              ? account_none : reader.load_cell(state_short.account_cell_hash.as_slice());
     if (account_cell_r.is_error()) {
       LOG(ERROR) << "Failed to load account state cell " << state_short.account_cell_hash.to_hex();
       continue;

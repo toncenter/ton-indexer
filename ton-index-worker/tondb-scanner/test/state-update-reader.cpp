@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "DataParser.h"
 #include "StateUpdateReader.h"
 #include "vm/boc.h"
 #include "vm/cells/ExtCell.h"
@@ -75,6 +76,25 @@ Fixture fixture() {
   auto next = vm::CellBuilder().store_long(2,32).store_ref(reused).store_ref(new_child).finalize();
   auto update = vm::MerkleUpdate::generate(tracked, next, usage.get()).move_as_ok();
   return {old_root, next, update, old_child, new_child};
+}
+
+void check_account_none_without_cell() {
+  Reader reader;
+  const block::StdAddress address(-1, td::Bits256::ones());
+  const td::Bits256 none_hash = vm::CellBuilder{}.store_long(0, 1).finalize()->get_hash().bits();
+  const td::Bits256 tx_hash = vm::CellBuilder{}.store_long(456, 64).finalize()->get_hash().bits();
+  auto states = ParseQuery::parse_account_states_new(address.workchain, 123, {{address.addr, {none_hash, 456, tx_hash}}},
+                                                     reader).move_as_ok();
+  CHECK(reader.reads == 0 && states.size() == 1);
+  const auto& state = states.front();
+  CHECK(state.account == address && state.hash == none_hash && state.account_status == "nonexist");
+  CHECK(state.timestamp == 123 && state.last_trans_lt == 456 && state.last_trans_hash == tx_hash);
+  CHECK(state.balance.grams->sgn() == 0 && state.balance.extra_currencies.empty());
+
+  const td::Bits256 missing = vm::CellBuilder{}.finalize()->get_hash().bits();
+  auto unknown = ParseQuery::parse_account_states_new(address.workchain, 123, {{address.addr, {missing, 457, tx_hash}}},
+                                                      reader).move_as_ok();
+  CHECK(reader.reads == 1 && unknown.empty());
 }
 
 void check_lazy_and_lifetime() {
@@ -152,6 +172,7 @@ void check_exotic_and_shared_graphs() {
 
 int main() {
   SET_VERBOSITY_LEVEL(verbosity_WARNING);
+  check_account_none_without_cell();
   check_lazy_and_lifetime();
   check_fallback_and_identity();
   check_exotic_and_shared_graphs();
