@@ -66,8 +66,21 @@ class StateTable : public PopulateTableStream {
   }
 };
 
-void prepare_accounts(PreparedCopyBatch& batch, const std::vector<Value>& values, std::uint32_t seqno,
-                      std::int32_t max_depth) {
+}  // namespace
+
+void AccountRows::add(const ContractCode& code) {
+  codes.write(std::make_tuple(code.hash, boc(code.code)));
+  if (code.methods) methods.write(std::make_tuple(code.hash, *code.methods));
+}
+
+void AccountRows::add(const schema::AccountState& a, std::uint32_t seqno, std::int32_t max_depth) {
+  std::optional<std::string> data;
+  if (max_depth >= 0 && a.data.not_null() && (!max_depth || a.data->get_depth() <= max_depth)) data = boc(a.data);
+  accounts.write(std::make_tuple(seqno, a.account, a.hash, a.balance.grams, currencies(a.balance.extra_currencies),
+      a.account_status, a.timestamp, a.last_trans_hash, a.last_trans_lt, a.frozen_hash, a.data_hash, a.code_hash, std::move(data)));
+}
+
+void append_accounts(PreparedCopyBatch& batch, std::vector<AccountRows> parts) {
   PopulateTableStream codes(batch, "account_codes", {"code_hash", "code_boc"}, 1000);
   PopulateTableStream methods(batch, "contract_methods", {"code_hash", "methods"}, 1000);
   codes.setConflictDoNothing();
@@ -80,26 +93,18 @@ void prepare_accounts(PreparedCopyBatch& batch, const std::vector<Value>& values
                      "latest_account_states.data_boc IS NOT NULL THEN latest_account_states.data_boc "
                      "ELSE EXCLUDED.data_boc END"}});
 
-  for (const auto& value : values) {
-    if (const auto* c = std::get_if<ContractCode>(&value)) {
-      codes.insert_row(std::make_tuple(c->hash, boc(c->code)));
-      if (c->methods) methods.insert_row(std::make_tuple(c->hash, *c->methods));
-    } else if (const auto* a = std::get_if<schema::AccountState>(&value)) {
-      std::optional<std::string> data;
-      if (max_depth >= 0 && a->data.not_null() && (!max_depth || a->data->get_depth() <= max_depth)) {
-        data = boc(a->data);
-      }
-      accounts.insert_row(std::make_tuple(seqno, a->account, a->hash, a->balance.grams,
-          currencies(a->balance.extra_currencies), a->account_status, a->timestamp, a->last_trans_hash,
-          a->last_trans_lt, a->frozen_hash, a->data_hash, a->code_hash, std::move(data)));
-    }
+  for (auto& part : parts) {
+    codes.append_prepared(std::move(part.codes));
+    methods.append_prepared(std::move(part.methods));
+    accounts.append_prepared(std::move(part.accounts));
   }
   codes.finish();
   methods.finish();
   accounts.finish();
 }
 
-void prepare_nfts(PreparedCopyBatch& batch, const std::vector<Value>& values, std::uint32_t seqno) {
+namespace {
+void prepare_nfts(PreparedCopyBatch& batch, const std::vector<InterfaceRow>& values, bool live) {
   StateTable items(batch, "nft_items", {
       "source_mc_seqno", "address", "init", "index", "collection_address", "owner_address", "content",
       "last_transaction_lt", "code_hash", "data_hash", "real_owner", "destroyed"});
@@ -119,14 +124,14 @@ void prepare_nfts(PreparedCopyBatch& batch, const std::vector<Value>& values, st
       "is_canceled", "activated", "step_time", "last_query_id", "jetton_wallet", "jetton_master",
       "is_broken_state", "public_key", "last_transaction_lt", "code_hash", "data_hash", "destroyed"});
   std::unordered_set<block::StdAddress> touched;
-  const auto sale = [&](const auto& s, std::optional<std::uint32_t> sold,
+  const auto sale = [&](std::uint32_t seqno, const auto& s, std::optional<std::uint32_t> sold,
                         std::optional<std::uint64_t> query, std::optional<std::string> prices) {
     touched.insert(s.nft_address);
     sales.insert_row(std::make_tuple(seqno, s.address, s.is_complete, s.created_at, s.marketplace_address,
         s.nft_address, s.nft_owner_address, s.full_price, s.marketplace_fee_address, s.marketplace_fee,
         s.royalty_address, s.royalty_amount, sold, query, prices, s.last_transaction_lt, s.code_hash, s.data_hash, false));
   };
-  for (const auto& value : values) {
+  for (const auto& [seqno, value] : values) {
     if (const auto* n = std::get_if<schema::NFTItemDataV2>(&value)) {
       touched.insert(n->address);
       items.insert_row(std::make_tuple(seqno, n->address, n->init, n->index, n->collection_address, n->owner_address,
@@ -138,9 +143,9 @@ void prepare_nfts(PreparedCopyBatch& batch, const std::vector<Value>& values, st
             d.last_fill_up_time, n->last_transaction_lt, false));
       }
     } else if (const auto* s = std::get_if<schema::GetGemsNftFixPriceSaleData>(&value)) {
-      sale(*s, {}, {}, {});
+      sale(seqno, *s, {}, {}, {});
     } else if (const auto* s = std::get_if<schema::GetGemsNftFixPriceSaleV4Data>(&value)) {
-      sale(*s, s->sold_at, s->sold_query_id, s->jetton_price_dict.empty() ? std::nullopt : content(s->jetton_price_dict));
+      sale(seqno, *s, s->sold_at, s->sold_query_id, s->jetton_price_dict.empty() ? std::nullopt : content(s->jetton_price_dict));
     } else if (const auto* a = std::get_if<schema::GetGemsNftAuctionData>(&value)) {
       touched.insert(a->nft_addr);
       std::optional<std::string> key;
@@ -151,6 +156,13 @@ void prepare_nfts(PreparedCopyBatch& batch, const std::vector<Value>& values, st
           a->last_bid_at, a->is_canceled, a->activated, a->step_time, a->last_query_id, a->jetton_wallet,
           a->jetton_master, a->is_broken_state, key, a->last_transaction_lt, a->code_hash, a->data_hash, false));
     }
+  }
+  if (live) {
+    items.finish();
+    dns.finish();
+    sales.finish();
+    auctions.finish();
+    return;
   }
   if (touched.empty()) return;
   // Resolve the same NFT even when the marketplace and item are scanned
@@ -181,14 +193,14 @@ void prepare_nfts(PreparedCopyBatch& batch, const std::vector<Value>& values, st
   )SQL", {}});
 }
 
-void prepare_vesting(PreparedCopyBatch& batch, const std::vector<Value>& values, std::uint32_t seqno) {
+void prepare_vesting(PreparedCopyBatch& batch, const std::vector<InterfaceRow>& values) {
   StateTable vesting(batch, "vesting_contracts", {
       "source_mc_seqno", "address", "vesting_start_time", "vesting_total_duration", "unlock_period",
       "cliff_duration", "vesting_total_amount", "vesting_sender_address", "owner_address", "last_transaction_lt",
       "code_hash", "data_hash", "destroyed"});
   CopyTextRows whitelist;
   bool found = false;
-  for (const auto& value : values) {
+  for (const auto& [seqno, value] : values) {
     const auto* v = std::get_if<schema::VestingData>(&value);
     if (!v) continue;
     found = true;
@@ -219,7 +231,7 @@ void prepare_vesting(PreparedCopyBatch& batch, const std::vector<Value>& values,
   )SQL", {}});
 }
 
-void prepare_interfaces(PreparedCopyBatch& batch, const std::vector<Value>& values, std::uint32_t seqno) {
+void prepare_interfaces(PreparedCopyBatch& batch, const std::vector<InterfaceRow>& values) {
   StateTable masters(batch, "jetton_masters", {
       "source_mc_seqno", "address", "total_supply", "mintable", "admin_address", "jetton_content",
       "jetton_wallet_code_hash", "last_transaction_lt", "code_hash", "data_hash", "destroyed"});
@@ -250,10 +262,10 @@ void prepare_interfaces(PreparedCopyBatch& batch, const std::vector<Value>& valu
       "last_transaction_lt", "code_hash", "data_hash", "destroyed"});
 
   std::unordered_set<block::StdAddress> nft_addresses;
-  for (const auto& value : values) {
+  for (const auto& [seqno, value] : values) {
     if (auto* item = std::get_if<schema::NFTItemDataV2>(&value)) nft_addresses.insert(item->address);
   }
-  for (const auto& value : values) {
+  for (const auto& [seqno, value] : values) {
     if (auto* m = std::get_if<schema::JettonMasterDataV2>(&value)) {
       masters.insert_row(std::make_tuple(seqno, m->address, m->total_supply, m->mintable, m->admin_address,
           content(m->jetton_content), m->jetton_wallet_code_hash, m->last_transaction_lt, m->code_hash, m->data_hash, false));
@@ -298,12 +310,23 @@ void prepare_interfaces(PreparedCopyBatch& batch, const std::vector<Value>& valu
 
 }  // namespace
 
-PreparedCopyBatch prepare_rows(const std::vector<Value>& values, std::uint32_t seqno, std::int32_t max_data_depth) {
+void append_interfaces(PreparedCopyBatch& batch, const std::vector<InterfaceRow>& rows, bool live) {
+  prepare_interfaces(batch, rows);
+  prepare_vesting(batch, rows);
+  prepare_nfts(batch, rows, live);
+}
+
+PreparedCopyBatch prepare_rows(std::vector<Value> values, std::uint32_t seqno, std::int32_t max_data_depth) {
   PreparedCopyBatch batch;
-  prepare_accounts(batch, values, seqno, max_data_depth);
-  prepare_interfaces(batch, values, seqno);
-  prepare_vesting(batch, values, seqno);
-  prepare_nfts(batch, values, seqno);
+  std::vector<AccountRows> parts(1);
+  std::vector<InterfaceRow> interfaces;
+  for (auto& value : values) {
+    if (auto* c = std::get_if<ContractCode>(&value)) parts.front().add(*c);
+    else if (auto* a = std::get_if<schema::AccountState>(&value)) parts.front().add(*a, seqno, max_data_depth);
+    else interfaces.push_back({seqno, std::move(value)});
+  }
+  append_accounts(batch, std::move(parts));
+  append_interfaces(batch, interfaces, false);
   return batch;
 }
 

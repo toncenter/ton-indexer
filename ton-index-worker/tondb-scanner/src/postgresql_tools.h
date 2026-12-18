@@ -348,6 +348,11 @@ public:
       return insert_stream_.str();
     }
 
+    void append_prepared(CopyTextRows part) {
+      if (!target_.batch()) throw std::logic_error("Expected a prepared COPY target");
+      rows_.append(std::move(part));
+    }
+
     void finish() {
       if (auto* batch = target_.batch()) {
         batch->append(table_name_, pqxx::separated_list(", ", column_names_), conflict_clause_, rows_.take());

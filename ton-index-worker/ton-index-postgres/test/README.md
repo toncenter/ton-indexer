@@ -7,7 +7,7 @@ configuring CMake. Run as a regular user.
 ```bash
 pg=ton-index-worker/ton-index-postgres
 cmake --build build -j4 --target ton-index-postgres ton-index-postgres-migrate test-gramstat-postgres \
-    classifier-failure-test test-pg-connection-actor test-archive-history
+    classifier-failure-test test-pg-connection-actor test-archive-history test-state-writer
 ctest --test-dir "build/$pg" --output-on-failure
 ```
 
@@ -48,6 +48,26 @@ for target in hot:5000 cold:5010; do
     "build/$pg/test-gramstat-postgres" "port=$PGPORT" partitions
 done
 ```
+
+## State writer
+
+The `state_writer` test exercises the isolated actor on both `state` and
+`standalone`. It sends out-of-order blocks, repeats them, leaves a gap in a
+full buffer and sends more blocks during a write. It compares final rows
+across batch schedules, including deletions, interface changes, marketplace
+links, DNS authors and empty blocks. It also checks rollback, retry, an epoch
+change during COPY and a lost COMMIT reply. History stays empty.
+
+To repeat the database scenarios with pgton, provide libpq credentials and a
+fresh prefix. This command creates `demo_state` and `demo_standalone`.
+The dropped reply test runs only on the private CTest cluster.
+
+```bash
+PGPORT=5020 python3 ton-index-worker/ton-index-postgres/test/state_writer.py demo
+```
+
+See the [node-backed comparison](../../../tests/pg-state/README.md#isolated-state-writer)
+for a replay against an independent snapshot.
 
 ## Connection actor
 

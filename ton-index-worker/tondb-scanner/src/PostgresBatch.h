@@ -73,6 +73,16 @@ class CopyTextRows {
     out.back() = '\n';
   }
 
+  // Join CPU-prepared COPY buffers without reformatting or copying payloads.
+  void append(CopyTextRows part) {
+    if (!part.chunks_) return;
+    if (!chunks_) {
+      chunks_ = std::move(part.chunks_);
+      return;
+    }
+    for (auto& chunk : *part.chunks_) chunks_->push_back(std::move(chunk));
+  }
+
   std::shared_ptr<const PreparedCopyBatch::Chunks> take() { return std::move(chunks_); }
 
  private:

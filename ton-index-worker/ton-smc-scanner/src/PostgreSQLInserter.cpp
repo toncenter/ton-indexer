@@ -51,8 +51,7 @@ bool retriable(const td::Status& error) {
 Task<td::Unit> PostgreSQLInserter::insert(std::vector<InsertData> data, std::optional<ScanCheckpoint> checkpoint) {
   PreparedCopyBatch batch;
   try {
-    batch = state::prepare_rows(data, config_.source_mc_seqno, config_.max_data_depth);
-    data.clear();
+    batch = state::prepare_rows(std::move(data), config_.source_mc_seqno, config_.max_data_depth);
   } catch (const std::exception& e) {
     co_return td::Status::Error("Cannot prepare scanner rows: " + std::string(e.what()));
   }

@@ -262,14 +262,7 @@ public:
     constexpr unsigned long long op_edit_content = 0x1a0b9d51;
     static const td::Bits256 wallet_key = td::sha256_bits256("wallet");
 
-    if (!nft_item.collection_address) {
-      return std::nullopt;
-    }
-    const auto& collection = nft_item.collection_address.value();
-    auto t_me_root = NftItemDetectorR::dot_t_dot_me_dns_root_addr();
-    bool is_dns_item = collection == NftItemDetectorR::get_dot_ton_dns_root_addr() ||
-                       (t_me_root && collection == t_me_root.value());
-    if (!is_dns_item) {
+    if (!NftItemDetectorR::is_dns_collection(nft_item.collection_address)) {
       return std::nullopt;
     }
 

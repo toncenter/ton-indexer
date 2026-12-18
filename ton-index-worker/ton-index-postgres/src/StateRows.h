@@ -27,8 +27,24 @@ using Value = std::variant<ContractCode, schema::AccountState,
                            schema::TelemintData,
                            schema::DedustPoolData>;
 
+struct AccountRows {
+  CopyTextRows codes, methods, accounts;
+  void add(const ContractCode& code);
+  void add(const schema::AccountState& account, std::uint32_t seqno, std::int32_t max_depth);
+};
+
+void append_accounts(PreparedCopyBatch& batch, std::vector<AccountRows> parts);
+
+struct InterfaceRow {
+  std::uint32_t seqno;
+  Value value;
+};
+
+// The account's own height is retained even when its last update precedes the end of the range.
+void append_interfaces(PreparedCopyBatch& batch, const std::vector<InterfaceRow>& rows, bool live);
+
 // Input contains the final value for each natural key at this height.
 // All cell access, JSON conversion and COPY formatting precede BEGIN.
-PreparedCopyBatch prepare_rows(const std::vector<Value>& values, std::uint32_t seqno, std::int32_t max_data_depth);
+PreparedCopyBatch prepare_rows(std::vector<Value> values, std::uint32_t seqno, std::int32_t max_data_depth);
 
 }  // namespace state

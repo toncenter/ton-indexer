@@ -10,6 +10,14 @@ add_library(state-rows STATIC src/StateRows.cpp)
 target_include_directories(state-rows PUBLIC src)
 target_link_libraries(state-rows PUBLIC tondb-scanner pqxx)
 
+add_library(state-writer STATIC src/StateWriter.cpp src/StateDelta.cpp)
+target_link_libraries(state-writer PUBLIC state-rows pg-connection-actor index-engine-core)
+
+add_executable(test-state-writer EXCLUDE_FROM_ALL test/StateWriterTest.cpp)
+target_include_directories(test-state-writer PRIVATE ../tondb-scanner/test)
+target_link_libraries(test-state-writer PRIVATE state-writer)
+add_dependencies(test-state-writer ton-index-postgres-migrate)
+
 add_executable(test-pg-connection-actor test/PgConnectionActorTest.cpp)
 target_link_libraries(test-pg-connection-actor PRIVATE pg-connection-actor)
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -117,6 +125,11 @@ if (Python3_Interpreter_FOUND AND GRAMSTAT_INITDB AND GRAMSTAT_PG_CTL)
         ${CMAKE_CURRENT_SOURCE_DIR}/test/archive_history.py
         $<TARGET_FILE:test-archive-history> ${GRAMSTAT_INITDB} ${GRAMSTAT_PG_CTL}
         $<TARGET_FILE:ton-index-postgres-migrate>)
+    add_test(NAME state_writer COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test/state_writer.py
+        $<TARGET_FILE:test-state-writer> ${GRAMSTAT_INITDB} ${GRAMSTAT_PG_CTL}
+        $<TARGET_FILE:ton-index-postgres-migrate>)
+    set_tests_properties(state_writer PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
     add_test(NAME live_history COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/test/live_history.py
         $<TARGET_FILE:test-archive-history> ${GRAMSTAT_INITDB} ${GRAMSTAT_PG_CTL}

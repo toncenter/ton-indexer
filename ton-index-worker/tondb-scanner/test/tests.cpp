@@ -212,7 +212,7 @@ TEST(TonDbScanner, ActionDetector_parse_jetton_burn) {
   schema::JettonWalletDataV2 jetton_wallet;
   jetton_wallet.jetton = jetton_master_address.move_as_ok();
 
-  ActionDetector detector(nullptr, td::Promise<ParsedBlockPtr>());
+  ActionDetector detector(1, nullptr, td::Promise<ParsedBlockPtr>());
   auto result = detector.parse_jetton_burn(jetton_wallet, transaction, message_payload);
   CHECK(result.is_ok());
   auto burn = result.move_as_ok();
@@ -263,7 +263,7 @@ td::Ref<vm::CellSlice> change_dns_record_body(td::Slice key, bool with_value) {
 }  // namespace
 
 TEST(TonDbScanner, ActionDetector_parse_dns_wallet_write) {
-  ActionDetector detector(nullptr, td::Promise<ParsedBlockPtr>());
+  ActionDetector detector(1, nullptr, td::Promise<ParsedBlockPtr>());
   auto transaction = make_dns_item_transaction(true);
   auto item = make_dot_ton_item();
 
@@ -287,7 +287,7 @@ TEST(TonDbScanner, ActionDetector_parse_dns_wallet_write) {
 }
 
 TEST(TonDbScanner, ActionDetector_parse_dns_wallet_write_rejects) {
-  ActionDetector detector(nullptr, td::Promise<ParsedBlockPtr>());
+  ActionDetector detector(1, nullptr, td::Promise<ParsedBlockPtr>());
   auto transaction = make_dns_item_transaction(true);
   auto item = make_dot_ton_item();
 

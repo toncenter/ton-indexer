@@ -108,3 +108,33 @@ fails. Restart at the same height and verify that each shard resumes from
 its own committed ranges. A targeted scan of the committed addresses in
 another database can cross-check those rows independently. Only a full
 run with both scanner flags can initialize the watermark.
+
+## Isolated state writer
+
+Use a node with both snapshots and the blocks between them, an archive with
+complete transaction history for that range, and a scratch pgton server.
+Supply libpq credentials as for the scanner tests above. Choose a new database
+prefix and a range of 1 to 64 MC blocks. The example replays 63 blocks.
+
+```bash
+cmake --build build -j3 --target test-state-writer ton-smc-scanner
+export TON_DB=/var/ton-work/db OUT="$PWD/build/validation14/stage6"
+export A=111856200 B=111856263 ARCHIVE_DB=archive ARCHIVE_PORT=5010
+PGPORT=5020 tests/pg-state/writer.sh replay
+```
+
+The script selects addresses with transactions in `(A, B]` and scans them at
+both heights. It clones `replay_initial` for each run and seeds a test-only
+watermark at A in each clone. A targeted scan cannot publish a full snapshot.
+The writer reads the node database through a read-only mount, parses the
+blocks, detects interfaces and events, then accepts blocks in reverse order
+within each batch. The script leaves all five databases for inspection.
+
+Compare `replay_single`, `replay_batch` and `replay_random` by natural key,
+including heights and payloads. Check the final watermark, commit boundaries
+and the last transaction height of each surviving account and interface
+against the archive. Compare the result to `replay_final` without generated
+IDs, row heights or account timestamps, which have different snapshot
+semantics. Code and method dictionaries may retain additional entries.
+The [synthetic cases](../../ton-index-worker/ton-index-postgres/test/README.md#state-writer)
+cover historical DNS authors, which cannot be reconstructed from a snapshot.
