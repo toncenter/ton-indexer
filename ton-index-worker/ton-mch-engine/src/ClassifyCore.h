@@ -104,7 +104,7 @@ struct ClassifyStats {
   std::string format() const;
 };
 
-// Aggregates kept when task-mode replay discards a capped trace's transactions.
+// Aggregates kept when the payload buffer discards a capped trace's transactions.
 struct CappedTraceSummary {
   std::size_t tx_count{0};
   bool success{true};

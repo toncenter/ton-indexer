@@ -94,6 +94,7 @@ Task<td::Unit> write_transaction(Id db, const HistoryTransaction& work) {
 }
 
 Roots masterchain_roots(const std::vector<InsertTaskStruct>& tasks) {
+  CHECK(!tasks.empty());
   Roots roots;
   for (const auto& task : tasks) {
     for (const auto& block : task.parsed_block_->blocks_) {
@@ -108,6 +109,23 @@ Roots masterchain_roots(const std::vector<InsertTaskStruct>& tasks) {
   return roots;
 }
 
+std::shared_ptr<const mch::PreparedBlock> prepare_block_actions(const InsertTaskStruct& task) {
+  const auto& parsed = *task.parsed_block_;
+  if (!parsed.classification_) throw std::runtime_error("Missing block classification at MC " + std::to_string(task.mc_seqno_));
+  // A successful empty result is only valid if no completed trace is missing.
+  std::set<td::Bits256> expected;
+  for (const auto& t : parsed.traces_) {
+    if (t.state == schema::Trace::State::complete) expected.insert(t.trace_id);
+  }
+  for (const auto& t : parsed.classification_->traces) {
+    if (t.outcome != mch::TraceOutcome::skipped_broken && !expected.erase(t.trace.trace_id)) {
+      throw std::runtime_error("Unexpected or duplicate classification at MC " + std::to_string(task.mc_seqno_));
+    }
+  }
+  if (!expected.empty()) throw std::runtime_error("Missing trace classification at MC " + std::to_string(task.mc_seqno_));
+  return mch::prepare_actions(task.mc_seqno_, *parsed.classification_);
+}
+
 Task<td::Unit> persist(Id db, const HistoryTransaction& work) {
   const auto& roots = work.roots;
   bool uncertain = false;
@@ -117,13 +135,16 @@ Task<td::Unit> persist(Id db, const HistoryTransaction& work) {
     auto error = result.move_as_error();
     uncertain |= error.code() == pg::CommitUnknown;
     LOG(WARNING) << "History batch with " << roots.size() << " MC blocks: " << error;
-    if (uncertain && !work.replay) {
+    if (uncertain) {
       const auto missing = co_await missing_blocks(db, 0, roots);
-      if (missing.empty()) {
+      // Replay batches may include blocks that predate this attempt.
+      if (!work.replay && missing.empty()) {
         LOG(INFO) << "Confirmed history COMMIT for " << roots.size() << " masterchain blocks";
         co_return td::Unit{};
       }
-      if (missing.size() != roots.size()) co_return td::Status::Error("Partial history batch after uncertain COMMIT");
+      if (!work.replay && missing.size() != roots.size()) {
+        co_return td::Status::Error("Partial history batch after uncertain COMMIT");
+      }
     }
     if (attempt >= 3 || error.code() == pg::InvalidRequest) {
       co_return std::move(error);
@@ -145,22 +166,7 @@ td::actor::Task<td::Unit> HistoryWriter::run(std::vector<InsertTaskStruct> tasks
     roots = masterchain_roots(tasks);
     batch = prepare_history(tasks, replay_, gramstat_, bodies_);
     for (auto& task : tasks) {
-      const auto& parsed = *task.parsed_block_;
-      if (classifier_) {
-        if (!parsed.classification_) throw std::runtime_error("Missing block classification");
-        // A successful empty result is only valid if no completed trace is missing.
-        std::set<td::Bits256> expected;
-        for (const auto& t : parsed.traces_) {
-          if (t.state == schema::Trace::State::complete) expected.insert(t.trace_id);
-        }
-        for (const auto& t : parsed.classification_->traces) {
-          if (t.outcome != mch::TraceOutcome::skipped_broken && !expected.erase(t.trace.trace_id)) {
-            throw std::runtime_error("Unexpected or duplicate classification at MC " + std::to_string(task.mc_seqno_));
-          }
-        }
-        if (!expected.empty()) throw std::runtime_error("Missing trace classification at MC " + std::to_string(task.mc_seqno_));
-        actions.emplace(task.mc_seqno_, mch::prepare_actions(task.mc_seqno_, *parsed.classification_));
-      }
+      if (classifier_) actions.emplace(task.mc_seqno_, prepare_block_actions(task));
       task.parsed_block_.reset();
     }
   } catch (const std::exception& e) {
@@ -170,9 +176,7 @@ td::actor::Task<td::Unit> HistoryWriter::run(std::vector<InsertTaskStruct> tasks
     connection_ = td::actor::create_actor<pg::PgConnectionActor>(
         td::actor::ActorOptions().with_name("HistoryDB").with_poll(), conninfo_);
   }
-  std::uint32_t last = 0;
-  for (const auto& task : tasks) last = std::max(last, task.mc_seqno_);
-  HistoryTransaction work{batch, actions, roots, replay_, live_, last};
+  HistoryTransaction work{batch, actions, roots, replay_, live_, roots.rbegin()->first};
   auto result = co_await persist(connection_.get(), work).wrap();
   if (result.is_error()) {
     LOG(FATAL) << "Cannot commit history starting at " << tasks.front().mc_seqno_ << ": " << result.error();

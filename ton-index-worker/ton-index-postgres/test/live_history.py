@@ -137,6 +137,12 @@ def run_suite(env, binary, migrate, worker, psql):
     for role in ("cold", "hot", "standalone"):
         sql("INSERT INTO _ton_indexer_progress(id,finalized_mc_seqno) VALUES(1,10)", role)
         if role == "cold":
+            sql("ALTER TABLE actions ADD CONSTRAINT refuse_unknown CHECK (type <> 'unknown')", role)
+            run(binary, "bad-actions", db=role, error="Cannot persist actions")
+            assert sql(progress, role) == "10"
+            assert sql("SELECT count(*) FROM blocks", role) == "0"
+            sql("ALTER TABLE actions DROP CONSTRAINT refuse_unknown; "
+                "UPDATE _ton_indexer_leader SET last_heartbeat=now()-interval '1 minute'", role)
             run(binary, "fenced", db=role, error="Lost leadership before history COMMIT")
             assert sql("SELECT count(*) FROM blocks", role) == "0"
             assert sql("SELECT count(*) FROM actions", role) == "0"

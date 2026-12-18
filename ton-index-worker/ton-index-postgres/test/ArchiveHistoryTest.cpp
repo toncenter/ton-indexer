@@ -49,6 +49,7 @@ InsertTaskStruct fixture(std::uint32_t seqno) {
     tx.lt = seqno == 11 ? 50 : 51;
     tx.mc_seqno = seqno;
     tx.hash = hash(tx.lt);
+    tx.trace_id = hash(seqno * 10);
     tx.now = UINT32_MAX;
     tx.account = block::StdAddress::parse(wallet).move_as_ok();
     tx.orig_status = tx.end_status = schema::AccountStatus::nonexist;
@@ -99,7 +100,7 @@ InsertTaskStruct fixture(std::uint32_t seqno) {
     return t;
   };
   if (seqno == 9) {
-    for (int id : {90, 91}) {
+    for (int id : {90, 91, 92}) {
       auto& t = trace(id, mch::TraceOutcome::classified);
       auto& a = t.rows.emplace_back();
       a.type = id == 90 ? "reject" : "valid";
@@ -110,6 +111,7 @@ InsertTaskStruct fixture(std::uint32_t seqno) {
       a.mc_seqno_end = seqno;
       t.rescue = a;
       t.rescue.type = "unknown";
+      if (id == 92) t.skipped_payload_actions = 1;  // only a partial action set survived encoding
     }
   } else if (seqno == 10 || seqno == 12 || seqno >= 100) {
     auto& t = trace(seqno * 10, mch::TraceOutcome::skipped_capped);
@@ -268,6 +270,11 @@ class Test : public td::actor::Actor {
     for (auto seqno : {9u, 11u, 10u}) {
       std::vector<InsertTaskStruct> batch;
       batch.push_back(fixture(seqno));
+      if (seqno == 11) {
+        // Simulate a snapshot seed with no in-memory summary. The query for
+        // the capped unknown has to see this transaction's own COPY.
+        batch.front().parsed_block_->classification_->traces.front().outcome = mch::TraceOutcome::skipped_capped;
+      }
       if (seqno == 9) batch.push_back(fixture(5));  // sparse batch with a lost COMMIT response
       co_await td::actor::ask(writer.get(), &HistoryWriter::write, std::move(batch));
     }

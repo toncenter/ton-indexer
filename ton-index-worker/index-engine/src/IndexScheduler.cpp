@@ -415,9 +415,7 @@ void IndexScheduler::start_from_seqno(ton::BlockSeqno seqno, bool reset_trace_as
     if (reset_trace_assembler) {
         td::actor::send_closure(trace_assembler_, &TraceAssembler::reset_state);
         if (run_) {
-            // Adjacent batches may still be uncommitted. Build capped unknowns
-            // from the scan wherever possible, including live indexing.
-            payload_buffer_.emplace(run_->policy, true);
+            payload_buffer_.emplace(run_->policy);
             classify_outcomes_.clear();
             block_results_.clear();
             ready_to_classify_.clear();

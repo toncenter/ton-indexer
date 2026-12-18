@@ -58,13 +58,12 @@ std::vector<ClassifyInput> TracePayloadBuffer::add_block(std::uint32_t mc_seqno,
       const std::size_t added_nodes = tx_event_nodes(tx);
       if (entry.txs.size() >= policy_.trace_cap ||
           added_nodes > policy_.event_node_cap - entry.event_nodes) {
-        if (track_capped_summary_) {
-          auto &summary = entry.capped_summary.emplace();
-          for (const auto &prev_tx : entry.txs) {
-            record_capped_tx(summary, entry.capped_accounts, prev_tx);
-          }
-          record_capped_tx(summary, entry.capped_accounts, tx);
+        // A concurrent writer may still be inserting the start of this trace.
+        auto &summary = entry.capped_summary.emplace();
+        for (const auto &prev_tx : entry.txs) {
+          record_capped_tx(summary, entry.capped_accounts, prev_tx);
         }
+        record_capped_tx(summary, entry.capped_accounts, tx);
         entry.sticky = TraceOutcome::skipped_capped;
         ++counters_.capped;
         free_payload(counters_, entry);

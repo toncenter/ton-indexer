@@ -51,10 +51,12 @@ def exercise(binary, env, psql):
     """)
     # Lose the reply to the only COMMIT of the sparse batch.
     asyncio.run(fault(binary, env, "lost-commit"))
-    assert sql("SELECT count(*) FROM _classifier_failed_traces") == "1"
-    assert sql("SELECT array_agg(type ORDER BY end_lt) FROM actions") == "{unknown,valid,unknown}"
-    assert sql("SELECT count(*) FROM action_accounts WHERE trace_end_utime=4294967295") == "3"
+    assert sql("SELECT count(*) FROM _classifier_failed_traces") == "2"
+    assert sql("SELECT array_agg(type ORDER BY end_lt) FROM actions") == "{unknown,valid,unknown,unknown,unknown}"
+    assert sql("SELECT count(*) FROM action_accounts WHERE trace_end_utime=4294967295") == "5"
     assert sql("SELECT success,encode(payload,'hex') FROM actions WHERE trace_mc_seqno_end=10") == "f|0180"
+    assert sql("SELECT type FROM actions WHERE end_lt=92") == "unknown"
+    assert sql("SELECT count(*) FROM action_accounts WHERE trace_mc_seqno_end=11") == "1"
     assert sql("SELECT last_value FROM attempts") == "3"
     assert sql("SELECT array_agg(seqno ORDER BY seqno) FROM blocks") == "{5,9,10,11}"
     assert sql("SELECT count(*) FROM messages") == "5"
@@ -86,7 +88,7 @@ def exercise(binary, env, psql):
     sql("DELETE FROM action_accounts WHERE action_end_lt=91; DELETE FROM actions WHERE end_lt=91")
     subprocess.run([binary, "replay"], env=env, timeout=20, check=True)
     assert sql("SELECT count(*) FROM actions WHERE end_lt=91") == "0"
-    assert sql("SELECT count(*) FROM _classifier_failed_traces") == "1"
+    assert sql("SELECT count(*) FROM _classifier_failed_traces") == "2"
     print("archive transaction recovery, snapshots, events and PQ OK")
 
 

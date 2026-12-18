@@ -4,14 +4,12 @@
 #include "ClassifierFailure.h"
 #include "td/utils/logging.h"
 
-#include <algorithm>
-#include <cstdlib>
-#include <map>
-#include <optional>
 #include <chrono>
+#include <cstdlib>
+#include <optional>
 #include <span>
 #include <stdexcept>
-#include <string_view>
+#include <string>
 #include <utility>
 
 namespace mch {
@@ -19,8 +17,7 @@ namespace {
 
 constexpr std::int64_t kClassifyLockBase = 0x4d43480000000000;
 constexpr auto kInsertActions =
-    "INSERT INTO actions SELECT * FROM jsonb_populate_recordset(NULL::actions, $1::jsonb) "
-    "ON CONFLICT DO NOTHING";
+    "INSERT INTO actions SELECT * FROM jsonb_populate_recordset(NULL::actions, $1::jsonb)";
 constexpr auto kInsertAccounts =
     "INSERT INTO action_accounts SELECT * FROM jsonb_populate_recordset(NULL::action_accounts, $1::jsonb) "
     "ON CONFLICT DO NOTHING";
@@ -81,21 +78,18 @@ struct TraceRows {
   Rows primary, rescue;
   std::optional<std::string> failure;
   // Only needed for a capped trace restored without its in-memory summary.
-  std::optional<schema::Trace> from_history;
+  std::unique_ptr<schema::Trace> from_history;
 };
+
+Rows render(const Action& action, const ActionRowContext& ctx) {
+  return {"[" + action_row_json(action, ctx) + "]", action_account_rows_json(action, ctx)};
+}
 
 }  // namespace
 
 struct PreparedBlock {
   std::vector<TraceRows> traces;
 };
-
-namespace {
-Rows render(const Action& action, const ActionRowContext& ctx) {
-  return {"[" + action_row_json(action, ctx) + "]", action_account_rows_json(action, ctx)};
-}
-
-}  // namespace
 
 // Keep trace boundaries so a rejected chunk can be split without re-encoding.
 std::shared_ptr<const PreparedBlock> prepare_actions(std::uint32_t seqno, const BlockClassification& bc) {
@@ -128,16 +122,22 @@ std::shared_ptr<const PreparedBlock> prepare_actions(std::uint32_t seqno, const 
         unknown.accounts = t.capped_summary->accounts;
         row.primary = render(unknown, ctx);
       } else {
-        row.from_history = t.trace;
+        row.from_history = std::make_unique<schema::Trace>(t.trace);
       }
     } else {
       if (!t.rescue.action_id.empty()) row.rescue = render(t.rescue, ctx);
-      try {
-        row.primary.actions = action_rows_json(t.rows, ctx);
-        for (const auto& a : t.rows) append_json(row.primary.accounts, action_account_rows_json(a, ctx));
-      } catch (...) {
-        row.failure = classifier_failure_reason(std::current_exception(), "render: ", "render: ");
-        row.primary = {};
+      // The engine may return a subset when an individual payload fails
+      // encoding. Persist one whole-trace unknown instead of partial actions.
+      if (t.skipped_payload_actions) {
+        if (!row.failure) row.failure = "incomplete action payload";
+      } else {
+        try {
+          row.primary.actions = action_rows_json(t.rows, ctx);
+          for (const auto& a : t.rows) append_json(row.primary.accounts, action_account_rows_json(a, ctx));
+        } catch (...) {
+          row.failure = classifier_failure_reason(std::current_exception(), "render: ", "render: ");
+          row.primary = {};
+        }
       }
       if (row.primary.actions.size() <= 2) {
         if (row.rescue.actions.empty()) {
@@ -152,6 +152,7 @@ std::shared_ptr<const PreparedBlock> prepare_actions(std::uint32_t seqno, const 
 }
 
 namespace {
+
 struct Output {
   ClassifierWriterStats stats;
   std::vector<std::string> failed, reasons;
@@ -179,12 +180,12 @@ Task<td::Unit> insert_capped(const Tx& tx, const TraceRows& row, Output& out) {
       "SELECT count(*), bool_and(NOT coalesce(aborted, false)) FROM transactions WHERE trace_id=$1 "
       "AND mc_block_seqno BETWEEN $2 AND $3", bounds);
   const auto count = std::atoll(PQgetvalue(visible.get(), 0, 0));
-  if (!count || count < t.nodes_) co_return td::Status::Error("incomplete_capped_transactions");
+  if (!count || (t.nodes_ > 0 && count != t.nodes_)) co_return td::Status::Error("incomplete_capped_transactions");
   auto actions = affected(co_await tx.exec(
       "INSERT INTO actions (trace_id,action_id,type,start_lt,end_lt,start_utime,end_utime,mc_seqno_end,"
       "trace_end_lt,trace_end_utime,trace_mc_seqno_end,trace_external_hash,trace_external_hash_norm,"
       "tx_hashes,ancestor_type,success,payload) VALUES ($1,$1,'unknown',$2,$3,$4,$5,$6,$3,$5,$6,$7,$8,"
-      "'{}','{}',$9,decode('0180','hex')) ON CONFLICT DO NOTHING",
+      "'{}','{}',$9,decode('0180','hex'))",
       {row.id, std::to_string(t.start_lt), std::to_string(t.end_lt), std::to_string(t.start_utime),
        std::to_string(t.end_utime), bounds[2], ctx.trace_external_hash, ctx.trace_external_hash_norm,
        PQgetvalue(visible.get(), 0, 1)}));
@@ -233,7 +234,7 @@ Task<td::Unit> flush(const Tx& tx, std::span<const TraceRows* const> chunk, Outp
     co_return td::Unit{};
   }
   ++out.stats.rejected_traces;
-  std::string reason = result.error().message().str();
+  std::string reason = bounded_reason(result.error().message().str());
   if (!first.rescue.actions.empty()) {
     auto rescue = co_await insert_rows(tx, first.rescue, out).wrap();
     if (rescue.is_ok()) {
@@ -242,7 +243,7 @@ Task<td::Unit> flush(const Tx& tx, std::span<const TraceRows* const> chunk, Outp
       co_return td::Unit{};
     }
     if (!rejected(rescue.error())) co_return rescue.move_as_error();
-    reason = rescue.error().message().str();
+    reason = bounded_reason(rescue.error().message().str());
   }
   co_return td::Status::Error(pg::InvalidRequest, "Cannot persist actions for trace " + first.id + ": " + reason);
 }

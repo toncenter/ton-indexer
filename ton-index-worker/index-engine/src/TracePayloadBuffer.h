@@ -25,8 +25,7 @@ struct ClassifyInput {
 // emits one ClassifyInput. Eviction and snapshot seeds leave sticky skip outcomes.
 class TracePayloadBuffer {
  public:
-  explicit TracePayloadBuffer(const ClassifyPolicy &policy, bool track_capped_summary = false)
-      : policy_(policy), track_capped_summary_(track_capped_summary) {}
+  explicit TracePayloadBuffer(const ClassifyPolicy &policy) : policy_(policy) {}
 
   // Feed assembled blocks in masterchain order; drain terminal traces.
   std::vector<ClassifyInput> add_block(std::uint32_t mc_seqno, const ParsedBlock &block);
@@ -58,7 +57,6 @@ class TracePayloadBuffer {
   };
 
   ClassifyPolicy policy_;
-  bool track_capped_summary_{false};
   std::unordered_map<td::Bits256, Entry> entries_;
   Counters counters_{};
 };
