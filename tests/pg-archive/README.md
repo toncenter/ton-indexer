@@ -21,7 +21,9 @@ Add `--enable-classifier` to compute actions during import.
 
 Parallel workers must use disjoint ranges. Preserve the trace prewarm window
 at each boundary. Restart with the original arguments to fill missing blocks.
-A forced reindex uses staged upserts for raw history.
+A forced reindex uses staged upserts for raw history. Without MCH it leaves
+actions and account links intact. With `--gramstat`, ordinary resume fills
+missing account deltas and deployments without rewriting existing history.
 
 ## Classify or replace an explicit range
 
@@ -33,7 +35,8 @@ complete result. The live frontier covers history and its actions together.
 Operators choose the flag independently on each invocation. Use it consistently
 on all writers if you need actions throughout the archive. Neither the flag nor
 per-block coverage is tracked in PostgreSQL. Ordinary resume skips imported
-blocks. With `--force --enable-classifier`, replay replaces the full set of
+blocks, including committed blocks beyond a gap on live restart.
+With `--force --enable-classifier`, replay replaces the full set of
 actions and account links for each processed block, including empty results.
 
 To classify a known range imported without the flag, or to update existing
@@ -98,6 +101,7 @@ tests/pg-archive/run.sh cold_resume resume
 tests/pg-archive/run.sh cold_parallel parallel
 tests/pg-archive/run.sh cold_mch mch
 tests/pg-archive/run.sh cold_mixed mixed
+tests/pg-archive/run.sh cold_metrics gramstat
 ROLE=standalone tests/pg-archive/run.sh standalone_mch mch
 PGPORT=5000 tests/pg-archive/run.sh hot_repair hot-tasks
 export LIVE_CONTROL_DB=cold_mch
@@ -107,12 +111,18 @@ tests/pg-archive/run.sh cold_live_mch live-mch
 
 The hot task case seeds blocks and traces from `COLD_CONTROL_DB` on
 `COLD_PORT` (default 5010) and compares reclassification with v1.3.
-The live cases import the first half as an archive and follow the node
-from the next block, deliberately passing a stale `--from`. They stop their
+The live cases import the first half, initialize progress and commit two
+more blocks beyond a one-block gap. They follow the node from that gap
+with a stale `--from`. Triggers reject any attempt to rewrite the two
+blocks or delete actions or account links. The cases stop their
 own test container once the verified frontier reaches B. The resulting
 database can include additional blocks beyond B. With `LIVE_CONTROL_DB`
 set to an uninterrupted v1.4 import, these cases compare the shared range,
 including transactions, traces, and actions when enabled.
+
+The Gramstat case backfills two old blocks, mixes missing metrics with
+new blocks and retries the full range. Triggers guard history, actions,
+account links and previously committed deltas.
 
 The single run also exercises `--force`. The resume test commits eight MC
 blocks, blocks the next transaction inside COPY, kills its own container
