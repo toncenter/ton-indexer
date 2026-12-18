@@ -43,6 +43,8 @@ private:
   td::actor::ActorOwn<ProgressTracker> progress_;
   std::optional<LiveHistory> live_;
   std::int32_t resume_frontier_{0};
+  std::shared_ptr<const ExistingBlocks> existing_;
+  std::vector<std::uint32_t> read_existing(std::int32_t first, std::int32_t last);
   std::optional<std::pair<std::uint64_t, std::uint64_t>> partitions_;
   void ensure_partitions(std::uint32_t first, std::uint32_t last);
   td::actor::Task<td::Unit> resume(td::Promise<ResumeState> promise, std::int32_t from_seqno);

@@ -150,7 +150,7 @@ class Test : public td::actor::Actor {
         "SELECT leader_worker_id FROM _ton_indexer_leader") == "none");
 
     const auto write = [&](const char* worker, std::uint32_t seqno) -> Task<td::Unit> {
-      auto writer = create_actor<HistoryWriter>("Writer", "", true, false, true, storage::Bodies::ByHash,
+      auto writer = create_actor<HistoryWriter>("Writer", "", false, false, true, storage::Bodies::ByHash,
                                                 LiveHistory{progress.get(), worker, {}});
       std::vector<InsertTaskStruct> tasks;
       tasks.push_back(fixture(seqno));
@@ -225,7 +225,7 @@ class Test : public td::actor::Actor {
       txn.commit();
       co_return td::Unit{};
     }};
-    auto writer = create_actor<HistoryWriter>("Writer", "", true, false, true, bodies, std::move(live));
+    auto writer = create_actor<HistoryWriter>("Writer", "", false, false, true, bodies, std::move(live));
     std::vector<InsertTaskStruct> batch;
     batch.push_back(fixture(12));
     batch.push_back(fixture(11));

@@ -22,7 +22,7 @@ using PreparedActions = std::map<std::uint32_t, std::shared_ptr<const PreparedBl
 std::shared_ptr<const PreparedBlock> prepare_actions(std::uint32_t seqno, const BlockClassification& bc);
 
 // Uses the caller's open history transaction. Only explicit tasks own a transaction.
-td::actor::Task<td::Unit> write_actions(PgId db, std::uint64_t lease, const PreparedActions& blocks, bool replay);
+td::actor::Task<td::Unit> write_actions(PgId db, std::uint64_t lease, const PreparedActions& blocks, bool force);
 
 struct TaskWrite {
   std::uint32_t mc_seqno;

@@ -14,5 +14,5 @@ void populate_history(PostgresTableTarget target, const std::vector<InsertTaskSt
                       const HistoryEvents& events, bool direct_copy, bool gramstat,
                       storage::Bodies bodies = storage::Bodies::ByHash);
 
-PreparedCopyBatch prepare_history(const std::vector<InsertTaskStruct>& tasks, bool replay, bool gramstat,
+PreparedCopyBatch prepare_history(const std::vector<InsertTaskStruct>& tasks, bool force,
                                   storage::Bodies bodies);

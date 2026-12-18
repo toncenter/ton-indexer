@@ -248,7 +248,7 @@ Task<td::Unit> flush(const Tx& tx, std::span<const TraceRows* const> chunk, Outp
   co_return td::Status::Error(pg::InvalidRequest, "Cannot persist actions for trace " + first.id + ": " + reason);
 }
 
-Task<td::Unit> write_blocks(const Tx& tx, const PreparedActions& blocks, Output& out, bool replay = false) {
+Task<td::Unit> write_blocks(const Tx& tx, const PreparedActions& blocks, Output& out, bool force = false) {
   constexpr std::size_t max_bytes = 16u << 20;
   std::vector<const TraceRows*> chunk;
   std::size_t bytes = 0;
@@ -271,7 +271,7 @@ Task<td::Unit> write_blocks(const Tx& tx, const PreparedActions& blocks, Output&
   co_await flush(tx, chunk, out);
   if (!out.failed.empty()) {
     std::string sql = kInsertFailuresBulk;
-    if (replay) {
+    if (force) {
       sql += " WHERE NOT EXISTS (SELECT FROM _classifier_failed_traces f "
              "WHERE f.trace_id=u.t::tonhash AND NOT f.broken AND f.error=u.e)";
     }
@@ -280,7 +280,7 @@ Task<td::Unit> write_blocks(const Tx& tx, const PreparedActions& blocks, Output&
   co_return td::Unit{};
 }
 
-// Take the same locks for history replay and explicit tasks. Use a separate
+// Take the same locks for --force and explicit tasks. Use a separate
 // statement so subsequent deletes see the preceding writer's commit.
 Task<td::Unit> lock_blocks(const Tx& tx, const std::string& seqnos) {
   co_await tx.exec("SELECT pg_advisory_xact_lock($2::bigint + seqno) "
@@ -339,9 +339,9 @@ Task<TaskWriteResult> transaction(PgId db, const PreparedActions& blocks, const 
 
 }  // namespace
 
-Task<td::Unit> write_actions(PgId db, std::uint64_t lease, const PreparedActions& blocks, bool replay) {
+Task<td::Unit> write_actions(PgId db, std::uint64_t lease, const PreparedActions& blocks, bool force) {
   Tx tx{db, lease, std::chrono::steady_clock::now() + std::chrono::seconds(30)};
-  if (replay) {
+  if (force) {
     std::vector<std::uint32_t> seqnos;
     for (const auto& [seqno, _] : blocks) seqnos.push_back(seqno);
     const auto keys = array(seqnos);
@@ -349,7 +349,7 @@ Task<td::Unit> write_actions(PgId db, std::uint64_t lease, const PreparedActions
     co_await clear_blocks(tx, keys);
   }
   Output out;
-  co_await write_blocks(tx, blocks, out, replay);
+  co_await write_blocks(tx, blocks, out, force);
   co_return td::Unit{};
 }
 

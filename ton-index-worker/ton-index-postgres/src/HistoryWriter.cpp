@@ -1,8 +1,10 @@
 #include "HistoryWriter.h"
 #include "HistoryRows.h"
+#include "GramstatPostgres.h"
 #include "ClassifierWriter.h"
 #include "LeaderLease.h"
 
+#include <algorithm>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -18,8 +20,9 @@ Task<pg::Reply> send(Id db, pg::Request request) {
 
 using Roots = std::map<std::uint32_t, std::string>;
 
-// For a fresh archive batch, the exact MC roots are a receipt for its COMMIT.
-Task<Roots> missing_blocks(Id db, Roots expected) {
+// Only count rows that this transaction adds. During a metrics backfill
+// the MC root alone already existed before BEGIN.
+Task<Roots> missing_blocks(Id db, Roots expected, bool gramstat) {
   std::string seqnos = "{";
   for (const auto& [seqno, _] : expected) {
     if (seqnos.size() > 1) seqnos += ',';
@@ -28,6 +31,7 @@ Task<Roots> missing_blocks(Id db, Roots expected) {
   seqnos += '}';
   pg::Request query{.sql = "SELECT seqno, root_hash::text FROM blocks WHERE workchain=-1 "
                            "AND mc_block_seqno = ANY($1::int[]) AND seqno=mc_block_seqno"};
+  query.sql += gramstat::postgres::completed_block_condition(gramstat);
   query.params.emplace_back(std::move(seqnos));
   auto reply = co_await send(db, std::move(query));
   auto* result = reply.result.get();
@@ -45,7 +49,7 @@ struct HistoryTransaction {
   const PreparedCopyBatch& batch;
   const mch::PreparedActions& actions;
   const Roots& roots;
-  bool replay;
+  bool force, gramstat;
   const std::optional<LiveHistory>& live;
   std::uint32_t last;
 };
@@ -55,7 +59,7 @@ Task<td::Unit> write_history(Id db, std::uint64_t tx, const HistoryTransaction& 
     co_await send(db, {.kind = cmd.chunks ? Kind::Copy : Kind::Query,
                        .sql = cmd.sql, .chunks = cmd.chunks, .transaction = tx});
   }
-  if (!work.actions.empty()) co_await mch::write_actions(db, tx, work.actions, work.replay);
+  if (!work.actions.empty()) co_await mch::write_actions(db, tx, work.actions, work.force);
   if (const auto& live = work.live) {
     // Do not hold the shared leader row while waiting for state.
     if (live->wait_for_state) co_await live->wait_for_state(work.last);
@@ -124,9 +128,9 @@ Task<td::Unit> persist(Id db, const HistoryTransaction& work) {
     auto error = result.move_as_error();
     uncertain |= error.code() == pg::CommitUnknown;
     LOG(WARNING) << "History batch with " << roots.size() << " MC blocks: " << error;
-    // On replay the blocks may predate this attempt. Repeat the replacement.
-    if (uncertain && !work.replay) {
-      const auto missing = co_await missing_blocks(db, roots);
+    // Only --force may overwrite all its receipts. Repeat the replacement.
+    if (uncertain && !work.force) {
+      const auto missing = co_await missing_blocks(db, roots, work.gramstat);
       if (missing.empty()) {
         LOG(INFO) << "Confirmed history COMMIT for " << roots.size() << " masterchain blocks";
         co_return td::Unit{};
@@ -148,32 +152,60 @@ void HistoryWriter::write(std::vector<InsertTaskStruct> tasks, td::Promise<td::U
 }
 
 td::actor::Task<td::Unit> HistoryWriter::run(std::vector<InsertTaskStruct> tasks, td::Promise<td::Unit> done) {
+  const auto first = tasks.front().mc_seqno_;
+  InsertManagerInterface::InsertResult inserted;
+  if (live_) inserted.is_leader = true;
   PreparedCopyBatch batch;
   Roots roots;
   mch::PreparedActions actions;
   try {
     roots = masterchain_roots(tasks);
-    batch = prepare_history(tasks, replay_, gramstat_, bodies_);
-    for (auto& task : tasks) {
-      if (classifier_) actions.emplace(task.mc_seqno_, prepare_block_actions(task));
-      task.parsed_block_.reset();
+    std::vector<InsertTaskStruct> metrics_only;
+    if (existing_ && !existing_->empty()) {
+      std::erase_if(tasks, [&](auto& task) {
+        auto it = existing_->find(task.mc_seqno_);
+        if (it == existing_->end()) return false;
+        if (it->second.root_hash != roots.at(task.mc_seqno_)) {
+          throw std::runtime_error("Conflicting masterchain block at " + std::to_string(task.mc_seqno_));
+        }
+        if (it->second.needs_gramstat) {
+          metrics_only.push_back(std::move(task));
+        } else {
+          roots.erase(task.mc_seqno_);
+          task.promise_.set_result(inserted);
+        }
+        return true;
+      });
     }
+    if (!tasks.empty()) {
+      batch = prepare_history(tasks, force_, bodies_);
+      if (classifier_) {
+        for (const auto& task : tasks) actions.emplace(task.mc_seqno_, prepare_block_actions(task));
+      }
+    }
+    if (gramstat_) {
+      // Write each metrics table once, even for a mix of old and new MCs.
+      for (auto& task : metrics_only) tasks.push_back(std::move(task));
+      gramstat::postgres::insert_deployments(batch, tasks);
+      gramstat::postgres::insert_account_deltas(batch, tasks);
+    }
+    for (auto& task : tasks) task.parsed_block_.reset();
   } catch (const std::exception& e) {
-    LOG(FATAL) << "Cannot prepare history starting at " << tasks.front().mc_seqno_ << ": " << e.what();
+    LOG(FATAL) << "Cannot prepare history starting at " << first << ": " << e.what();
   }
-  if (connection_.empty()) {
-    connection_ = td::actor::create_actor<pg::PgConnectionActor>(
-        td::actor::ActorOptions().with_name("HistoryDB").with_poll(), conninfo_);
+  if (!tasks.empty()) {
+    if (connection_.empty()) {
+      connection_ = td::actor::create_actor<pg::PgConnectionActor>(
+          td::actor::ActorOptions().with_name("HistoryDB").with_poll(), conninfo_);
+    }
+    HistoryTransaction work{batch, actions, roots, force_, gramstat_, live_, roots.rbegin()->first};
+    auto result = co_await persist(connection_.get(), work).wrap();
+    if (result.is_error()) {
+      LOG(FATAL) << "Cannot commit history starting at " << first << ": " << result.error();
+    }
+    if (live_) td::actor::send_closure(live_->progress, &ProgressTracker::notify);
+    for (auto& task : tasks) task.promise_.set_result(inserted);
   }
-  HistoryTransaction work{batch, actions, roots, replay_, live_, roots.rbegin()->first};
-  auto result = co_await persist(connection_.get(), work).wrap();
-  if (result.is_error()) {
-    LOG(FATAL) << "Cannot commit history starting at " << tasks.front().mc_seqno_ << ": " << result.error();
-  }
-  if (live_) td::actor::send_closure(live_->progress, &ProgressTracker::notify);
-  InsertManagerInterface::InsertResult inserted;
-  if (live_) inserted.is_leader = true;
-  for (auto& task : tasks) task.promise_.set_result(inserted);
   done.set_result(td::Unit{});
   co_return td::Unit{};
 }

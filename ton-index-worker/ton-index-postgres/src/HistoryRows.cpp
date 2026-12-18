@@ -1249,10 +1249,10 @@ void populate_history(PostgresTableTarget txn, const std::vector<InsertTaskStruc
   insert_validator_snapshots(txn, tasks);
 }
 
-PreparedCopyBatch prepare_history(const std::vector<InsertTaskStruct>& tasks, bool replay, bool gramstat,
+PreparedCopyBatch prepare_history(const std::vector<InsertTaskStruct>& tasks, bool force,
                                   storage::Bodies bodies) {
   PreparedCopyBatch batch;
   auto events = prepare_history_events(tasks);
-  populate_history(batch, tasks, *events, !replay, gramstat, bodies);
+  populate_history(batch, tasks, *events, !force, false, bodies);
   return batch;
 }

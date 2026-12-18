@@ -7,6 +7,15 @@
 #include "td/actor/coro.h"
 
 #include <functional>
+#include <map>
+
+// Read once at startup. An existing block can need metrics, never a
+// second history or action write. Forced archives don't use this list.
+struct ExistingBlock {
+  std::string root_hash;
+  bool needs_gramstat;
+};
+using ExistingBlocks = std::map<std::uint32_t, ExistingBlock>;
 
 struct LiveHistory {
   td::actor::ActorId<ProgressTracker> progress;
@@ -17,18 +26,20 @@ struct LiveHistory {
 // One CPU actor and one reusable poll actor per busy insert slot.
 class HistoryWriter final : public td::actor::Actor {
  public:
-  HistoryWriter(std::string conninfo, bool replay, bool gramstat, bool classifier,
-                storage::Bodies bodies = storage::Bodies::ByHash, std::optional<LiveHistory> live = {})
-      : conninfo_(std::move(conninfo)), replay_(replay), gramstat_(gramstat), classifier_(classifier),
-        bodies_(bodies), live_(std::move(live)) {}
+  HistoryWriter(std::string conninfo, bool force, bool gramstat, bool classifier,
+                storage::Bodies bodies = storage::Bodies::ByHash, std::optional<LiveHistory> live = {},
+                std::shared_ptr<const ExistingBlocks> existing = {})
+      : conninfo_(std::move(conninfo)), force_(force), gramstat_(gramstat), classifier_(classifier),
+        bodies_(bodies), live_(std::move(live)), existing_(std::move(existing)) {}
 
   void write(std::vector<InsertTaskStruct> tasks, td::Promise<td::Unit> done);
 
  private:
   td::actor::Task<td::Unit> run(std::vector<InsertTaskStruct> tasks, td::Promise<td::Unit> done);
   std::string conninfo_;
-  bool replay_, gramstat_, classifier_;
+  bool force_, gramstat_, classifier_;
   storage::Bodies bodies_;
   std::optional<LiveHistory> live_;
+  std::shared_ptr<const ExistingBlocks> existing_;
   td::actor::ActorOwn<pg::PgConnectionActor> connection_;
 };

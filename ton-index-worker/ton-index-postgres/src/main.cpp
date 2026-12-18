@@ -329,7 +329,7 @@ int main(int argc, char *argv[]) {
     to_seqno = v;
     return td::Status::OK();
   });
-  p.add_option('\0', "force", "Ignore existing seqnos and force reindex", [&]() {
+  p.add_option('\0', "force", "Reindex the entire archive range. With --enable-classifier, replace all actions in that range", [&]() {
     force_index = true;
   });
   p.add_option('\0', "no-leader", "Disable Postgres leader/standby coordination; valid with --from/--to or --mch-task-mode", [&]() {

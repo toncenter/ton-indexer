@@ -3374,18 +3374,28 @@ void InsertManagerPostgres::create_insert_actor(std::vector<InsertTaskStruct> ta
 
 td::actor::Task<td::Unit> InsertManagerPostgres::write_batch(std::vector<InsertTaskStruct> tasks,
                                                             td::Promise<InsertResult> done) {
-  if (live_) co_await td::actor::ask(lease_.get(), &LeaderLease::begin_batch, resume_frontier_);
+  if (live_) {
+    co_await td::actor::ask(lease_.get(), &LeaderLease::begin_batch, resume_frontier_);
+    // A different worker could commit past a gap between resume() and
+    // acquisition. Take one fresh snapshot before dispatching any writers.
+    if (!existing_) {
+      try {
+        read_existing(resume_frontier_ + 1, 0);
+        LOG(INFO) << "Found " << existing_->size() << " committed MC blocks beyond the live frontier";
+      } catch (const std::exception& e) {
+        LOG(FATAL) << "Cannot read committed live history: " << e.what();
+      }
+    }
+  }
   if (live_ && partition_config_.enabled) {
     const auto [first, last] = std::minmax_element(tasks.begin(), tasks.end(),
         [](const auto& a, const auto& b) { return a.mc_seqno_ < b.mc_seqno_; });
     ensure_partitions(first->mc_seqno_, last->mc_seqno_);
   }
   if (idle_writers_.empty()) {
-    // Live batches may contain an already durable suffix after a gap.
-    // Staged COPY keeps the writes idempotent.
-    const bool replay = !archive_ || archive_->force || collect_gramstat_;
     idle_writers_.push_back(td::actor::create_actor<HistoryWriter>(
-        "HistoryWriter", credential_.get_connection_string(), replay, collect_gramstat_, classifier_, bodies_, live_));
+        "HistoryWriter", credential_.get_connection_string(), archive_ && archive_->force,
+        collect_gramstat_, classifier_, bodies_, live_, existing_));
   }
   auto writer = std::move(idle_writers_.back());
   idle_writers_.pop_back();
@@ -3396,26 +3406,37 @@ td::actor::Task<td::Unit> InsertManagerPostgres::write_batch(std::vector<InsertT
   co_return td::Unit{};
 }
 
-void InsertManagerPostgres::get_existing_seqnos(td::Promise<std::vector<std::uint32_t>> promise, std::int32_t from_seqno, std::int32_t to_seqno) {
-  LOG(INFO) << "Reading existing seqnos";
-  std::vector<std::uint32_t> existing_mc_seqnos;
+std::vector<std::uint32_t> InsertManagerPostgres::read_existing(std::int32_t first, std::int32_t last) {
+  pqxx::connection db(credential_.get_connection_string());
+  pqxx::read_transaction txn(db);
+  // The archive scheduler skips complete blocks before classification.
+  // Live already has batches in flight when it acquires the lease.
+  std::string sql = "SELECT seqno";
+  if (live_ || collect_gramstat_) sql += ", root_hash::text";
+  if (collect_gramstat_) sql += ", NOT EXISTS (SELECT FROM gramstat.account_deltas WHERE mc_seqno = blocks.seqno)";
+  sql += " FROM blocks WHERE workchain = -1 AND seqno = mc_block_seqno AND mc_block_seqno >= $1";
+  if (last > 0) sql += " AND mc_block_seqno <= " + std::to_string(last);
+
+  auto existing = std::make_shared<ExistingBlocks>();
+  std::vector<std::uint32_t> complete;
+  for (const auto& row : txn.exec(sql, pqxx::params{first})) {
+    const auto seqno = row[0].as<std::uint32_t>();
+    const bool needs_gramstat = collect_gramstat_ && row[2].as<bool>();
+    if (live_ || needs_gramstat) {
+      existing->emplace(seqno, ExistingBlock{row[1].as<std::string>(), needs_gramstat});
+    } else {
+      complete.push_back(seqno);
+    }
+  }
+  existing_ = std::move(existing);
+  return complete;
+}
+
+void InsertManagerPostgres::get_existing_seqnos(td::Promise<std::vector<std::uint32_t>> promise,
+                                                std::int32_t from_seqno, std::int32_t to_seqno) {
   try {
-    pqxx::connection c(credential_.get_connection_string());
-    pqxx::work txn(c);
-    td::StringBuilder sb;
-    sb << "select seqno from blocks where workchain = -1";
-    sb << gramstat::postgres::completed_block_condition(collect_gramstat_);
-    if (from_seqno > 0) {
-      sb << " and seqno >= " << from_seqno << " and mc_block_seqno >= " << from_seqno;
-    }
-    if (to_seqno > 0) {
-      sb << " and seqno <= " << to_seqno << " and mc_block_seqno <= " << to_seqno;
-    }
-    for (auto [seqno]: txn.query<std::uint32_t>(sb.as_cslice().str())) {
-      existing_mc_seqnos.push_back(seqno);
-    }
-    promise.set_result(std::move(existing_mc_seqnos));
-  } catch (const std::exception &e) {
+    promise.set_result(read_existing(from_seqno, to_seqno));
+  } catch (const std::exception& e) {
     promise.set_error(td::Status::Error(ErrorCode::DB_ERROR, PSLICE() << "Error selecting from PG: " << e.what()));
   }
 }
