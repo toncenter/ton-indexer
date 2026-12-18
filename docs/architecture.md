@@ -96,15 +96,16 @@ Snapshot не создаёт исторические blocks, transactions, mess
 
 ## Traces и actions
 
-Index worker связывает транзакции и сообщения в traces. Классификация выполняется
-внутри `ton-index-postgres`: с флагом `--enable-classifier` worker распознаёт
-готовые traces, находит высокоуровневые действия — например transfers, swaps и
-multisig operations — и записывает actions обратно в PostgreSQL в отдельной
-post-commit транзакции.
+В версии 1.4 `ton-index-postgres` связывает транзакции и сообщения в трейсы.
+С флагом `--enable-classifier` воркер классифицирует завершённые трейсы и пишет
+`actions` и `action_accounts` в одной транзакции с историей блока. В live-режиме
+общую границу готовности `finalized_mc_seqno` продвигает `ProgressTracker`.
+Блок без действий допустим. При неполном результате, для которого нет
+допустимой замены `unknown`, весь батч остаётся незаписанным.
 
-Отдельного сервиса классификации нет. Явные задачи классификации (queued replay)
-обрабатывает тот же бинарник в режиме `--mch-task-mode`: он забирает задачи из
-таблицы `_classifier_tasks` в PostgreSQL и заменяет их результаты.
+[Повторную классификацию](runbooks/procedures/action-classifier.md) выполняет
+тот же бинарник в режиме `--mch-task-mode`. Он забирает явные задачи из
+`_classifier_tasks` и атомарно заменяет результаты для блока или трейса.
 
 ## API
 

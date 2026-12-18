@@ -23,50 +23,50 @@ Parallel workers must use disjoint ranges. Preserve the trace prewarm window
 at each boundary. Restart with the original arguments to fill missing blocks.
 A forced reindex uses staged upserts. It does not remove obsolete rows.
 
-## Recover missing classifications
+## Classify or replace an explicit range
 
-Classification commits separately after history. A completed block has a
-`_blocks_classified` row even when there are no actions. Verify that the
-entire history interval is present before running tasks. For each contiguous
-gap in classification, enqueue the inclusive bounds and process the queue
-using the same node archive.
+With `--enable-classifier`, each new block commits together with all actions
+and account links. A block can have no actions. The worker stops on incomplete
+input or an unrecoverable write error. A valid whole-trace `unknown` is a
+complete result. The live frontier covers history and its actions together.
+
+Operators choose the flag independently on each invocation. Use it consistently
+on all writers if you need actions throughout the archive. Neither the flag nor
+per-block coverage is tracked in PostgreSQL. Ordinary resume skips imported
+blocks. Forced history replay also preserves existing classification.
+
+To classify a known range imported without the flag, or to update existing
+actions, verify history is present and enqueue its inclusive bounds. Use the
+same node archive and a separate working directory. The example targets an
+offline archive before frontier initialization.
 
 ```bash
-"$pg" --pg "dbname=$PGDATABASE" --mch-enqueue-range "$FIRST_GAP" "$LAST_GAP"
+"$pg" --pg "dbname=$PGDATABASE" --mch-enqueue-range "$A" "$B"
 "$pg" --pg "dbname=$PGDATABASE" --db "$TON_DB" --working-dir "$WORK" \
   --mch-task-mode --mch-task-once --no-leader
+psql -X -c 'SELECT mc_seqno, trace_id, claimed_at, start_after FROM _classifier_tasks ORDER BY id LIMIT 20'
 ```
 
-Ordinary resume skips imported blocks. A task worker can also exit with
-deferred tasks. Always recheck the interval for missing markers and unresolved
-writes. The following psql query takes `-v a="$A" -v b="$B"`.
-
-```sql
-SELECT k, i.reason
-FROM generate_series(:a, :b) AS s(k)
-LEFT JOIN _blocks_classified b ON b.mc_seqno = k
-LEFT JOIN _classifier_block_issues i ON i.mc_seqno = k
-WHERE b.mc_seqno IS NULL OR i.mc_seqno IS NOT NULL
-ORDER BY k;
-```
+Each task replaces its results in a separate transaction. A failed replacement
+preserves the previous results. The worker can exit with deferred tasks.
 
 ## Start a live history worker
 
-At stage 4.2, live indexing supports a cold database without `--state-pg`.
+Live indexing supports a cold database without `--state-pg`.
 A standalone database selects local state. A cold or hot database with
 `--state-pg` selects a separate state database. These configurations fail
 before writing until StateWriter is integrated. Hot requires a state DSN.
 Partition management is independent of state selection.
 
 Stop archive writers before initializing the archive frontier. For the
-full archive use `A=1` and set `B` to the last imported block. Use `mch=true`
-when actions are required. The script checks the entire interval, including
-classification markers and unresolved issues, then inserts the progress row once.
+full archive use `A=1` and set `B` to the last imported block. The script
+checks continuity of masterchain blocks throughout the interval, then inserts
+the progress row once.
 For an empty cold database, skip the script and set `--from` to the first
 block to index. Missing progress on populated history stops startup.
 
 ```bash
-psql -X -v first="$A" -v last="$B" -v mch=true \
+psql -X -v first="$A" -v last="$B" \
   -f ton-index-worker/ton-index-postgres/init-archive-progress.sql
 "$pg" --pg "dbname=$PGDATABASE" --db "$TON_DB" --working-dir "$WORK" \
   --from "$((B+1))" --pg-manage-partitions --pg-partition-retention-mc-seqnos 0 \
@@ -123,7 +123,7 @@ has the hash, paired missing intermediate states, and empty default partitions.
 The canonical empty cell is the sole expected omission from message contents.
 
 The MCH test compares all 30 action columns, including binary payloads,
-unknowns, account links and block markers. It replays a gap and an individual
+unknowns and account links. It replays an explicit range and an individual
 trace, rejects a replacement to verify rollback and deferral, forces capped
 unknowns, and checks the monitoring queries. The mixed test runs two workers,
 enabling MCH only on the lower half, then backfills the upper half via tasks.

@@ -57,13 +57,10 @@ indexes.
 
 ### Action classifier
 
-Классификация преобразует traces в высокоуровневые actions. Live-классификация
-включается в самом worker флагом `--enable-classifier`; в standard и HA deployment
-она опциональна, в Docker Compose включена по умолчанию. Для исторических данных
-задачи классификации заносятся в очередь командой `--mch-enqueue-range A B`, после
-чего обрабатываются тем же бинарником в режиме `--mch-task-mode`.
-
-Минимальные indexes и monitoring очереди описаны
+Включите `--enable-classifier` для каждого архивного и live-воркера,
+если нужны actions. В версии 1.4 воркер фиксирует результаты с историей
+одной транзакцией. Настройки разных запусков могут отличаться.
+Явные задачи для ранее загруженных блоков и мониторинг очереди описаны
 в [action classifier procedure](runbooks/procedures/action-classifier.md).
 
 ### Hot/cold разделение

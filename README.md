@@ -16,7 +16,7 @@ TON nodes store data in a RocksDB key-value store optimized for performance in s
 TON Indexer stack consists of following services:
 1. `postgres` - PostgreSQL server for primary storage for indexed blockchain data.
 2. `index-api` - [Fiber](https://github.com/gofiber/fiber)-based server with convenient endpoints to access the database with REST API.
-3. `index-worker` - TON Index worker to read and parse data from TON node database. Must run on the same machine as a functioning TON full node. With `--enable-classifier` it classifies completed traces into Actions in process, and writes the resulting rows itself.
+3. `index-worker` - TON Index worker to read and parse data from TON node database. Must run on the same machine as a functioning TON full node. With `--enable-classifier` it classifies completed traces in process and commits actions and account links in the same transaction as the block history. See [classifier operations](docs/runbooks/procedures/action-classifier.md) for explicit reclassification.
 4. `run-migrations` -  Initializes the database schema and runs all required migrations.
 5. `metadata-fetcher` - Indexes offchain metadata for Jettons and NFTs, optional service.
 6. `imgproxy` - Proxies images from Jetton and NFT metadata, optional service.

@@ -11,9 +11,11 @@ cmake --build build -j4 --target ton-index-postgres ton-index-postgres-migrate t
 ctest --test-dir "build/$pg" --output-on-failure
 ```
 
-The archive test drops the replies to both history and classification COMMIT
-on a sparse batch. It checks transaction IDs, empty block markers, isolation
-and rescue of a rejected action, capped traces and an unresolved block.
+The archive test drops the response to the shared history and MCH COMMIT.
+It checks transaction IDs for blocks, actions and account links, empty blocks,
+capped traces with and without a summary, whole-trace fallback, and rollback
+when classification is missing, incomplete or rejected. History replay
+preserves existing classification and does not duplicate failure records.
 The test also covers SQLSTATE 40001 and 40003 during COPY,
 out-of-order validator snapshots, PQ commitments, sparse events, COPY
 escaping and integer bounds. For a replay of historical blocks against a
@@ -21,8 +23,8 @@ v1.3 reference, see [cold archive checks](../../../tests/pg-archive/README.md).
 
 The live test checks startup roles, explicit archive initialization, leader
 fencing, per-block versus global body deduplication, and progress after
-out-of-order commits. Two workers exercise idle lease expiry, a classification
-transaction longer than the lease, takeover with the next block, and fencing
+out-of-order commits. Two workers exercise idle lease expiry, an action insert
+longer than the lease, takeover with the next block, and fencing
 of the returning worker. A separate test kills a writer during a stalled
 progress update and reconciles without new blocks.
 It also exercises concurrent updates, transient errors and the window limit.
