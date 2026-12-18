@@ -86,7 +86,9 @@ sql -c "CREATE FUNCTION protect() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN
         CREATE TRIGGER guard BEFORE INSERT ON action_accounts FOR EACH ROW
           WHEN (NEW.trace_mc_seqno_end<=$old_f) EXECUTE FUNCTION protect();
         UPDATE _ton_indexer_leader SET last_heartbeat=now()-interval '1 minute'"
-follow state_behind "$((old_f+1))" "$((B+123))"
+# Closing a gap can move F past W through previously committed blocks.
+# Wait for a block beyond the entire old state range.
+follow state_behind "$((old_w+1))" "$((B+123))"
 
 # Restore just the history database. Fail if a previously committed state
 # transition is submitted again, even when it would be idempotent.
