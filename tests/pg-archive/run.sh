@@ -82,6 +82,19 @@ SQL
   return 1
 }
 
+# Reject even a no-op UPSERT of an old block, or a DELETE matching zero
+# actions. Comparing final rows alone cannot distinguish these from a skip.
+protect_history() {
+  sql -v first="$1" -v last="$2" <<'SQL'
+CREATE FUNCTION reject_rewrite() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN RAISE EXCEPTION 'unexpected % on %', TG_OP, TG_TABLE_NAME; END $$;
+CREATE TRIGGER protect_blocks BEFORE INSERT ON blocks FOR EACH ROW
+  WHEN (NEW.workchain = -1 AND NEW.seqno BETWEEN :first AND :last) EXECUTE FUNCTION reject_rewrite();
+CREATE TRIGGER protect_actions BEFORE DELETE ON actions EXECUTE FUNCTION reject_rewrite();
+CREATE TRIGGER protect_links BEFORE DELETE ON action_accounts EXECUTE FUNCTION reject_rewrite();
+SQL
+}
+
 live() {
   local middle=$(((A+B)/2)) mch=false job
   local opts=()
@@ -91,6 +104,9 @@ live() {
   fi
   worker prefix "$A" "$middle" "${opts[@]}"
   sql -v first="$A" -v last="$middle" -f ton-index-worker/ton-index-postgres/init-archive-progress.sql
+  # Two later commits survived a crash with a gap at middle+1.
+  worker suffix "$((middle+2))" "$((middle+3))" "${opts[@]}"
+  protect_history "$((middle+2))" "$((middle+3))"
   # --from must not override persisted progress. Keep the following live
   # tail small and stop only our own disposable worker after reaching B.
   if [[ $mch == true ]]; then
@@ -106,6 +122,7 @@ live() {
       wait "$job" || true
       trap - EXIT
       grep "Resuming history at $((middle+1)) " "$out/follow.log"
+      [[ $(grep -c "Found 2 committed MC blocks beyond the live frontier" "$out/follow.log") == 1 ]]
       [[ $(sql -c "SELECT min(seqno)=$A AND count(DISTINCT seqno) FILTER (WHERE seqno <= $B)=$((B-A+1))
                             FROM blocks WHERE workchain=-1") == t ]]
       [[ $(sql -c "SELECT count(*) FROM blocks_default") == 0 ]]
@@ -122,7 +139,7 @@ live() {
 }
 
 (( A > 0 && B >= A+8 ))
-[[ $2 =~ ^(single|resume|parallel|mixed|mch|live|live-mch|hot-tasks)$ ]]
+[[ $2 =~ ^(single|resume|parallel|mixed|mch|gramstat|live|live-mch|hot-tasks)$ ]]
 if [[ $2 == hot-tasks ]]; then ROLE=hot; fi
 init
 case $2 in
@@ -149,6 +166,21 @@ case $2 in
     worker clean "$A" "$B" --enable-classifier
     compare
     source "$dir/mch.sh"
+    ;;
+  gramstat)
+    export MCH=1
+    middle=$(((A+B)/2))
+    worker prefix "$A" "$middle" --enable-classifier
+    protect_history "$A" "$middle"
+    # Fill missing metrics only, then mix old and new blocks. Previously
+    # committed deltas must be skipped even when the full range is retried.
+    worker metrics "$A" "$((A+1))" --enable-classifier --gramstat
+    [[ $(sql -c 'SELECT count(*) FROM gramstat.account_deltas') == 2 ]]
+    sql -c 'CREATE TRIGGER protect_deltas BEFORE UPDATE ON gramstat.account_deltas
+            FOR EACH ROW EXECUTE FUNCTION reject_rewrite()'
+    worker mixed "$A" "$B" --enable-classifier --gramstat
+    worker skipped "$A" "$B" --enable-classifier --gramstat
+    [[ $(sql -c "SELECT count(*) FROM gramstat.account_deltas") == "$((B-A+1))" ]]
     ;;
   single)
     worker single "$A" "$B"
