@@ -148,8 +148,6 @@ GRANT USAGE ON SCHEMA public TO prometheus_monitor;
 GRANT SELECT ON TABLE
     public.blocks,
     public._ton_indexer_progress,
-    public._blocks_classified,
-    public._classifier_block_issues,
     public._classifier_tasks,
     public._classifier_failed_traces
 TO prometheus_monitor;
@@ -164,11 +162,9 @@ GRANT SELECT ON TABLE
 TO prometheus_monitor;
 ```
 
-The classifier collectors run on both history databases.
-`ton_classifier_gap_blocks` measures the distance from the last continuous
-marker to finalized history within the retained range. A missing marker or
-unresolved issue interrupts coverage. The value is -1 before initialization.
-`ton_classifier_unresolved_blocks` includes pending writes. Failed trace counts
+The classifier queue collector runs on both history databases.
+With MCH enabled, actions commit with history and share its finalized frontier.
+Failed trace counts
 are historical and can include recovered traces. Queue metrics distinguish
 eligible, deferred and leased tasks. Keep `classifier_stale_claim_seconds`
 aligned with the task runner lease (256 seqnos × 10 seconds by default).

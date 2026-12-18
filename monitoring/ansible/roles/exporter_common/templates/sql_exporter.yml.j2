@@ -45,7 +45,7 @@ jobs:
 {% endfor %}
 
   - job_name: ton_classifier
-    collectors: [ton_classifier_progress, ton_classifier_queue]
+    collectors: [ton_classifier_queue]
     static_configs:
 {% for target in sql_exporter_instance_targets %}
       - targets:

@@ -71,8 +71,6 @@
           AND has_table_privilege(current_user, 'public._ton_indexer_leader', 'SELECT')
           AND has_table_privilege(current_user, 'public._ton_hot_cold_split', 'SELECT')
         {% endif %}
-          AND has_table_privilege(current_user, 'public._blocks_classified', 'SELECT')
-          AND has_table_privilege(current_user, 'public._classifier_block_issues', 'SELECT')
           AND has_table_privilege(current_user, 'public._classifier_tasks', 'SELECT')
           AND has_table_privilege(current_user, 'public._classifier_failed_traces', 'SELECT')
         ;
@@ -126,8 +124,6 @@
             dest: "{{ sql_exporter_instance_config_dir }}/ton_hot_replication.collector.yml"
           - src: ton_cold_replication.collector.yml.j2
             dest: "{{ sql_exporter_instance_config_dir }}/ton_cold_replication.collector.yml"
-          - src: ton_classifier_progress.collector.yml.j2
-            dest: "{{ sql_exporter_instance_config_dir }}/ton_classifier_progress.collector.yml"
           - src: ton_classifier_queue.collector.yml.j2
             dest: "{{ sql_exporter_instance_config_dir }}/ton_classifier_queue.collector.yml"
         exporter_config_contains_secrets: true

@@ -16,23 +16,10 @@ def queries(name):
 
 
 def main():
-    first, last = int(os.environ["A"]), int(os.environ["B"])
-    progress, = queries("progress")
+    first = int(os.environ["A"])
     queue, failures = queries("queue")
-    # Both missing markers and unresolved writes break the prefix. The
-    # last marker alone must not hide a hole. Stale claims are eligible.
     sql = f"""
     BEGIN;
-    {progress}
-    INSERT INTO _ton_indexer_progress(id,finalized_mc_seqno) VALUES (1,{last});
-    {progress}
-    DELETE FROM _blocks_classified WHERE mc_seqno={first + 2};
-    {progress}
-    INSERT INTO _blocks_classified VALUES ({first + 2});
-    DELETE FROM _blocks_classified WHERE mc_seqno={last};
-    {progress}
-    INSERT INTO _classifier_block_issues(mc_seqno,reason) VALUES ({first+1},'live_write_pending');
-    {progress}
     INSERT INTO _classifier_tasks(mc_seqno,claimed_at,start_after) VALUES
       ({first},NULL,now() + interval '1 hour'),
       ({first+1},now(),NULL),
@@ -43,10 +30,10 @@ def main():
     ROLLBACK;
     """
     lines = subprocess.check_output(["psql", "-XAtq", "-v", "ON_ERROR_STOP=1"], input=sql, text=True).splitlines()
-    assert lines[:6] == ["-1|-1|0", f"{last}|0|0", f"{first+1}|{last-first-1}|0",
-                         f"{last-1}|1|0", f"{first}|{last-first}|1",
-                         f"4|2|1|1|1|{first}|{first+3}"], lines
-    print("classifier coverage and task queue OK")
+    assert lines[0] == f"4|2|1|1|1|{first}|{first+3}", lines
+    total, broken, retryable = map(int, lines[1].split("|"))
+    assert total == broken + retryable, lines
+    print("classifier task queue and failure counts OK")
 
 
 if __name__ == "__main__":

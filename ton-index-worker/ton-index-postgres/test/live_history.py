@@ -22,7 +22,7 @@ def run_suite(env, binary, migrate, worker, psql):
         return run(psql, "-XqAt", "-v", "ON_ERROR_STOP=1", "-c", query, db=db)
 
     def init(error=None):
-        run(psql, "-Xq", "-v", "first=101", "-v", "last=104", "-v",
+        run(psql, "-Xq", "-v", "first=101", "-v", "last=104",
             "-f", Path(__file__).resolve().parents[1] / "init-archive-progress.sql", error=error)
 
     for role in ("cold", "hot", "standalone", "state"):

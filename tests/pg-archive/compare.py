@@ -65,7 +65,7 @@ def check_states(transactions):
 
 
 def compare_classification(expect_deferred=False):
-    for table in ("actions", "action_accounts", "_blocks_classified"):
+    for table in ("actions", "action_accounts"):
         left, right = read(REFERENCE, table), read(COLD, table)
         if table == "actions":
             columns = set(right[0]) if right else set()
@@ -75,7 +75,6 @@ def compare_classification(expect_deferred=False):
             compare("unknown", [a for a in left if a["type"] == "unknown"],
                     [a for a in right if a["type"] == "unknown"])
         compare(table, left, right)
-    assert not read(COLD, "_classifier_block_issues")
     assert len(read(COLD, "_classifier_tasks")) == int(expect_deferred)
 
 
@@ -87,8 +86,7 @@ def compare_live(mch):
     keys = {"blocks": "mc_block_seqno", "transactions": "mc_block_seqno",
             "messages": "mc_seqno", "traces": "mc_seqno_end"}
     if mch:
-        keys.update(actions="trace_mc_seqno_end", action_accounts="trace_mc_seqno_end",
-                    _blocks_classified="mc_seqno")
+        keys.update(actions="trace_mc_seqno_end", action_accounts="trace_mc_seqno_end")
     for table, column in keys.items():
         sql = f"SELECT to_jsonb(t) FROM {table} t WHERE {column} BETWEEN {bounds[0]} AND {bounds[1]}"
         compare(table, [json.loads(line) for line in query(control, sql)],
@@ -128,7 +126,7 @@ def main():
     if os.environ.get("MCH") == "1":
         compare_classification()
     else:
-        for table in ("_blocks_classified", "actions", "action_accounts", "_classifier_block_issues"):
+        for table in ("actions", "action_accounts"):
             assert not read(COLD, table), table
     assert query(COLD, "SELECT leader_worker_id FROM _ton_indexer_leader") == ["none"]
     defaults = query(COLD, "SELECT oid::regclass FROM pg_class WHERE relispartition "

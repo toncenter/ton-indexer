@@ -45,8 +45,6 @@ GRANT USAGE ON SCHEMA public TO prometheus_monitor;
 GRANT SELECT ON TABLE
     public.blocks,
     public._ton_indexer_progress,
-    public._blocks_classified,
-    public._classifier_block_issues,
     public._classifier_tasks,
     public._classifier_failed_traces
 TO prometheus_monitor;

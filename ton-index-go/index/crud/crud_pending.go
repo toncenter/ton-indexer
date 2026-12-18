@@ -198,7 +198,7 @@ func (db *DbClient) QueryPendingTransactions(
 }
 
 func queryCompletedEmulatedTraces(emulatedContext *EmulatedTracesContext,
-	conn *pgxpool.Conn, settings models.RequestSettings, classified_only bool) ([]string, error) {
+	conn *pgxpool.Conn, settings models.RequestSettings) ([]string, error) {
 	external_hash_map := make(map[string]string)
 	trace_external_hashes := make([]string, 0)
 	for traceKey, trace := range emulatedContext.emulatedTraces {
@@ -211,11 +211,10 @@ func queryCompletedEmulatedTraces(emulatedContext *EmulatedTracesContext,
 	if len(trace_external_hashes) > 0 {
 		ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
 		defer cancel_ctx()
-		query := "select DISTINCT M.msg_hash from messages M join traces T on T.trace_id = M.trace_id"
-		if classified_only {
-			query += " join _blocks_classified BC on BC.mc_seqno = T.mc_seqno_end"
-		}
-		query += fmt.Sprintf(" where M.msg_hash in (%s) and T.state='complete'",
+		// Only complete traces are stored. Their actions share the history commit.
+		query := fmt.Sprintf(`SELECT DISTINCT M.msg_hash FROM messages M JOIN traces T ON T.trace_id = M.trace_id
+			WHERE M.msg_hash IN (%s) AND T.mc_seqno_end <=
+			(SELECT finalized_mc_seqno FROM _ton_indexer_progress WHERE id = 1)`,
 			strings.Join(trace_external_hashes, ","))
 		rows, err := conn.Query(ctx, query)
 		if err != nil {
@@ -243,7 +242,7 @@ func QueryPendingTransactionsImpl(emulatedContext *EmulatedTracesContext, conn *
 	// find transactions that already present in db
 	if filterCompletedTransaction {
 		// Find fully completed traces
-		completed_traces, err := queryCompletedEmulatedTraces(emulatedContext, conn, settings, false)
+		completed_traces, err := queryCompletedEmulatedTraces(emulatedContext, conn, settings)
 		if err != nil {
 			return nil, err
 		}
@@ -340,7 +339,7 @@ func QueryPendingTransactionsImpl(emulatedContext *EmulatedTracesContext, conn *
 
 func queryPendingTracesImpl(emulatedContext *EmulatedTracesContext, conn *pgxpool.Conn, settings models.RequestSettings, request models.PendingTracesRequest) ([]models.Trace, []models.AccountAddress, error) {
 	traces := []models.Trace{}
-	completed_traces, err := queryCompletedEmulatedTraces(emulatedContext, conn, settings, true)
+	completed_traces, err := queryCompletedEmulatedTraces(emulatedContext, conn, settings)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -418,7 +417,7 @@ func queryPendingTracesImpl(emulatedContext *EmulatedTracesContext, conn *pgxpoo
 }
 
 func queryPendingActionsImpl(emulatedContext *EmulatedTracesContext, conn *pgxpool.Conn, settings models.RequestSettings, request models.PendingActionsRequest) ([]models.RawAction, error) {
-	completed_traces, err := queryCompletedEmulatedTraces(emulatedContext, conn, settings, true)
+	completed_traces, err := queryCompletedEmulatedTraces(emulatedContext, conn, settings)
 	if err != nil {
 		return nil, models.IndexError{Code: 500, Message: err.Error()}
 	}

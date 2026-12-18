@@ -49,8 +49,8 @@
       "gridPos": {"h": 5, "w": 6, "x": 18, "y": 0},
       "id": 4,
       "options": {"colorMode": "value", "graphMode": "area", "justifyMode": "auto", "orientation": "auto", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
-      "targets": [{"expr": "max(ton_classifier_gap_blocks{environment=~\"$environment\"})", "refId": "A"}],
-      "title": "Classifier gap to finalized history",
+      "targets": [{"expr": "sum(ton_classifier_tasks{state=\"eligible\",environment=~\"$environment\"})", "refId": "A"}],
+      "title": "Eligible reclassification tasks",
       "type": "stat"
     },
     {

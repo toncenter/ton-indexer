@@ -72,8 +72,8 @@
       "gridPos": {"h": 8, "w": 12, "x": 12, "y": 14},
       "id": 7,
       "options": {"legend": {"calcs": [], "displayMode": "table", "placement": "right"}, "tooltip": {"mode": "multi", "sort": "desc"}},
-      "targets": [{"expr": "ton_classifier_gap_blocks{environment=~\"$environment\"}", "legendFormat": "{{target}} gap", "refId": "A"}, {"expr": "ton_classifier_unresolved_blocks{environment=~\"$environment\"}", "legendFormat": "{{target}} unresolved", "refId": "B"}],
-      "title": "Classifier lag and unresolved blocks",
+      "targets": [{"expr": "ton_classifier_failed_traces{state=\"total\",environment=~\"$environment\"}", "legendFormat": "{{target}}", "refId": "A"}],
+      "title": "Historical classifier failures",
       "type": "timeseries"
     }
   ],

@@ -90,7 +90,7 @@ live() {
     opts+=(--enable-classifier)
   fi
   worker prefix "$A" "$middle" "${opts[@]}"
-  sql -v first="$A" -v last="$middle" -v mch="$mch" -f ton-index-worker/ton-index-postgres/init-archive-progress.sql
+  sql -v first="$A" -v last="$middle" -f ton-index-worker/ton-index-postgres/init-archive-progress.sql
   # --from must not override persisted progress. Keep the following live
   # tail small and stop only our own disposable worker after reaching B.
   if [[ $mch == true ]]; then
@@ -101,9 +101,7 @@ live() {
   trap 'if [[ -s $out/follow.cid ]]; then docker kill "$(cat "$out/follow.cid")" >/dev/null 2>&1 || true; fi' EXIT
   for ((i=0; i<240; i++)); do
     kill -0 "$job" || { tail -20 "$out/follow.log"; return 1; }
-    if [[ $(sql -c "SELECT finalized_mc_seqno >= $B AND
-        (NOT $mch OR (SELECT count(*) FROM _blocks_classified WHERE mc_seqno BETWEEN $A AND $B)=$((B-A+1)))
-        FROM _ton_indexer_progress") == t ]]; then
+    if [[ $(sql -c "SELECT finalized_mc_seqno >= $B FROM _ton_indexer_progress") == t ]]; then
       docker kill "$(cat "$out/follow.cid")" >/dev/null
       wait "$job" || true
       trap - EXIT
@@ -111,11 +109,10 @@ live() {
       [[ $(sql -c "SELECT min(seqno)=$A AND count(DISTINCT seqno) FILTER (WHERE seqno <= $B)=$((B-A+1))
                             FROM blocks WHERE workchain=-1") == t ]]
       [[ $(sql -c "SELECT count(*) FROM blocks_default") == 0 ]]
-      [[ $(sql -c "SELECT count(*) FROM _classifier_block_issues WHERE mc_seqno <= $B") == 0 ]]
       if [[ -n ${LIVE_CONTROL_DB:-} ]]; then
         MCH="$mch" PYTHONPATH="$dir" python3 -c 'import compare,os; compare.compare_live(os.environ["MCH"] == "true")'
       fi
-      sql -c "SELECT finalized_mc_seqno, (SELECT count(*) FROM _blocks_classified) AS markers FROM _ton_indexer_progress"
+      sql -c "SELECT finalized_mc_seqno FROM _ton_indexer_progress"
       return
     fi
     sleep .25
@@ -174,7 +171,8 @@ case $2 in
     if [[ $2 == mixed ]]; then
       export MCH=1
       worker skip_all "$A" "$B" --enable-classifier
-      [[ $(sql -c "SELECT count(*) FROM _blocks_classified") == "$((middle-A+1))" ]]
+      [[ $(sql -c "SELECT count(*) FROM actions WHERE trace_mc_seqno_end > $middle") == 0 ]]
+      [[ $(sql -c "SELECT count(*) FROM actions WHERE trace_mc_seqno_end <= $middle") -gt 0 ]]
       "$binary" --pg "$dsn" --mch-enqueue-range "$((middle+1))" "$B"
       worker upper_tasks tasks -
     fi

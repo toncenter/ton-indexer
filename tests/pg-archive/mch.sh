@@ -4,22 +4,16 @@ check_actions() { PYTHONPATH="$dir" python3 -c 'import compare; compare.compare_
 
 python3 "$dir/monitoring.py"
 
-# Simulate an interrupted post-commit transaction. Ordinary archive resume
-# skips imported blocks, even when classification is missing.
-first_gap=$((A+2))
-last_gap=$((A+4))
-sql <<SQL
-BEGIN;
-DELETE FROM action_accounts WHERE trace_mc_seqno_end BETWEEN $first_gap AND $last_gap;
-DELETE FROM actions WHERE trace_mc_seqno_end BETWEEN $first_gap AND $last_gap;
-DELETE FROM _blocks_classified WHERE mc_seqno BETWEEN $first_gap AND $last_gap;
-INSERT INTO _classifier_block_issues(mc_seqno,reason) VALUES ($first_gap,'live_write_pending');
-COMMIT;
-SQL
+# Replace obsolete actions for an explicit range. Ordinary archive resume
+# and forced history replay must leave the existing classification intact.
+first_block=$((A+2))
+last_block=$((A+4))
+sql -c "UPDATE actions SET type='obsolete' WHERE trace_mc_seqno_end BETWEEN $first_block AND $last_block"
 worker skipped "$A" "$B" --enable-classifier
-[[ $(sql -c "SELECT count(*) FROM _blocks_classified") == "$((B-A-2))" ]]
-enqueue "$first_gap" "$last_gap"
-enqueue "$first_gap" "$last_gap"
+worker forced "$A" "$B" --enable-classifier --force
+[[ $(sql -c "SELECT count(*) FROM actions WHERE type='obsolete'") -gt 0 ]]
+enqueue "$first_block" "$last_block"
+enqueue "$first_block" "$last_block"
 [[ $(sql -c "SELECT count(*) FROM _classifier_tasks") == 3 ]]
 worker recovery tasks -
 check_actions
@@ -33,7 +27,7 @@ SQL
 worker by_trace tasks -
 check_actions
 
-# Reject the result transaction. The old actions, account links and marker
+# Reject the result transaction. The old actions, and account links
 # must survive. An empty ready queue still has one deferred task.
 sql <<'SQL'
 CREATE FUNCTION reject_replacement() RETURNS trigger LANGUAGE plpgsql AS $$
