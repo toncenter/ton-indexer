@@ -1,31 +1,55 @@
-# Включение фильтрации self-assigned DNS в address book
+# Авторы DNS-записей на высоте снимка в PostgreSQL 1.4
 
-По умолчанию `addressBook` показывает DNS-домен, которым адрес владеет и чей `wallet record` указывает на этот адрес, включая «подаренные» домены. Флаг `-dns-self-assigned-only` оставляет только домены, для которых адрес сам сделал последнюю запись `wallet record`. Последний автор записи хранится в Kvrocks (`ton-index:v1:dns_wallet_writers:<item>`).
+Фильтр `-dns-self-assigned-only` проверяет, кто последним изменил
+`wallet record` домена. Из текущего владельца NFT и значения записи
+автора определить нельзя. До запуска live подготовьте таблицу
+`dns_wallet_writers` по [снимку](shard-state-bootstrap.md) с `--interfaces`
+и истории по `S` включительно.
 
-## 1. Обновить воркеры
+**Без архива** пропустите команду и оставьте таблицу пустой. Авторы
+записей до `S` неизвестны. При частичном архиве укажите первый доступный
+MC-блок через `-from N`. У доменов без изменений в диапазоне `N…S`
+автор также останется неизвестным. Учитывайте это при включении фильтра.
 
-Развернуть актуальную версию `ton-index-postgres` (флаги запуска не меняются). Воркер начнёт записывать авторов новых записей в Kvrocks.
+## Запуск
 
-## 2. Запустить backfill истории
-
-Утилита `dns-wallet-writers` переносит историю из PostgreSQL с полной историей (cold DB) в Kvrocks master. Запуск безопасен для работающего воркера и идемпотентен. В mainnet занимает около 20-30 минут.
+Дождитесь завершения scanner и записи всех блоков выбранного диапазона.
+Остановите изменения state на время восстановления. Соберите утилиту из
+корня репозитория и выберите одну из двух команд.
 
 ```bash
-cd ton-index-go
-go build -o dns-wallet-writers ./cmd/dns-wallet-writers
+(cd ton-index-go && go build -o ../build/dns-wallet-writers ./cmd/dns-wallet-writers)
 
-./dns-wallet-writers \
-  -pg postgresql://<USER>@<POSTGRES_HOST>:5432/ton_index \
-  -kvrocks <KVROCKS_MASTER_HOST>:6666 \
-  -kvrocks-password <KVROCKS_PASSWORD>
+# Раздельные cold и state
+build/dns-wallet-writers -pg "$COLD_PG" -state-pg "$STATE_PG" -seqno "$S"
+
+# Одна база standalone
+build/dns-wallet-writers -pg "$PG" -seqno "$S"
 ```
 
-Опционально: `-dry-run` для прогона без записи, `-out <file>` для сохранения результата в JSONL.
+По умолчанию диапазон начинается с MC-блока 1. Для testnet добавьте
+`-testnet`. Для сверки без записи в PostgreSQL добавьте
+`-dry-run -out writers.jsonl`. Файл отсортирован по адресу NFT.
 
-Успешное завершение в логе: `writers <N>, applied <M>, target written true`.
+## Проверка
 
-## 3. Включить флаг в API
+Утилита берёт активные NFT коллекций `.ton` и `.t.me` из `nft_items`
+на высоте `S`. Для testnet используется только тестовая коллекция `.ton`.
+Из успешных входящих операций выбирается последняя по LT транзакции
+`edit_content` или `change_dns_record` с ключом `sha256("wallet")`.
+`source_mc_seqno` равен высоте найденной транзакции.
 
-Добавить `-dns-self-assigned-only` во **все три** сервиса: `ton-index-go`, `ton-emulate-go` и `ton-streaming-go`.
+При пропуске MC-блока, несовпадении высоты NFT или отсутствии тела сообщения,
+от которого зависит результат, команда завершается до записи. Устраните
+причину и повторите запуск. Изменения применяются одной транзакцией.
+Более новые строки сохраняются. При повторе на тех же данных в логе будет
+`applied 0`. Значение `writers` может быть меньше числа NFT.
 
-> **Важно:** нужен `-kvrocks` или `-kvrocks-sentinels`. В `ton-index-go` флаг несовместим с `-cache-service-url`. Иначе сервис не запустится.
+```sql
+SELECT write_op, count(*), max(source_mc_seqno)
+FROM dns_wallet_writers GROUP BY write_op;
+```
+
+Восстановление готовит данные снимка. Обновление авторов после `S`
+и чтение таблицы в API требуют подключения `StateWriter` и перевода
+API на PostgreSQL. Пока API читает эти данные из Kvrocks.

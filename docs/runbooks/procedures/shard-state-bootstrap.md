@@ -70,9 +70,61 @@ SELECT count(*) AS method_dictionaries FROM contract_methods;
 диапазона scanner может обновить строки на той же высоте. Строки с более
 новым `source_mc_seqno` защищены от перезаписи старым снимком.
 
-## 4. Границы готовности
+## 4. Восстановить авторов DNS-записей
 
-Scanner оставляет прогресс истории и `_ton_state_watermark` без изменений.
-Перед публикацией снимка нужны проверка полноты и подготовка зависимых
-данных, включая авторов DNS-записей. На этапе 5.1 автоматическая
-инициализация watermark и запуск live со state ещё не реализованы.
+При наличии архива [восстановите авторов](dns-self-assigned.md)
+по истории до `S` включительно. Без архива авторы прежних записей
+неизвестны. Отметьте это ограничение в результатах проверки снимка.
+
+Scanner и утилиты подготовки данных оставляют прогресс истории и
+`_ton_state_watermark` без изменений. Полноту снимка и готовность к
+публикации проверяют отдельно.
+
+## 5. Подготовить справочники перед переключением API
+
+Запускайте команды из корня репозитория. В `STATE_PG` укажите DSN
+`state` или `standalone`. Для доступа к PostgreSQL используйте `PGPASSFILE`.
+
+### Названия маркетплейсов
+
+Подготовьте вручную CSV с заголовком `address,name`. Укажите адрес
+в формате `workchain:hex` и непустое имя. Повторная загрузка меняет
+только перечисленные адреса. Дубликаты адресов отклоняют весь файл.
+
+```bash
+psql -X -d "$STATE_PG" \
+  -f ton-index-worker/ton-index-postgres/import-marketplace-names.sql < names.csv
+```
+
+### Метаданные адресов
+
+Для новой установки этот шаг можно пропустить. При переходе с 1.3
+остановите обновления в старом хранилище на время копирования. Выберите
+источник, куда писал metadata-fetcher. При включённом Kvrocks PostgreSQL
+может не содержать актуальных данных.
+
+```bash
+(cd ton-index-go && go build -o ../build/import-address-metadata ./cmd/import-address-metadata)
+
+# Источник PostgreSQL
+build/import-address-metadata -pg "$STATE_PG" -source-pg "$OLD_PG"
+
+# Источник Kvrocks, прямой адрес host:port
+build/import-address-metadata -pg "$STATE_PG" -source-kvrocks "$OLD_KVROCKS"
+```
+
+Для Kvrocks при необходимости задайте `KVROCKS_USER`, `KVROCKS_PASSWORD`
+через окружение и номер базы через `-source-db`. Утилита читает только
+ключи `ton-index:v1:address_metadata:*:payload`. Импорт сохраняет поля
+по ключу `(address,type)`, включая сроки действия и `reindex_allowed`
+(по умолчанию `true`, если поле отсутствует). Более свежие строки по
+`updated_at` сохраняются. При ошибке все изменения импорта откатываются.
+
+Сверьте число прочитанных и применённых записей в логе и выборку в
+целевой базе. Для Kvrocks возможны повторы ключей при `SCAN`.
+
+```sql
+SELECT count(*) FROM marketplace_names;
+SELECT type, count(*), count(*) FILTER (WHERE NOT reindex_allowed), max(updated_at)
+FROM address_metadata GROUP BY type ORDER BY type;
+```

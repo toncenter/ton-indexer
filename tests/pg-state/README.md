@@ -54,3 +54,25 @@ accounts, methods and token, marketplace and DNS tables. The archive retains
 deleted accounts and timestamps the last change. The scanner sees existing
 accounts at the shard snapshot time. The direct scanner comparison above
 checks timestamps as well.
+
+## Check the snapshot dependencies
+
+From the repository root, build the 1.4 migrator and the two Go tools.
+Use a new database prefix on a scratch PostgreSQL server with pgton.
+The test uses the usual libpq environment variables and creates four
+databases with this prefix. It leaves them available for inspection.
+
+```bash
+export OUT="$PWD/build/validation14/stage52"
+mkdir -p "$OUT"
+(cd ton-index-go && go build -o "$OUT/" ./cmd/dns-wallet-writers ./cmd/import-address-metadata)
+PGPORT=5020 python3 tests/pg-state/dependencies.py deps_test --kvrocks
+```
+
+The test runs DNS recovery against cold and state with pgton and standalone
+with plain domains. It covers missing history, wrong heights, missing bodies,
+a newer destination row, dry runs, retries, metadata rollback across batches,
+CSV validation and unchanged progress. Set `MIGRATE` to override the migrator
+path. The optional `--kvrocks` test requires Docker and `redis-cli`. It starts
+a temporary Kvrocks 2.14 instance on a random loopback port and stops it
+after importing 1,001 test records.
