@@ -69,8 +69,9 @@ void ShardRangeScanner::start_up() {
         shard_account_csr = accounts_dict_.extract_value(shard_account_csr);
         block::gen::ShardAccount::Record acc_info;
         if(!tlb::csr_unpack(shard_account_csr, acc_info)) {
-            LOG(ERROR) << "Failed to unpack ShardAccount for " << cur_addr.to_hex();
-            continue;
+            promise_.set_error(td::Status::Error("Failed to unpack ShardAccount for " + cur_addr.to_hex()));
+            stop();
+            return;
         }
         
         result.emplace_back(cur_addr, std::move(acc_info));
@@ -247,8 +248,7 @@ void ShardStateScanner::fail_range(AddrRange range, td::Status error) {
     }
     update_checkpoint(new_checkpoint);
 
-    ranges_in_progress_.erase(range);
-    stop();
+    std::_Exit(2);
 }
 
 void ShardStateScanner::batch_inserted(AddrRange range) {
@@ -376,8 +376,9 @@ void AccountListLookupScanner::start_up() {
         }
         block::gen::ShardAccount::Record acc_info;
         if (!tlb::csr_unpack(std::move(shard_account_csr), acc_info)) {
-            LOG(ERROR) << "Failed to unpack ShardAccount for " << address.addr.to_hex() << ", skipping";
-            continue;
+            promise_.set_error(td::Status::Error("Failed to unpack ShardAccount for " + address.addr.to_hex()));
+            stop();
+            return;
         }
         result.emplace_back(address.addr, std::move(acc_info));
     }
@@ -484,6 +485,5 @@ void AccountListShardScanner::batch_inserted() {
 
 void AccountListShardScanner::fail_batch(td::Status error) {
     LOG(ERROR) << "Account-list mode: shard " << shard_.to_str() << " batch failed: " << error;
-    --batches_in_flight_;
-    schedule_next();
+    std::_Exit(2);
 }

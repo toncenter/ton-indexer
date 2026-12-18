@@ -6,6 +6,10 @@ target_compile_features(pg-connection-actor PUBLIC cxx_std_20)
 target_include_directories(pg-connection-actor PUBLIC src)
 target_link_libraries(pg-connection-actor PUBLIC tdactor tdutils PostgreSQL::PostgreSQL)
 
+add_library(state-rows STATIC src/StateRows.cpp)
+target_include_directories(state-rows PUBLIC src)
+target_link_libraries(state-rows PUBLIC tondb-scanner pqxx)
+
 add_executable(test-pg-connection-actor test/PgConnectionActorTest.cpp)
 target_link_libraries(test-pg-connection-actor PRIVATE pg-connection-actor)
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")

@@ -10,13 +10,7 @@ target_include_directories(ton-smc-scanner
     PUBLIC src
 )
 target_compile_features(ton-smc-scanner PRIVATE cxx_std_20)
-target_link_libraries(ton-smc-scanner tondb-scanner ton-kvrocks-state pqxx)
-
-# Redis/hiredis may export a broad system include directory containing another
-# libpqxx version. Prefer headers from the same pqxx target that we link.
-target_include_directories(ton-smc-scanner BEFORE PRIVATE
-    $<TARGET_PROPERTY:pqxx,INTERFACE_INCLUDE_DIRECTORIES>
-)
+target_link_libraries(ton-smc-scanner state-rows pg-connection-actor)
 
 set(INTERFACES_DETECTOR_TYPES "" CACHE STRING "Semicolon-separated list of detectors to instantiate")
 string(REPLACE ";" "," DETECTORS_COMMA "${INTERFACES_DETECTOR_TYPES}")
@@ -26,3 +20,17 @@ if(DETECTORS_COMMA)
 endif(DETECTORS_COMMA)
 
 install(TARGETS ton-smc-scanner RUNTIME DESTINATION bin)
+
+add_executable(test-scanner-snapshot EXCLUDE_FROM_ALL test/SnapshotTest.cpp src/PostgreSQLInserter.cpp)
+target_include_directories(test-scanner-snapshot PRIVATE src)
+target_link_libraries(test-scanner-snapshot PRIVATE state-rows pg-connection-actor)
+add_dependencies(test-scanner-snapshot ton-smc-scanner ton-index-postgres-migrate)
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if (Python3_Interpreter_FOUND AND GRAMSTAT_INITDB AND GRAMSTAT_PG_CTL)
+    enable_testing()
+    add_test(NAME scanner_snapshot COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test/snapshot.py
+        $<TARGET_FILE:test-scanner-snapshot> $<TARGET_FILE:ton-smc-scanner>
+        $<TARGET_FILE:ton-index-postgres-migrate> ${GRAMSTAT_INITDB} ${GRAMSTAT_PG_CTL})
+    set_tests_properties(scanner_snapshot PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+endif()

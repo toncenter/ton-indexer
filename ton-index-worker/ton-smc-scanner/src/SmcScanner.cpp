@@ -4,11 +4,10 @@
 #include <block/block.h>
 
 void SmcScanner::start_up() {
-    auto P = td::PromiseCreator::lambda([=, SelfId = actor_id(this)](td::Result<schema::MasterchainBlockDataState> R){
+    auto P = td::PromiseCreator::lambda([seqno = options_.seqno_, SelfId = actor_id(this)](td::Result<schema::MasterchainBlockDataState> R){
         if (R.is_error()) {
-            LOG(ERROR) << "Failed to get seqno " << options_.seqno_ << ": " << R.move_as_error();
-            stop();
-            return;
+            LOG(ERROR) << "Failed to get seqno " << seqno << ": " << R.move_as_error();
+            std::_Exit(2);
         }
         td::actor::send_closure(SelfId, &SmcScanner::got_block, R.move_as_ok());
     });
@@ -34,8 +33,7 @@ void SmcScanner::got_block(schema::MasterchainBlockDataState block) {
         block::ConfigInfo::needCapabilities | block::ConfigInfo::needLibraries);
     if (config_r.is_error()) {
         LOG(ERROR) << "Failed to extract config: " << config_r.move_as_error();
-        stop();
-        return;
+        std::_Exit(2);
     }
     auto config = std::shared_ptr<block::ConfigInfo>(config_r.move_as_ok());
 
@@ -53,7 +51,7 @@ void SmcScanner::got_block(schema::MasterchainBlockDataState block) {
             shard_state_data->config_ = config;
             if (!tlb::unpack_cell(shard_ds.block_state, shard_state_data->sstate_)) {
                 LOG(ERROR) << "Failed to unpack initial shard state for " << shard_ds.handle->id().to_str();
-                continue;
+                std::_Exit(2);
             }
             auto shard_id = ton::ShardIdFull(block::ShardId(shard_state_data->sstate_.shard_id.write()));
             shard_entries.push_back({shard_id, std::move(shard_state_data)});
@@ -87,6 +85,7 @@ void SmcScanner::got_block(schema::MasterchainBlockDataState block) {
                 options_,
                 std::move(per_shard_addresses[i])).release();
         }
+        stop();
         return;
     }
 
@@ -97,7 +96,7 @@ void SmcScanner::got_block(schema::MasterchainBlockDataState block) {
         shard_state_data->config_ = config;
         if (!tlb::unpack_cell(shard_ds.block_state, shard_state_data->sstate_)) {
             LOG(ERROR) << "Failed to unpack initial shard state for " << shard_ds.handle->id().to_str();
-            continue;
+            std::_Exit(2);
         }
         std::string actor_name = "SScanner:" + shard_ds.handle->id().shard_full().to_str();
         td::actor::create_actor<ShardStateScanner>(
@@ -108,4 +107,5 @@ void SmcScanner::got_block(schema::MasterchainBlockDataState block) {
             std::move(shard_state_data),
             options_).release();
     }
+    stop();
 }

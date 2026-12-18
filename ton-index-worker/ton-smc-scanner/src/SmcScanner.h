@@ -1,6 +1,7 @@
 #pragma once
 #include "td/actor/actor.h"
 #include "DbScanner.h"
+#include "td/utils/Destructor.h"
 #include <PostgreSQLInserter.h>
 
 #ifndef INTERFACES_DETECTOR_TYPES
@@ -31,6 +32,7 @@ struct ShardStateData {
 };
 
 struct Options {
+  std::shared_ptr<td::Destructor> watcher_;
   std::uint32_t seqno_{0};
   td::actor::ActorId<PostgreSQLInsertManager> insert_manager_;
   std::uint64_t basechain_batch_step_ = 0x0001'0000'0000'0000ULL;

@@ -95,15 +95,6 @@ td::Result<JettonWalletDetectorR::Result> JettonWalletDetectorR::detect(
   TRY_RESULT_ASSIGN(data.owner, convert::to_std_address(stack[1].as_slice()));
   TRY_RESULT_ASSIGN(data.jetton, convert::to_std_address(stack[2].as_slice()));
 
-  auto is_claimed_stack_r = execute_smc_method<1>(address, code_cell, data_cell, config, "is_claimed", {},
-    {vm::StackEntry::Type::t_int});
-  if (is_claimed_stack_r.is_ok()) {
-    auto is_claimed_stack = is_claimed_stack_r.move_as_ok();
-    data.mintless_is_claimed = is_claimed_stack[0].as_int()->to_long() != 0;
-  } else {
-    data.mintless_is_claimed = std::nullopt;
-  }
-
   TRY_RESULT(master, lookup_account(shard_states, data.jetton, lookup));
   TRY_STATUS(verify_jetton_wallet_with_master(master.code, master.data, config, data));
   return data;

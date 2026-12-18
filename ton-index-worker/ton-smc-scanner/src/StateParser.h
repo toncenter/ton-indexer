@@ -1,6 +1,7 @@
 #pragma once
 #include "td/actor/actor.h"
 #include "ShardBatchScanner.h"
+#include "parse_contract_methods.h"
 
 
 class StateBatchParser: public td::actor::Actor {
@@ -10,7 +11,6 @@ private:
   Options options_;
   td::Promise<std::vector<InsertData>> promise_;
   
-  std::unordered_map<block::StdAddress, std::vector<InsertData>> interfaces_;
   std::vector<InsertData> result_;
 public:
   StateBatchParser(std::vector<std::pair<td::Bits256, block::gen::ShardAccount::Record>> data, 
@@ -23,11 +23,11 @@ public:
     Options options)
     : data_(std::move(data)), shard_state_data_(std::move(shard_state_data)), options_(options) {}
   void start_up() override;
-  void processing_finished();
+  void processing_finished(td::Result<td::Unit> result);
 private:
   void interfaces_detected(block::StdAddress address, std::vector<typename Detector::DetectedInterface> interfaces, 
                                     td::Bits256 code_hash, td::Bits256 data_hash, uint64_t last_trans_lt, uint32_t last_trans_now, td::Promise<td::Unit> promise);
-  void process_account_states(std::vector<schema::AccountState> account_states);
+  void process_account_states(const std::vector<schema::AccountState>& account_states);
 };
 
 void StateBatchParser::interfaces_detected(block::StdAddress address, std::vector<typename Detector::DetectedInterface> interfaces, 
@@ -47,19 +47,18 @@ void StateBatchParser::interfaces_detected(block::StdAddress address, std::vecto
                 jetton_master_data.code_hash = code_hash;
                 jetton_master_data.last_transaction_lt = last_trans_lt;
                 jetton_master_data.last_transaction_now = last_trans_now;
-                interfaces_[address].push_back(jetton_master_data);
+                result_.emplace_back(std::move(jetton_master_data));
             } else if constexpr (std::is_same_v<T, JettonWalletDetectorR::Result>) {
                 schema::JettonWalletDataV2 jetton_wallet_data;
                 jetton_wallet_data.balance = arg.balance;
                 jetton_wallet_data.address = address;
                 jetton_wallet_data.owner = arg.owner;
                 jetton_wallet_data.jetton = arg.jetton;
-                jetton_wallet_data.mintless_is_claimed = arg.mintless_is_claimed;
                 jetton_wallet_data.last_transaction_lt = last_trans_lt;
                 jetton_wallet_data.last_transaction_now = last_trans_now;
                 jetton_wallet_data.code_hash = code_hash;
                 jetton_wallet_data.data_hash = data_hash;
-                interfaces_[address].push_back(jetton_wallet_data);
+                result_.emplace_back(std::move(jetton_wallet_data));
             } else if constexpr (std::is_same_v<T, NftCollectionDetectorR::Result>) {
                 schema::NFTCollectionDataV2 nft_collection_data;
                 nft_collection_data.address = address;
@@ -70,7 +69,7 @@ void StateBatchParser::interfaces_detected(block::StdAddress address, std::vecto
                 nft_collection_data.last_transaction_now = last_trans_now;
                 nft_collection_data.code_hash = code_hash;
                 nft_collection_data.data_hash = data_hash;
-                interfaces_[address].push_back(nft_collection_data);
+                result_.emplace_back(std::move(nft_collection_data));
             } else if constexpr (std::is_same_v<T, NftItemDetectorR::Result>) {
                 schema::NFTItemDataV2 nft_item_data;
                 nft_item_data.address = address;
@@ -94,7 +93,7 @@ void StateBatchParser::interfaces_detected(block::StdAddress address, std::vecto
                                                                       arg.dns_entry->auction_end_time,
                                                                       arg.dns_entry->last_fill_up_time};
                 }
-                interfaces_[address].push_back(nft_item_data);
+                result_.emplace_back(std::move(nft_item_data));
             } else if constexpr (std::is_same_v<T, GetGemsNftAuction::Result>) {
                 schema::GetGemsNftAuctionData auction_data;
                 auction_data.address = address;
@@ -128,7 +127,7 @@ void StateBatchParser::interfaces_detected(block::StdAddress address, std::vecto
                 auction_data.last_transaction_now = last_trans_now;
                 auction_data.code_hash = code_hash;
                 auction_data.data_hash = data_hash;
-                interfaces_[address].push_back(auction_data);
+                result_.emplace_back(std::move(auction_data));
             } else if constexpr (std::is_same_v<T, GetGemsNftFixPriceSale::Result>) {
                 schema::GetGemsNftFixPriceSaleData fix_price_sale_data;
                 fix_price_sale_data.address = address;
@@ -146,7 +145,7 @@ void StateBatchParser::interfaces_detected(block::StdAddress address, std::vecto
                 fix_price_sale_data.last_transaction_now = last_trans_now;
                 fix_price_sale_data.code_hash = code_hash;
                 fix_price_sale_data.data_hash = data_hash;
-                interfaces_[address].push_back(fix_price_sale_data);
+                result_.emplace_back(std::move(fix_price_sale_data));
             } else if constexpr (std::is_same_v<T, GetGemsNftFixPriceSaleV4::Result>) {
                 schema::GetGemsNftFixPriceSaleV4Data fix_price_sale_v4_data;
                 fix_price_sale_v4_data.address = address;
@@ -167,7 +166,7 @@ void StateBatchParser::interfaces_detected(block::StdAddress address, std::vecto
                 fix_price_sale_v4_data.last_transaction_now = last_trans_now;
                 fix_price_sale_v4_data.code_hash = code_hash;
                 fix_price_sale_v4_data.data_hash = data_hash;
-                interfaces_[address].push_back(fix_price_sale_v4_data);
+                result_.emplace_back(std::move(fix_price_sale_v4_data));
             } else if constexpr (std::is_same_v<T, MultisigContract::Result>) {
                 schema::MultisigContractData multisig_contract_data;
                 multisig_contract_data.address = address;
@@ -179,7 +178,7 @@ void StateBatchParser::interfaces_detected(block::StdAddress address, std::vecto
                 multisig_contract_data.last_transaction_now = last_trans_now;
                 multisig_contract_data.code_hash = code_hash;
                 multisig_contract_data.data_hash = data_hash;
-                interfaces_[address].push_back(multisig_contract_data);
+                result_.emplace_back(std::move(multisig_contract_data));
             } else if constexpr (std::is_same_v<T, MultisigOrder::Result>) {
                 schema::MultisigOrderData multisig_order_data;
                 multisig_order_data.address = address;
@@ -196,7 +195,7 @@ void StateBatchParser::interfaces_detected(block::StdAddress address, std::vecto
                 multisig_order_data.last_transaction_now = last_trans_now;
                 multisig_order_data.code_hash = code_hash;
                 multisig_order_data.data_hash = data_hash;
-                interfaces_[address].push_back(multisig_order_data);
+                result_.emplace_back(std::move(multisig_order_data));
             } else if constexpr (std::is_same_v<T, VestingContract::Result>) {
                 schema::VestingData vesting_data;
                 vesting_data.address = address;
@@ -212,7 +211,7 @@ void StateBatchParser::interfaces_detected(block::StdAddress address, std::vecto
                 vesting_data.last_transaction_now = last_trans_now;
                 vesting_data.code_hash = code_hash;
                 vesting_data.data_hash = data_hash;
-                interfaces_[address].push_back(vesting_data);
+                result_.emplace_back(std::move(vesting_data));
             } else if constexpr (std::is_same_v<T, NominatorPoolContract::Result>) {
                 schema::NominatorPoolData pool_data;
                 pool_data.address = address;
@@ -236,7 +235,7 @@ void StateBatchParser::interfaces_detected(block::StdAddress address, std::vecto
                 pool_data.last_transaction_now = last_trans_now;
                 pool_data.code_hash = code_hash;
                 pool_data.data_hash = data_hash;
-                interfaces_[address].push_back(std::move(pool_data));
+                result_.emplace_back(std::move(pool_data));
             } else if constexpr (std::is_same_v<T, TelemintContract::Result>) {
                 schema::TelemintData telemint_data;
                 telemint_data.address = address;
@@ -259,7 +258,7 @@ void StateBatchParser::interfaces_detected(block::StdAddress address, std::vecto
                 telemint_data.last_transaction_now = last_trans_now;
                 telemint_data.code_hash = code_hash;
                 telemint_data.data_hash = data_hash;
-                interfaces_[address].push_back(telemint_data);
+                result_.emplace_back(std::move(telemint_data));
             } else if constexpr (std::is_same_v<T, DedustPoolDetector::Result>) {
                 schema::DedustPoolData dedust_pool_data;
                 dedust_pool_data.address = address;
@@ -273,7 +272,7 @@ void StateBatchParser::interfaces_detected(block::StdAddress address, std::vecto
                 dedust_pool_data.reserve_2 = arg.reserve_2;
                 dedust_pool_data.is_stable = arg.is_stable;
                 dedust_pool_data.fee = arg.fee;
-                interfaces_[address].push_back(dedust_pool_data);
+                result_.emplace_back(std::move(dedust_pool_data));
             } else {
                 LOG(ERROR) << "Unknown interface type detected: " << typeid(T).name();
             }
@@ -284,29 +283,29 @@ void StateBatchParser::interfaces_detected(block::StdAddress address, std::vecto
 
 
 
-void StateBatchParser::process_account_states(std::vector<schema::AccountState> account_states) {
-    // LOG(INFO) << "Processing account state " << account.account;
-    
-    auto P = td::PromiseCreator::lambda([&, SelfId=actor_id(this)](td::Result<td::Unit> res) mutable {
-        td::actor::send_closure(SelfId, &StateBatchParser::processing_finished);
+void StateBatchParser::process_account_states(const std::vector<schema::AccountState>& account_states) {
+    auto P = td::PromiseCreator::lambda([SelfId=actor_id(this)](td::Result<td::Unit> res) mutable {
+        td::actor::send_closure(SelfId, &StateBatchParser::processing_finished, std::move(res));
     });
 
     td::MultiPromise mp;
     auto ig = mp.init_guard();
     ig.add_promise(std::move(P));
 
-    for (auto &account : account_states) {
+    for (const auto& account : account_states) {
         if (account.code.is_null() || account.data.is_null()) {
             continue;
         }
-        interfaces_[account.account] = {};
-        auto P = td::PromiseCreator::lambda([SelfId = actor_id(this), account, promise = ig.get_promise()](td::Result<std::vector<Detector::DetectedInterface>> R) mutable {
+        auto P = td::PromiseCreator::lambda(
+            [SelfId = actor_id(this), address = account.account, code = *account.code_hash, data = *account.data_hash,
+             lt = account.last_trans_lt, timestamp = account.timestamp, promise = ig.get_promise()]
+            (td::Result<std::vector<Detector::DetectedInterface>> R) mutable {
             if (R.is_error()) {
-                LOG(ERROR) << "Failed to detect interfaces of account '" << account.account << "'";
-                promise.set_value(td::Unit());
+                promise.set_error(R.move_as_error_prefix("Failed to detect account interfaces: "));
                 return;
             }
-            td::actor::send_closure(SelfId, &StateBatchParser::interfaces_detected, account.account, R.move_as_ok(), account.code_hash.value(), account.data_hash.value(), account.last_trans_lt, account.timestamp, std::move(promise));
+            td::actor::send_closure(SelfId, &StateBatchParser::interfaces_detected, address, R.move_as_ok(),
+                                    code, data, lt, timestamp, std::move(promise));
         });
         td::actor::create_actor<Detector>("InterfacesDetector", account.account, account.code, account.data, shard_state_data_->shard_states_, shard_state_data_->config_, std::move(P)).release();
     }
@@ -314,6 +313,7 @@ void StateBatchParser::process_account_states(std::vector<schema::AccountState> 
 
 void StateBatchParser::start_up() {
     std::vector<schema::AccountState> state_list;
+    state_list.reserve(data_.size());
     for (auto &[addr_, acc_info] : data_) {
         int account_tag = block::gen::t_Account.get_tag(vm::load_cell_slice(acc_info.account));
         switch (account_tag) {
@@ -324,31 +324,48 @@ void StateBatchParser::start_up() {
             case block::gen::Account::account: {
                 auto account_r = ParseQuery::parse_account(acc_info.account, shard_state_data_->sstate_.gen_utime, acc_info.last_trans_hash, acc_info.last_trans_lt);
                 if (account_r.is_error()) {
-                    LOG(ERROR) << "Failed to parse account " << addr_.to_hex() << ": " << account_r.move_as_error();
-                    break;
+                    promise_.set_error(account_r.move_as_error_prefix("Failed to parse account " + addr_.to_hex() + ": "));
+                    stop();
+                    return;
                 }
-                auto account_state = account_r.move_as_ok();
-                state_list.push_back(account_state);
+                state_list.push_back(account_r.move_as_ok());
                 break;
             }
-            default: LOG(ERROR) << "Unknown account tag"; break;
+            default:
+                promise_.set_error(td::Status::Error("Unknown account tag"));
+                stop();
+                return;
         }
     }
     
+    // A library reference is stored under its original code hash. Resolve
+    // libraries only for method discovery, using this snapshot's config.
+    std::map<td::Bits256, td::Ref<vm::Cell>> codes;
+    for (const auto& account : state_list) {
+        if (account.code.not_null()) codes.emplace(account.code_hash.value(), account.code);
+    }
+    result_.reserve(codes.size() + state_list.size());
+    for (const auto& [hash, code] : codes) {
+        state::ContractCode row{hash, code, {}};
+        if (options_.index_interfaces_) {
+            auto methods = parse_contract_methods(code, shard_state_data_->config_.get());
+            // Not every contract uses a recognizable method dictionary.
+            if (methods.is_ok()) row.methods = methods.move_as_ok();
+        }
+        result_.emplace_back(std::move(row));
+    }
+    if (options_.index_interfaces_) process_account_states(state_list);
     if (options_.index_account_states_) {
-        std::copy(state_list.begin(), state_list.end(), std::back_inserter(result_));
+        for (auto& account : state_list) result_.emplace_back(std::move(account));
     }
-
-    if (options_.index_interfaces_) {
-        process_account_states(state_list);
-    } else {
-        processing_finished();
-    }
+    if (!options_.index_interfaces_) processing_finished(td::Unit{});
 }
 
-void StateBatchParser::processing_finished() {
-    for (auto& [addr, ifaces] : interfaces_ ) {
-        std::copy(ifaces.begin(), ifaces.end(), std::back_inserter(result_));
+void StateBatchParser::processing_finished(td::Result<td::Unit> result) {
+    if (result.is_error()) {
+        promise_.set_error(result.move_as_error());
+        stop();
+        return;
     }
     promise_.set_value(std::move(result_));
     stop();

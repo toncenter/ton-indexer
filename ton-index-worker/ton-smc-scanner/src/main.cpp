@@ -9,6 +9,7 @@
 #include "crypto/vm/cp0.h"
 #include "DbScanner.h"
 #include "SmcScanner.h"
+#include "Storage.h"
 
 #include <algorithm>
 #include <atomic>
@@ -80,7 +81,6 @@ int main(int argc, char *argv[]) {
   td::uint32 threads = 7;
   std::string db_root;
   std::string pg_dsn;
-  kvrocks_state::KvrocksConfig kvrocks_config;
   Options options_;
   bool is_testnet = false;
   std::int32_t max_data_depth = 0;
@@ -91,7 +91,7 @@ int main(int argc, char *argv[]) {
   std::string accounts_file;
 
   td::OptionParser p;
-  p.set_description("Scan all accounts at some seqno, detect interfaces and save them to Postgres and/or Kvrocks");
+  p.set_description("Scan all accounts at some seqno, detect interfaces and save them to PostgreSQL");
   p.add_option('\0', "help", "prints_help", [&]() {
     char b[10240];
     td::StringBuilder sb(td::MutableSlice{b, 10000});
@@ -106,6 +106,7 @@ int main(int argc, char *argv[]) {
     } catch (...) {
       return td::Status::Error("bad value for --seqno: not a number");
     }
+    if (v <= 0) return td::Status::Error("--seqno must be positive");
     options_.seqno_ = v;
     return td::Status::OK();
   });
@@ -126,6 +127,7 @@ int main(int argc, char *argv[]) {
     } catch (...) {
       return td::Status::Error("bad value for --batch-size: not a number");
     }
+    if (v <= 0) return td::Status::Error("--batch-size must be positive");
     options_.batch_size_ = v;
     return td::Status::OK();
   });
@@ -162,125 +164,6 @@ int main(int argc, char *argv[]) {
   });
   p.add_option('d', "pg", "PostgreSQL connection string", [&](td::Slice value) {
     pg_dsn = value.str();
-  });
-  p.add_option('\0', "kvrocks", "Kvrocks direct Redis URI, e.g. tcp://127.0.0.1:6666/0", [&](td::Slice value) {
-    kvrocks_config.enabled = true;
-    kvrocks_config.uri = value.str();
-  });
-  p.add_checked_option('\0', "kvrocks-sentinels", "Comma-separated Kvrocks Sentinel nodes, e.g. 127.0.0.1:26379,127.0.0.1:26380", [&](td::Slice value) {
-    try {
-      kvrocks_config.enabled = true;
-      kvrocks_config.sentinel_nodes = kvrocks_state::parse_kvrocks_sentinel_nodes(value.str());
-    } catch (const std::exception& e) {
-      return td::Status::Error(PSLICE() << "bad value for --kvrocks-sentinels: " << e.what());
-    }
-    return td::Status::OK();
-  });
-  p.add_option('\0', "kvrocks-master", "Kvrocks Sentinel master name", [&](td::Slice value) {
-    kvrocks_config.sentinel_master_name = value.str();
-  });
-  p.add_option('\0', "kvrocks-user", "Kvrocks username", [&](td::Slice value) {
-    kvrocks_config.user = value.str();
-  });
-  p.add_option('\0', "kvrocks-password", "Kvrocks password", [&](td::Slice value) {
-    kvrocks_config.password = value.str();
-  });
-  p.add_checked_option('\0', "kvrocks-db", "Kvrocks logical database number", [&](td::Slice value) {
-    int v;
-    try {
-      v = std::stoi(value.str());
-    } catch (...) {
-      return td::Status::Error("bad value for --kvrocks-db: not a number");
-    }
-    if (v < 0) {
-      return td::Status::Error("bad value for --kvrocks-db: must be non-negative");
-    }
-    kvrocks_config.db = v;
-    return td::Status::OK();
-  });
-  p.add_checked_option('\0', "kvrocks-pool-size", "Kvrocks connection pool size (default: 32)", [&](td::Slice value) {
-    int v;
-    try {
-      v = std::stoi(value.str());
-    } catch (...) {
-      return td::Status::Error("bad value for --kvrocks-pool-size: not a number");
-    }
-    if (v <= 0) {
-      return td::Status::Error("--kvrocks-pool-size must be positive");
-    }
-    kvrocks_config.pool_size = static_cast<std::size_t>(v);
-    return td::Status::OK();
-  });
-  p.add_checked_option('\0', "kvrocks-connect-timeout-ms", "Kvrocks connection timeout in milliseconds (default: 10000)", [&](td::Slice value) {
-    int v;
-    try {
-      v = std::stoi(value.str());
-    } catch (...) {
-      return td::Status::Error("bad value for --kvrocks-connect-timeout-ms: not a number");
-    }
-    if (v < 0) {
-      return td::Status::Error("--kvrocks-connect-timeout-ms must be non-negative");
-    }
-    kvrocks_config.connect_timeout = std::chrono::milliseconds(v);
-    return td::Status::OK();
-  });
-  p.add_checked_option('\0', "kvrocks-socket-timeout-ms", "Kvrocks read/write timeout in milliseconds (default: 10000)", [&](td::Slice value) {
-    int v;
-    try {
-      v = std::stoi(value.str());
-    } catch (...) {
-      return td::Status::Error("bad value for --kvrocks-socket-timeout-ms: not a number");
-    }
-    if (v < 0) {
-      return td::Status::Error("--kvrocks-socket-timeout-ms must be non-negative");
-    }
-    kvrocks_config.socket_timeout = std::chrono::milliseconds(v);
-    return td::Status::OK();
-  });
-  p.add_checked_option('\0', "kvrocks-pool-wait-timeout-ms", "Kvrocks connection pool wait timeout in milliseconds (default: 10000)", [&](td::Slice value) {
-    int v;
-    try {
-      v = std::stoi(value.str());
-    } catch (...) {
-      return td::Status::Error("bad value for --kvrocks-pool-wait-timeout-ms: not a number");
-    }
-    if (v < 0) {
-      return td::Status::Error("--kvrocks-pool-wait-timeout-ms must be non-negative");
-    }
-    kvrocks_config.wait_timeout = std::chrono::milliseconds(v);
-    return td::Status::OK();
-  });
-  p.add_option('\0', "kvrocks-sentinel-user", "Kvrocks Sentinel username", [&](td::Slice value) {
-    kvrocks_config.sentinel_user = value.str();
-  });
-  p.add_option('\0', "kvrocks-sentinel-password", "Kvrocks Sentinel password", [&](td::Slice value) {
-    kvrocks_config.sentinel_password = value.str();
-  });
-  p.add_checked_option('\0', "kvrocks-sentinel-retry-interval-ms", "Kvrocks Sentinel retry interval in milliseconds (default: 100)", [&](td::Slice value) {
-    int v;
-    try {
-      v = std::stoi(value.str());
-    } catch (...) {
-      return td::Status::Error("bad value for --kvrocks-sentinel-retry-interval-ms: not a number");
-    }
-    if (v < 0) {
-      return td::Status::Error("--kvrocks-sentinel-retry-interval-ms must be non-negative");
-    }
-    kvrocks_config.sentinel_retry_interval = std::chrono::milliseconds(v);
-    return td::Status::OK();
-  });
-  p.add_checked_option('\0', "kvrocks-sentinel-max-retry", "Kvrocks Sentinel max retries (default: 2)", [&](td::Slice value) {
-    int v;
-    try {
-      v = std::stoi(value.str());
-    } catch (...) {
-      return td::Status::Error("bad value for --kvrocks-sentinel-max-retry: not a number");
-    }
-    if (v < 0) {
-      return td::Status::Error("--kvrocks-sentinel-max-retry must be non-negative");
-    }
-    kvrocks_config.sentinel_max_retry = static_cast<std::size_t>(v);
-    return td::Status::OK();
   });
   p.add_checked_option('\0', "max-data-depth", "Max data cell depth to store in latest account states", [&](td::Slice value) {
     int v;
@@ -373,26 +256,19 @@ int main(int argc, char *argv[]) {
     std::exit(2);
   }
 
-  if (kvrocks_config.enabled) {
-    if (kvrocks_config.use_sentinel() && !kvrocks_config.uri.empty()) {
-      LOG(ERROR) << "Use either --kvrocks or --kvrocks-sentinels, not both";
-      std::exit(2);
-    }
-    if (kvrocks_config.use_sentinel() && kvrocks_config.sentinel_master_name.empty()) {
-      LOG(ERROR) << "--kvrocks-master is required with --kvrocks-sentinels";
-      std::exit(2);
-    }
-    if (kvrocks_config.use_sentinel() &&
-        (kvrocks_config.connect_timeout == std::chrono::milliseconds(0) ||
-         kvrocks_config.socket_timeout == std::chrono::milliseconds(0))) {
-      LOG(ERROR) << "--kvrocks-connect-timeout-ms and --kvrocks-socket-timeout-ms must be positive with --kvrocks-sentinels";
-      std::exit(2);
-    }
+  if (pg_dsn.empty()) {
+    LOG(ERROR) << "Specify --pg";
+    return 2;
   }
-
-  if (pg_dsn.empty() && !kvrocks_config.enabled) {
-    LOG(ERROR) << "You must specify at least one sink: --pg or --kvrocks/--kvrocks-sentinels";
-    std::exit(2);
+  try {
+    auto role = storage::read_role(pg_dsn);
+    if (role != storage::Role::State && role != storage::Role::Standalone) {
+      LOG(ERROR) << "Scanner requires a state or standalone database";
+      return 2;
+    }
+  } catch (const std::exception& e) {
+    LOG(ERROR) << "Cannot validate state database: " << e.what();
+    return 2;
   }
 
   if (insert_retry_max_delay < insert_retry_initial_delay) {
@@ -496,32 +372,38 @@ int main(int argc, char *argv[]) {
   td::actor::ActorOwn<DbScanner> db_scanner;
   td::actor::ActorOwn<PostgreSQLInsertManager> insert_manager;
 
-  // auto watcher = td::create_shared_destructor([] {
-  //   td::actor::SchedulerContext::get().stop();
-  // });
+  // Only the scanner, shards and their in-flight parsers own copies.
+  // The final shard stops after its last database acknowledgement.
+  std::atomic_bool finished{false};
+  options_.watcher_ = td::create_shared_destructor([&finished] { finished.store(true); });
   scheduler.run_in_context([&] { 
     db_scanner = td::actor::create_actor<DbScanner>("scanner", db_root, dbs_readonly);
     ScannerInsertConfig insert_config;
     insert_config.postgres_connection_string = pg_dsn;
-    insert_config.postgres_enabled = !pg_dsn.empty();
-    insert_config.kvrocks_config = kvrocks_config;
     insert_config.source_mc_seqno = options_.seqno_;
     insert_config.max_data_depth = max_data_depth;
     insert_config.max_insert_retries = max_insert_retries;
     insert_config.insert_retry_initial_delay = insert_retry_initial_delay;
     insert_config.insert_retry_max_delay = insert_retry_max_delay;
-    insert_manager = td::actor::create_actor<PostgreSQLInsertManager>("insert_manager", insert_config, options_.batch_size_);
+    insert_manager = td::actor::create_actor<PostgreSQLInsertManager>("insert_manager", insert_config);
     options_.insert_manager_ = insert_manager.get();
-    td::actor::create_actor<SmcScanner>("smcscanner", db_scanner.get(), options_).release();
+    td::actor::create_actor<SmcScanner>("smcscanner", db_scanner.get(), std::move(options_)).release();
   });
 
-  while (scheduler.run(1)) {
+  while (!finished.load() && scheduler.run(1)) {
 #if TON_USE_JEMALLOC
     if (need_jemalloc_profile_dump.exchange(false)) {
       dump_jemalloc_profile(jemalloc_profile_prefix);
     }
 #endif
   }
-  LOG(INFO) << "TON DB integrity check finished successfully";
+  if (!finished.load()) return 2;
+  scheduler.run_in_context([&] {
+    insert_manager.reset();
+    db_scanner.reset();
+    td::actor::SchedulerContext::get().stop();
+  });
+  scheduler.run();
+  LOG(INFO) << "State scan finished successfully";
   return 0;
 }

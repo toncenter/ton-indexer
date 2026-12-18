@@ -1,0 +1,56 @@
+# PostgreSQL snapshot checks
+
+Run from a configured Linux checkout. The scanner, migrator and scanner
+fixture use the same Release build.
+
+```bash
+cmake --build build -j8 --target test-scanner-snapshot
+ctest --test-dir build/ton-index-worker/ton-smc-scanner --output-on-failure
+```
+
+The test uses a temporary PostgreSQL cluster. It checks the state and
+standalone schemas, rejects hot and cold, puts an NFT and its sale or auction
+in separate transactions in each arrival order, and drops a COMMIT reply.
+It checks rollback, whitelist replacement and rejection of older values.
+
+## Compare with the 1.3 scanner
+
+Use a [reference capture](../pg-reference/README.md) with the original
+`accounts` file and both `state<height>.jsonl` files. The node must still
+hold both shard states. Provide PostgreSQL credentials via the environment
+including `PGPASSWORD`. The default worker image is the same as in the
+[archive tests](../pg-archive/README.md). Run with fresh scratch database
+names on PostgreSQL with pgton installed.
+
+```bash
+export TON_DB=/var/ton-work/db
+export OUT="$PWD/build/validation14/stage51"
+export REFERENCE="$PWD/build/validation14/references/reference_one"
+export A=111856200 B=111856263
+PGPORT=5020 tests/pg-state/scan.sh scanner_state state
+PGPORT=5010 tests/pg-state/scan.sh scanner_alone standalone
+```
+
+The script mounts TON DB read-only. It reconstructs the old account shape
+by joining `account_codes`, compares all fields including serialized cells,
+repeats the newer snapshot, then submits the older one. It checks stable
+account IDs and verifies that the scanner leaves the progress tables empty.
+The reference sample should include contracts with detectable methods and
+retain the same accounts at the second height. The script keeps logs and
+the two scratch databases available for inspection.
+
+## Cross-check the archived interfaces
+
+Use a separate fresh scratch database. The v1.3 reference database must
+contain the archive through B, with account states and methods enabled.
+
+```bash
+export REFERENCE_DB=reference_restored REFERENCE_PORT=5000
+PGPORT=5020 tests/pg-state/scan.sh scanner_extended state --archive
+```
+
+This scans the archive's account list at B and compares the reconstructed
+accounts, methods and token, marketplace and DNS tables. The archive retains
+deleted accounts and timestamps the last change. The scanner sees existing
+accounts at the shard snapshot time. The direct scanner comparison above
+checks timestamps as well.
