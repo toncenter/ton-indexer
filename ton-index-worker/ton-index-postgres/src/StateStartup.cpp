@@ -16,15 +16,12 @@ bool populated(pqxx::work& txn) {
   return false;
 }
 
-Startup prepare(pqxx::work& history, pqxx::work& state, const std::string& leader, std::int32_t from) {
-  if (!state.query_value<bool>("SELECT pg_try_advisory_xact_lock(5525326, 1405)")) {
-    throw std::runtime_error("State snapshot operation in progress");
-  }
+Startup prepare(pqxx::work& history, pqxx::work& state, std::int32_t from) {
+  // Several idle candidates can reach the initial snapshot check together.
+  state.exec("SET LOCAL lock_timeout = '5s'").no_rows();
+  state.exec("SELECT pg_advisory_xact_lock(5525326, 1405)").one_row();
   const auto previous = state.exec("SELECT value, writer_epoch::text, live_from, incomplete "
                                    "FROM _ton_state_watermark WHERE id=1");
-  if (history.exec(kCheckLeader, pqxx::params{leader}).empty()) {
-    throw std::runtime_error("Lost leadership before state takeover");
-  }
   const auto progress = history.exec("SELECT finalized_mc_seqno FROM _ton_indexer_progress WHERE id=1");
   if (progress.empty() && !history.exec("SELECT 1 FROM blocks LIMIT 1").empty()) {
     throw std::runtime_error("Missing progress on populated history");
@@ -61,39 +58,59 @@ Startup prepare(pqxx::work& history, pqxx::work& state, const std::string& leade
     if ((progress.empty() && height != start) || (!progress.empty() && progress[0][0].as<int>() < start)) {
       throw std::runtime_error("History progress missing or below initial state boundary");
     }
-    head = state.exec("UPDATE _ton_state_watermark SET writer_epoch=gen_random_uuid(), "
-                      "live_from=COALESCE(live_from,value+1),updated_at=clock_timestamp() "
-                      "WHERE id=1 AND writer_epoch=$1 RETURNING value,writer_epoch::text",
-                      pqxx::params{row[1].as<std::string>()});
-    if (head.empty()) throw std::runtime_error("State generation changed during takeover");
+    head = previous;
+    if (first) {
+      state.exec("UPDATE _ton_state_watermark SET live_from=value+1,updated_at=clock_timestamp() "
+                 "WHERE id=1 AND live_from IS NULL RETURNING id").one_row();
+    }
   }
   auto height = head[0][0].as<std::uint32_t>();
-  if (progress.empty()) {
-    history.exec("INSERT INTO _ton_indexer_progress(id,finalized_mc_seqno) VALUES(1,$1)", pqxx::params{height});
-    if (height) LOG(INFO) << "History before MC " << height + 1 << " is unavailable";
-  }
+  const bool new_history = progress.empty() &&
+      !history.exec("INSERT INTO _ton_indexer_progress(id,finalized_mc_seqno) VALUES(1,$1) "
+                    "ON CONFLICT (id) DO NOTHING RETURNING id", pqxx::params{height}).empty();
+  if (new_history && height) LOG(INFO) << "History before MC " << height + 1 << " is unavailable";
   if (previous.empty() || previous[0][3].as<bool>()) {
     LOG(WARNING) << "Initial state is incomplete (quick start), watermark=" << height;
   }
-  return {{height, head[0][1].as<std::string>()}, progress.empty()};
+  return {{height, head[0][1].as<std::string>()}, new_history};
 }
-}  // namespace
 
-Startup initialize(const std::string& history_dsn, const std::string& state_dsn,
-                   const std::string& leader, std::int32_t from) {
+template <typename F>
+auto with_databases(const std::string& history_dsn, const std::string& state_dsn, F run) {
   pqxx::connection db(history_dsn);
   pqxx::work history(db);
   if (history_dsn == state_dsn) {
-    auto startup = prepare(history, history, leader, from);
+    auto result = run(history, history);
     history.commit();
-    return startup;
+    return result;
   }
   pqxx::connection other(state_dsn);
   pqxx::work state(other);
-  auto startup = prepare(history, state, leader, from);
-  // Keep the leader row locked through the external epoch change.
+  auto result = run(history, state);
+  // Keep the history leader locked through the external epoch change.
   state.commit();
   history.commit();
-  return startup;
+  return result;
+}
+}  // namespace
+
+Startup initialize(const std::string& history_dsn, const std::string& state_dsn, std::int32_t from) {
+  return with_databases(history_dsn, state_dsn, [&](pqxx::work& history, pqxx::work& state) {
+    return prepare(history, state, from);
+  });
+}
+
+Head take_over(const std::string& history_dsn, const std::string& state_dsn,
+               const std::string& leader, const Head& expected) {
+  return with_databases(history_dsn, state_dsn, [&](pqxx::work& history, pqxx::work& state) {
+    if (history.exec(kCheckLeader, pqxx::params{leader}).empty()) {
+      throw std::runtime_error("Lost leadership before state takeover");
+    }
+    auto head = state.exec("UPDATE _ton_state_watermark SET writer_epoch=gen_random_uuid(),updated_at=clock_timestamp() "
+                           "WHERE id=1 AND value=$1 AND writer_epoch=$2 RETURNING writer_epoch::text",
+                           pqxx::params{expected.watermark, expected.epoch});
+    if (head.empty()) throw std::runtime_error("State watermark or generation changed before takeover");
+    return Head{expected.watermark, head[0][0].as<std::string>()};
+  });
 }
 }  // namespace state

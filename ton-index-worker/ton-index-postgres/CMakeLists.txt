@@ -125,6 +125,11 @@ if (Python3_Interpreter_FOUND AND GRAMSTAT_INITDB AND GRAMSTAT_PG_CTL)
         $<TARGET_FILE:test-live-state> ${GRAMSTAT_INITDB} ${GRAMSTAT_PG_CTL}
         $<TARGET_FILE:ton-index-postgres-migrate>)
     set_tests_properties(live_state PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 150)
+    add_test(NAME leader_handoff COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test/leader_handoff.py
+        $<TARGET_FILE:test-live-state> ${GRAMSTAT_INITDB} ${GRAMSTAT_PG_CTL}
+        $<TARGET_FILE:ton-index-postgres-migrate>)
+    set_tests_properties(leader_handoff PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
     add_test(NAME live_history COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/test/live_history.py
         $<TARGET_FILE:test-archive-history> ${GRAMSTAT_INITDB} ${GRAMSTAT_PG_CTL}

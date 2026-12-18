@@ -320,10 +320,11 @@ void PartitionManagerPostgres::ensure_partitions(pqxx::connection& c, std::uint3
 
 namespace {
 
-std::uint64_t leader_frontier(pqxx::work& txn, const std::string& worker) {
+// Startup maintenance may run under the partition lock while the writer lease is idle.
+std::uint64_t maintenance_frontier(pqxx::work& txn, const std::string& worker) {
   auto progress = txn.exec(R"SQL(
     SELECT finalized_mc_seqno FROM _ton_indexer_progress JOIN _ton_indexer_leader USING (id)
-    WHERE id = 1 AND leader_worker_id = $1 AND last_heartbeat >= clock_timestamp() - interval '20 seconds'
+    WHERE id = 1 AND (leader_worker_id = $1 OR last_heartbeat < clock_timestamp() - interval '20 seconds')
   )SQL", pqxx::params{worker});
   return progress.empty() ? 0 : progress[0][0].as<std::uint64_t>();
 }
@@ -390,7 +391,7 @@ bool PartitionManagerPostgres::maintain(pqxx::connection& c, const std::string& 
   txn.exec("SET LOCAL lock_timeout = '250ms'").no_rows();
   if (!is_hot(txn)) return true;
   if (!try_acquire_partition_manager_lock(txn)) return false;
-  const auto finalized = leader_frontier(txn, worker);
+  const auto finalized = maintenance_frontier(txn, worker);
   if (finalized <= config_.retention_mc_seqnos) return true;
 
   const auto cursor = finalized - config_.retention_mc_seqnos;
@@ -415,7 +416,7 @@ bool PartitionManagerPostgres::maintain(pqxx::connection& c, const std::string& 
   pqxx::work drop(c);
   drop.exec("SET LOCAL lock_timeout = '250ms'").no_rows();
   if (!try_acquire_partition_manager_lock(drop)) return false;
-  if (leader_frontier(drop, worker) < finalized) return true;
+  if (maintenance_frontier(drop, worker) < finalized) return true;
   const bool more = ranges.size() > kMaxDropRanges && ranges[kMaxDropRanges].end <= cutoff;
   drop_old_partitions(drop, more ? ranges[kMaxDropRanges - 1].end : cutoff);
   drop.commit();

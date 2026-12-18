@@ -78,36 +78,71 @@ void InsertManagerPostgres::ensure_partitions(std::uint32_t first, std::uint32_t
 
 void InsertManagerPostgres::insert(std::uint32_t seqno, ParsedBlockPtr block, bool force,
                                    td::Promise<QueueState> queued, td::Promise<InsertResult> inserted) {
-  if (!state_dsn_) {
+  if (!live_) {
     return InsertManagerBase::insert(seqno, std::move(block), force, std::move(queued), std::move(inserted));
   }
   submit({seqno, std::move(block), std::move(inserted)}, force, std::move(queued)).start_immediate().detach();
 }
 
+void InsertManagerPostgres::start_live_writers() {
+  using namespace td::actor;
+  try {
+    auto first = static_cast<std::uint32_t>(resume_frontier_) + 1;
+    if (resume_state_) {
+      auto head = state::take_over(credential_.get_connection_string(), *state_dsn_, live_->leader, *resume_state_);
+      first = std::min(first, head.watermark + 1);
+      failover_baseline_->epoch = head.epoch;
+      failover_baseline_->state_watermark.store(head.watermark);
+      state::WriterOptions options{.dsn = *state_dsn_, .max_data_depth = max_data_depth_};
+      state_ = create_actor<StateWriter>("StateWriter", std::move(options), std::move(head), failover_baseline_);
+      live_->wait_for_state = [writer = state_.get()](std::uint32_t last) -> Task<td::Unit> {
+        co_return co_await ask(writer, &StateWriter::wait_for_history, last, 15.0);
+      };
+    }
+    // A predecessor may have committed above a gap since resume().
+    read_existing(first, 0);
+    if (failover_baseline_) failover_baseline_->finalized_mc_seqno.store(resume_frontier_);
+  } catch (const std::exception& e) {
+    LOG(ERROR) << "Cannot start live writers: " << e.what();
+    std::_Exit(2);
+  }
+}
+
 td::actor::Task<td::Unit> InsertManagerPostgres::submit(InsertTaskStruct task, bool force, td::Promise<QueueState> queued) {
   using td::actor::ask;
+  (co_await ask(lease_.get(), &LeaderLease::begin_batch, resume_frontier_).wrap()).ensure();
+  // One lease reference per block covers both writers, including state-only recovery.
+  if (!existing_) start_live_writers();
+
   const auto seqno = task.mc_seqno_;
-  const auto it = existing_->find(seqno);
-  if (it != existing_->end()) {
-    const auto& blocks = task.parsed_block_->blocks_;
-    auto mc = std::find_if(blocks.begin(), blocks.end(), [](const auto& b) { return b.workchain == -1; });
-    if (mc == blocks.end() || mc->root_hash != it->second.root_hash) {
-      LOG(FATAL) << "Conflicting masterchain block at " << seqno;
+  auto done = td::make_promise(
+      [lease = lease_.get(), inserted = std::move(task.promise_)](td::Result<InsertResult> result) mutable {
+        td::actor::send_closure(lease, &LeaderLease::end_batch);
+        inserted.set_result(std::move(result));
+      });
+  if (state_dsn_) {
+    const auto it = existing_->find(seqno);
+    if (it != existing_->end()) {
+      const auto& blocks = task.parsed_block_->blocks_;
+      auto mc = std::find_if(blocks.begin(), blocks.end(), [](const auto& b) { return b.workchain == -1; });
+      if (mc == blocks.end() || mc->root_hash != it->second.root_hash) {
+        LOG(FATAL) << "Conflicting masterchain block at " << seqno;
+      }
+    }
+    for (;;) {
+      auto accepted = co_await ask(state_.get(), &StateWriter::push, seqno, task.parsed_block_).wrap();
+      accepted.ensure();
+      if (accepted.ok()) break;
+      (co_await ask(state_.get(), &StateWriter::wait_for_space, seqno).wrap()).ensure();
+    }
+    if (seqno <= resume_frontier_ || (it != existing_->end() && !it->second.needs_gramstat)) {
+      (co_await ask(state_.get(), &StateWriter::wait_until_committed, seqno).wrap()).ensure();
+      get_insert_queue_state(std::move(queued));
+      done.set_value(InsertResult{true});
+      co_return td::Unit{};
     }
   }
-  for (;;) {
-    auto accepted = co_await ask(state_.get(), &StateWriter::push, seqno, task.parsed_block_).wrap();
-    accepted.ensure();
-    if (accepted.ok()) break;
-    (co_await ask(state_.get(), &StateWriter::wait_for_space, seqno).wrap()).ensure();
-  }
-  if (seqno <= resume_frontier_ || (it != existing_->end() && !it->second.needs_gramstat)) {
-    (co_await ask(state_.get(), &StateWriter::wait_until_committed, seqno).wrap()).ensure();
-    get_insert_queue_state(std::move(queued));
-    task.promise_.set_value(InsertResult{true});
-  } else {
-    InsertManagerBase::insert(seqno, std::move(task.parsed_block_), force, std::move(queued), std::move(task.promise_));
-  }
+  InsertManagerBase::insert(seqno, std::move(task.parsed_block_), force, std::move(queued), std::move(done));
   co_return td::Unit{};
 }
 
@@ -117,19 +152,6 @@ void InsertManagerPostgres::create_insert_actor(std::vector<InsertTaskStruct> ta
 
 td::actor::Task<td::Unit> InsertManagerPostgres::write_batch(std::vector<InsertTaskStruct> tasks,
                                                             td::Promise<InsertResult> done) {
-  if (live_ && !state_dsn_) {
-    (co_await td::actor::ask(lease_.get(), &LeaderLease::begin_batch, resume_frontier_).wrap()).ensure();
-    // A different worker could commit past a gap between resume() and
-    // acquisition. Take one fresh snapshot before dispatching any writers.
-    if (!existing_) {
-      try {
-        read_existing(resume_frontier_ + 1, 0);
-        LOG(INFO) << "Found " << existing_->size() << " committed MC blocks beyond the live frontier";
-      } catch (const std::exception& e) {
-        LOG(FATAL) << "Cannot read committed live history: " << e.what();
-      }
-    }
-  }
   if (live_ && partition_config_.enabled) {
     const auto [first, last] = std::minmax_element(tasks.begin(), tasks.end(),
         [](const auto& a, const auto& b) { return a.mc_seqno_ < b.mc_seqno_; });
@@ -143,7 +165,6 @@ td::actor::Task<td::Unit> InsertManagerPostgres::write_batch(std::vector<InsertT
   auto writer = std::move(idle_writers_.back());
   idle_writers_.pop_back();
   (co_await td::actor::ask(writer.get(), &HistoryWriter::write, std::move(tasks)).wrap()).ensure();
-  if (live_ && !state_dsn_) td::actor::send_closure(lease_.get(), &LeaderLease::end_batch);
   idle_writers_.push_back(std::move(writer));
   done.set_value(InsertResult{});
   co_return td::Unit{};
@@ -195,19 +216,14 @@ void InsertManagerPostgres::get_resume_seqno(td::Promise<ResumeState> promise, s
 
 td::actor::Task<td::Unit> InsertManagerPostgres::resume(td::Promise<ResumeState> promise, std::int32_t from) {
   using namespace td::actor;
-  std::optional<state::Head> head;
   bool new_history = false;
   const auto dsn = credential_.get_connection_string();
-  if (state_dsn_) {
-    (co_await ask(lease_.get(), &LeaderLease::acquire).wrap()).ensure();
-  } else {
-    (co_await ask(lease_.get(), &LeaderLease::wait_for_turn).wrap()).ensure();
-  }
+  (co_await ask(lease_.get(), &LeaderLease::wait_for_turn).wrap()).ensure();
   try {
     if (state_dsn_) {
-      auto startup = state::initialize(dsn, *state_dsn_, live_->leader, from);
+      auto startup = state::initialize(dsn, *state_dsn_, from);
       new_history = startup.new_history;
-      head = std::move(startup.head);
+      resume_state_ = std::move(startup.head);
     } else {
       pqxx::connection db(dsn);
       pqxx::work txn(db);
@@ -230,25 +246,11 @@ td::actor::Task<td::Unit> InsertManagerPostgres::resume(td::Promise<ResumeState>
   const auto finalized = caught_up.move_as_ok();
   resume_frontier_ = finalized;
   const auto history_next = static_cast<std::uint32_t>(finalized) + 1;
-  const auto next = head ? std::min(history_next, head->watermark + 1) : history_next;
-  if (head) {
-    try {
-      read_existing(next, 0);
-    } catch (const std::exception& e) {
-      LOG(FATAL) << "Cannot read committed live history: " << e.what();
-    }
-    failover_baseline_->epoch = head->epoch;
-    failover_baseline_->state_watermark.store(head->watermark);
-    state::WriterOptions options{.dsn = *state_dsn_, .max_data_depth = max_data_depth_};
-    state_ = create_actor<StateWriter>("StateWriter", std::move(options), *head, failover_baseline_);
-    live_->wait_for_state = [writer = state_.get()](std::uint32_t last) -> Task<td::Unit> {
-      co_return co_await ask(writer, &StateWriter::wait_for_history, last, 15.0);
-    };
-    LOG(INFO) << "State watermark=" << head->watermark << ", resuming at " << next;
-  }
-  if (failover_baseline_) failover_baseline_->finalized_mc_seqno.store(finalized);
+  const auto state_next = resume_state_ ? std::optional{resume_state_->watermark + 1} : std::nullopt;
+  const auto next = std::min(history_next, state_next.value_or(history_next));
+  if (resume_state_) LOG(INFO) << "State watermark=" << resume_state_->watermark << ", resuming at " << next;
   LOG(INFO) << "Resuming history at " << history_next << " (finalized_mc_seqno=" << finalized << ")";
-  promise.set_value(ResumeState{next, new_history, history_next, head ? std::optional{head->watermark + 1} : std::nullopt});
+  promise.set_value(ResumeState{next, new_history, history_next, state_next});
   co_return td::Unit{};
 }
 

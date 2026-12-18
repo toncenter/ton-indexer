@@ -93,12 +93,12 @@ def suite(env, binary, migrate, psql):
     expire(h)
     run(*args(h, h, 999))
     check(h, h)
-    assert sql(h, "SELECT writer_epoch FROM _ton_state_watermark") != epoch
+    assert sql(h, "SELECT writer_epoch FROM _ton_state_watermark") == epoch
     assert rows(h, h) == reference
 
     # Stop the scheduler while the watchdog is waiting for an actor response.
     expire(h)
-    run(*args(h, h, mode="shutdown"))
+    run(*args(h, h, last=114, mode="shutdown"))
 
     # Hold back MC 101 until all slots have rolled back and retried their wait.
     h, s = create("history", "cold"), create("states", "state")
@@ -155,25 +155,45 @@ def suite(env, binary, migrate, psql):
     sql(s, "DROP TRIGGER protect ON _ton_state_watermark")
     print("Both directions of recovery and an out-of-order durable block OK")
 
-    for db, query, error in [
+    # A candidate with a valid F must still recheck both W and the generation.
+    release = Path(env["PGHOST"], "release")
+    for change in ("value=112", "writer_epoch=gen_random_uuid()"):
+        expire(h)
+        release.unlink()
+        proc = start(h, s, 999, 113, "handoff")
+        try:
+            while "Waiting for next block" not in proc.stderr.readline():
+                assert proc.poll() is None
+            sql(s, "UPDATE _ton_state_watermark SET " + change)
+            epoch = sql(s, "SELECT writer_epoch FROM _ton_state_watermark")
+            release.touch()
+            assert "watermark or generation changed" in finish(proc, 2)
+            assert sql(s, "SELECT writer_epoch FROM _ton_state_watermark") == epoch
+            assert rows(h, s) == reference
+            sql(s, "UPDATE _ton_state_watermark SET value=113")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+    for last, (db, query, error) in enumerate([
         (s, "UPDATE _ton_state_watermark SET value=112", "state watermark regressed"),
         (s, "UPDATE _ton_state_watermark SET writer_epoch=gen_random_uuid()", "epoch changed"),
         (h, "UPDATE _ton_indexer_progress SET finalized_mc_seqno=112", "history progress regressed"),
-    ]:
+    ], start=114):
         expire(h)
-        old = sql(s, "SELECT writer_epoch FROM _ton_state_watermark")
-        proc = start(h, s, 999, 113, "hold")
-        wait(lambda: sql(s, "SELECT writer_epoch FROM _ton_state_watermark") != old, proc)
+        proc = start(h, s, 999, last, "hold")
+        wait(lambda: sql(h, "SELECT finalized_mc_seqno FROM _ton_indexer_progress") == str(last), proc)
         time.sleep(.5)
         sql(db, query)
         assert error in finish(proc, 86)
-        sql(s, "UPDATE _ton_state_watermark SET value=113")
-        sql(h, "UPDATE _ton_indexer_progress SET finalized_mc_seqno=113")
+        sql(s, f"UPDATE _ton_state_watermark SET value={last}")
+        sql(h, f"UPDATE _ton_indexer_progress SET finalized_mc_seqno={last}")
     expire(h)
     sql(h, "DELETE FROM _ton_indexer_progress")
     run(*args(h, s), error="Missing progress on populated history")
     expire(h)
-    sql(h, "INSERT INTO _ton_indexer_progress(id,finalized_mc_seqno) VALUES(1,113)")
+    sql(h, f"INSERT INTO _ton_indexer_progress(id,finalized_mc_seqno) VALUES(1,{last})")
     sql(s, "DELETE FROM _ton_state_watermark")
     run(*args(h, s), error="Missing watermark")
     print("Watchdog, stale epoch and lost progress checks OK")
@@ -249,6 +269,7 @@ def suite(env, binary, migrate, psql):
     # Catch up on startup, even without a new block. Publish two MCs before expiry.
     with index(h, s, 113) as proc:
         wait(lambda: sql(h, split) == "106|1050|1700000105", proc)
+        assert sql(h, "SELECT now()-last_heartbeat > interval '20 seconds' FROM _ton_indexer_leader") == "t"
         assert sql(h, blocks) == "100|113|14"
 
     sql(h, """INSERT INTO blocks(workchain,shard,seqno,mc_block_seqno,end_lt,gen_utime)

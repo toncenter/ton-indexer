@@ -33,6 +33,14 @@ of the returning worker. A separate test kills a writer during a stalled
 progress update and reconciles without new blocks.
 It also exercises concurrent updates, transient errors and the window limit.
 
+The `leader_handoff` test runs the production insert manager in standalone,
+hot with state, cold with state and history-only cold. A worker with no
+new block leaves the lease and any existing state generation untouched.
+A second worker renews the lease during a 23-second write, then goes idle.
+A successor takes over after natural expiry while both earlier processes
+are still alive. Neither can write again from its old frontier. A separate
+case holds up state recovery with no new history to write.
+
 The `live_state` test uses the production insert manager. It holds back one
 MC block until all 12 history connections have timed out and retried, then
 checks heartbeat and commit order. It exercises both recovery directions,

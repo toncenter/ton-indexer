@@ -17,7 +17,6 @@ class LeaderLease final : public td::actor::Actor {
   LeaderLease(std::string dsn, std::string worker)
       : dsn_(std::move(dsn)), worker_(std::move(worker)) {}
   td::actor::Task<td::Unit> wait_for_turn();
-  td::actor::Task<td::Unit> acquire();
   void begin_batch(std::int32_t frontier, td::Promise<td::Unit> ready);
   void end_batch();
 
@@ -30,5 +29,5 @@ class LeaderLease final : public td::actor::Actor {
   std::vector<td::Promise<td::Unit>> waiters_;
   std::int32_t resume_frontier_ = 0;
   std::size_t active_batches_ = 0;
-  bool owned_ = false, refreshing_ = false, continuous_ = false;
+  bool owned_ = false, refreshing_ = false;
 };

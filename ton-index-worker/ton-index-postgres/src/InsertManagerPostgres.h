@@ -45,7 +45,9 @@ private:
   std::optional<LiveHistory> live_;
   std::optional<std::string> state_dsn_;
   std::int32_t max_data_depth_;
+  std::optional<state::Head> resume_state_;
   td::actor::ActorOwn<StateWriter> state_;
+  void start_live_writers();
   td::actor::Task<td::Unit> submit(InsertTaskStruct task, bool force, td::Promise<QueueState> queued);
   std::int32_t resume_frontier_{0};
   std::shared_ptr<const ExistingBlocks> existing_;

@@ -51,24 +51,6 @@ Task<td::Unit> LeaderLease::wait_for_turn() {
   }
 }
 
-Task<td::Unit> LeaderLease::acquire() {
-  for (;;) {
-    pg::Request query{.sql = R"SQL(
-      UPDATE _ton_indexer_leader SET leader_worker_id=$1, started_at=clock_timestamp(),
-        last_heartbeat=clock_timestamp()
-      WHERE id=1 AND last_heartbeat < clock_timestamp() - interval '20 seconds' RETURNING id
-    )SQL", .timeout = 5};
-    query.params.emplace_back(worker_);
-    auto result = co_await ask(db_.get(), &pg::PgConnectionActor::execute, std::move(query));
-    if (PQntuples(result.result.get())) break;
-    co_await coro_sleep(td::Timestamp::in(1));
-  }
-  owned_ = continuous_ = true;
-  LOG(INFO) << "Acquired Postgres leadership: " << worker_;
-  alarm_timestamp() = td::Timestamp::in(5);
-  co_return td::Unit{};
-}
-
 void LeaderLease::begin_batch(std::int32_t frontier, td::Promise<td::Unit> ready) {
   if (active_batches_) {
     ++active_batches_;
@@ -86,13 +68,13 @@ void LeaderLease::end_batch() {
 }
 
 void LeaderLease::alarm() {
-  if (refreshing_ || (!continuous_ && !active_batches_ && waiters_.empty())) return;
+  if (refreshing_ || (!active_batches_ && waiters_.empty())) return;
   refreshing_ = true;
   refresh().start_immediate().detach();
 }
 
 Task<td::Unit> LeaderLease::refresh() {
-  const auto* sql = !owned_ ? kAcquire : (continuous_ || active_batches_) ? kCheckLeader : kResume;
+  const auto* sql = !owned_ ? kAcquire : active_batches_ ? kCheckLeader : kResume;
   pg::Request query{.sql = sql, .timeout = 5};
   query.params.emplace_back(worker_);
   if (!owned_) query.params.emplace_back(std::to_string(resume_frontier_));
@@ -100,7 +82,7 @@ Task<td::Unit> LeaderLease::refresh() {
   refreshing_ = false;
   if (result.is_error()) {
     LOG(WARNING) << "Postgres heartbeat failed: " << result.error();
-    if (continuous_ || result.error().code() == pg::SqlError) std::_Exit(2);
+    if (active_batches_ || result.error().code() == pg::SqlError) std::_Exit(2);
   } else if (!PQntuples(result.ok().result.get())) {
     // The supervisor starts a fresh scheduler at the new durable frontier.
     LOG(ERROR) << "Postgres leader or resume frontier changed; restarting worker " << worker_;
@@ -117,7 +99,7 @@ Task<td::Unit> LeaderLease::refresh() {
     for (auto& waiter : waiters_) waiter.set_value(td::Unit{});
     waiters_.clear();
   }
-  if (continuous_ || active_batches_ || !waiters_.empty()) {
+  if (active_batches_ || !waiters_.empty()) {
     alarm_timestamp() = td::Timestamp::in(result.is_error() ? 1 : 5);
   }
   co_return td::Unit{};

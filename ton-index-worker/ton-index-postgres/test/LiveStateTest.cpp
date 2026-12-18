@@ -71,12 +71,13 @@ class Test final : public Actor {
     auto resume = co_await std::move(pending);
     LOG(INFO) << "First MC " << resume.next_seqno;
     auto response = std::make_shared<td::Promise<std::int32_t>>();
+    // Exercise the returning writer's lease check before the watchdog notices a new epoch.
     auto watcher = create_actor<FailoverWatchdog>("Watchdog", dsn_, state,
         [response, shutdown = mode_ == "shutdown"](td::Promise<std::int32_t> p) {
           if (!shutdown) return p.set_value(0);
           *response = std::move(p);
           SchedulerContext::get().stop();
-        }, baseline, FailoverWatchdog::Options{0.15, 2});
+        }, baseline, FailoverWatchdog::Options{mode_ == "handoff" ? 120.0 : 0.15, 2});
 
     using Result = InsertManagerInterface::InsertResult;
     std::vector<StartedTask<Result>> jobs;
@@ -90,6 +91,12 @@ class Test final : public Actor {
       send(resume.next_seqno);
     }
     for (auto& job : jobs) (co_await std::move(job).wrap()).ensure();
+    if (mode_ == "handoff") {
+      LOG(INFO) << "Waiting for next block";
+      while (!std::filesystem::exists("release")) co_await coro_sleep(td::Timestamp::in(.05));
+      send(last_ + 1);
+      (co_await std::move(jobs.back()).wrap()).ensure();
+    }
     if (mode_ == "hold" || mode_ == "shutdown" || config.enabled) {
       LOG(INFO) << "Ready for failover";
       co_await coro_sleep(td::Timestamp::in(90));
