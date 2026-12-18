@@ -274,7 +274,7 @@ void StateBatchParser::interfaces_detected(block::StdAddress address, std::vecto
                 dedust_pool_data.fee = arg.fee;
                 result_.emplace_back(std::move(dedust_pool_data));
             } else {
-                LOG(ERROR) << "Unknown interface type detected: " << typeid(T).name();
+                static_assert(!std::is_same_v<T, T>, "Missing snapshot writer for detected interface");
             }
         }, interface);
     }
@@ -314,6 +314,7 @@ void StateBatchParser::process_account_states(const std::vector<schema::AccountS
 void StateBatchParser::start_up() {
     std::vector<schema::AccountState> state_list;
     state_list.reserve(data_.size());
+    const ton::ShardIdFull shard{block::ShardId(shard_state_data_->sstate_.shard_id)};
     for (auto &[addr_, acc_info] : data_) {
         int account_tag = block::gen::t_Account.get_tag(vm::load_cell_slice(acc_info.account));
         switch (account_tag) {
@@ -325,6 +326,12 @@ void StateBatchParser::start_up() {
                 auto account_r = ParseQuery::parse_account(acc_info.account, shard_state_data_->sstate_.gen_utime, acc_info.last_trans_hash, acc_info.last_trans_lt);
                 if (account_r.is_error()) {
                     promise_.set_error(account_r.move_as_error_prefix("Failed to parse account " + addr_.to_hex() + ": "));
+                    stop();
+                    return;
+                }
+                const auto& address = account_r.ok().account;
+                if (address.addr != addr_ || !ton::shard_contains(shard, ton::extract_addr_prefix(address.workchain, address.addr))) {
+                    promise_.set_error(td::Status::Error("Account address does not match shard dictionary key " + addr_.to_hex()));
                     stop();
                     return;
                 }

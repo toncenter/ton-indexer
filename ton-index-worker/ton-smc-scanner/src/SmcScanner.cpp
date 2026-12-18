@@ -1,6 +1,7 @@
 #include "SmcScanner.h"
 #include "convert-utils.h"
 #include "ShardBatchScanner.h"
+#include "td/utils/base64.h"
 #include <block/block.h>
 
 void SmcScanner::start_up() {
@@ -17,6 +18,11 @@ void SmcScanner::start_up() {
 
 void SmcScanner::got_block(schema::MasterchainBlockDataState block) {
     LOG(INFO) << "Got block data state";
+    if (block.shard_blocks_.empty() || !block.shard_blocks_.front().handle->id().is_masterchain() ||
+        block.shard_blocks_.front().handle->id().id.seqno != options_.seqno_) {
+        LOG(ERROR) << "Missing masterchain state at " << options_.seqno_;
+        std::_Exit(2);
+    }
     AllShardStates shard_states;
     shard_states.reserve(block.shard_blocks_.size());
     auto reload_context = std::make_shared<ReloadShardStateContext>();
@@ -30,38 +36,43 @@ void SmcScanner::got_block(schema::MasterchainBlockDataState block) {
     auto config_r = block::ConfigInfo::extract_config(
         block.shard_blocks_[0].block_state,
         reload_context->config_block_id_,
-        block::ConfigInfo::needCapabilities | block::ConfigInfo::needLibraries);
+        block::ConfigInfo::needCapabilities | block::ConfigInfo::needLibraries | block::ConfigInfo::needShardHashes);
     if (config_r.is_error()) {
         LOG(ERROR) << "Failed to extract config: " << config_r.move_as_error();
         std::_Exit(2);
     }
     auto config = std::shared_ptr<block::ConfigInfo>(config_r.move_as_ok());
 
-    if (options_.account_addresses_ && !options_.account_addresses_->empty()) {
-        struct ShardEntry {
-            ton::ShardIdFull shard_id;
-            ShardStateDataPtr data;
-        };
-        std::vector<ShardEntry> shard_entries;
-        shard_entries.reserve(block.shard_blocks_.size());
-        for (std::size_t index = 0; index < block.shard_blocks_.size(); ++index) {
-            const auto &shard_ds = block.shard_blocks_[index];
-            auto shard_state_data = std::make_shared<ShardStateData>();
-            shard_state_data->shard_states_ = shard_states;
-            shard_state_data->config_ = config;
-            if (!tlb::unpack_cell(shard_ds.block_state, shard_state_data->sstate_)) {
-                LOG(ERROR) << "Failed to unpack initial shard state for " << shard_ds.handle->id().to_str();
-                std::_Exit(2);
-            }
-            auto shard_id = ton::ShardIdFull(block::ShardId(shard_state_data->sstate_.shard_id.write()));
-            shard_entries.push_back({shard_id, std::move(shard_state_data)});
+    // Verify the actual roots against the MC shard list before registering any work.
+    auto ids = config->get_shard_hash_ids_ext(true);
+    std::set<ton::BlockIdExt> expected(ids.begin(), ids.end());
+    expected.insert(reload_context->config_block_id_);
+    std::vector<ShardStateDataPtr> states;
+    for (const auto& ds : block.shard_blocks_) {
+        auto data = std::make_shared<ShardStateData>();
+        data->shard_states_ = shard_states;
+        data->config_ = config;
+        auto& state = data->sstate_;
+        if (!expected.erase(ds.handle->id()) || td::Bits256(ds.block_state->get_hash().bits()) != ds.handle->state() ||
+            !tlb::unpack_cell(ds.block_state, state) ||
+            ton::ShardIdFull(block::ShardId(state.shard_id)) != ds.handle->id().shard_full() ||
+            state.seq_no != ds.handle->id().id.seqno) {
+            LOG(ERROR) << "Unexpected shard state " << ds.handle->id().to_str();
+            std::_Exit(2);
         }
+        states.push_back(std::move(data));
+    }
+    if (!expected.empty()) {
+        LOG(ERROR) << "Missing shard at " << options_.seqno_ << ": " << expected.begin()->to_str();
+        std::_Exit(2);
+    }
 
-        std::vector<std::vector<block::StdAddress>> per_shard_addresses(shard_entries.size());
+    if (options_.account_addresses_) {
+        std::vector<std::vector<block::StdAddress>> per_shard_addresses(states.size());
         for (const auto &address : *options_.account_addresses_) {
             bool routed = false;
-            for (std::size_t i = 0; i < shard_entries.size(); ++i) {
-                if (ton::shard_contains(shard_entries[i].shard_id, ton::extract_addr_prefix(address.workchain, address.addr))) {
+            for (std::size_t i = 0; i < states.size(); ++i) {
+                if (ton::shard_contains(block.shard_blocks_[i].handle->id().shard_full(), ton::extract_addr_prefix(address.workchain, address.addr))) {
                     per_shard_addresses[i].push_back(address);
                     routed = true;
                     break;
@@ -73,15 +84,15 @@ void SmcScanner::got_block(schema::MasterchainBlockDataState block) {
             }
         }
 
-        for (std::size_t i = 0; i < shard_entries.size(); ++i) {
+        for (std::size_t i = 0; i < states.size(); ++i) {
             if (per_shard_addresses[i].empty()) {
                 continue;
             }
-            std::string actor_name = "ALScanner:" + shard_entries[i].shard_id.to_str();
+            std::string actor_name = "ALScanner:" + block.shard_blocks_[i].handle->id().shard_full().to_str();
             td::actor::create_actor<AccountListShardScanner>(
                 actor_name,
-                shard_entries[i].shard_id,
-                shard_entries[i].data,
+                block.shard_blocks_[i].handle->id().shard_full(),
+                states[i],
                 options_,
                 std::move(per_shard_addresses[i])).release();
         }
@@ -89,23 +100,27 @@ void SmcScanner::got_block(schema::MasterchainBlockDataState block) {
         return;
     }
 
-    for (std::size_t index = 0; index < block.shard_blocks_.size(); ++index) {
-        const auto &shard_ds = block.shard_blocks_[index];
-        auto shard_state_data = std::make_shared<ShardStateData>();
-        shard_state_data->shard_states_ = shard_states;
-        shard_state_data->config_ = config;
-        if (!tlb::unpack_cell(shard_ds.block_state, shard_state_data->sstate_)) {
-            LOG(ERROR) << "Failed to unpack initial shard state for " << shard_ds.handle->id().to_str();
+    std::vector<ScanRanges> ranges;
+    for (const auto& ds : block.shard_blocks_) ranges.emplace_back(ds.handle->id().shard_full());
+    if (options_.full_snapshot()) {
+        try {
+            const auto root = td::base64_encode(reload_context->config_block_id_.root_hash.as_slice());
+            prepare_snapshot(*options_.snapshot_db_, options_.seqno_, root, options_.testnet_, options_.max_data_depth_, ranges);
+        } catch (const std::exception& e) {
+            LOG(ERROR) << "Cannot initialize snapshot: " << e.what();
             std::_Exit(2);
         }
+    }
+    for (std::size_t index = 0; index < block.shard_blocks_.size(); ++index) {
+        const auto &shard_ds = block.shard_blocks_[index];
         std::string actor_name = "SScanner:" + shard_ds.handle->id().shard_full().to_str();
         td::actor::create_actor<ShardStateScanner>(
             actor_name,
             db_scanner_,
             index,
             reload_context,
-            std::move(shard_state_data),
-            options_).release();
+            std::move(states[index]),
+            options_, std::move(ranges[index])).release();
     }
     stop();
 }

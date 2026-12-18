@@ -8,6 +8,12 @@
 
 using InsertData = state::Value;
 
+struct ScanCheckpoint {
+  std::string shard;
+  unsigned range_id;
+  std::size_t accounts;
+};
+
 struct ScannerInsertConfig {
   std::string postgres_connection_string;
   std::uint32_t source_mc_seqno{0};
@@ -20,7 +26,7 @@ struct ScannerInsertConfig {
 class PostgreSQLInserter : public td::actor::Actor {
  public:
   explicit PostgreSQLInserter(ScannerInsertConfig config) : config_(std::move(config)) {}
-  td::actor::Task<td::Unit> insert(std::vector<InsertData> data);
+  td::actor::Task<td::Unit> insert(std::vector<InsertData> data, std::optional<ScanCheckpoint> checkpoint);
 
  private:
   ScannerInsertConfig config_;
@@ -33,9 +39,11 @@ class PostgreSQLInsertManager : public td::actor::Actor {
  public:
   explicit PostgreSQLInsertManager(ScannerInsertConfig config) : config_(std::move(config)) {}
   void insert_data(std::vector<InsertData> data, td::Promise<td::Unit> promise);
+  void insert_range(std::vector<InsertData> data, ScanCheckpoint checkpoint, td::Promise<td::Unit> promise);
 
  private:
-  td::actor::Task<td::Unit> dispatch(std::vector<InsertData> data, td::Promise<td::Unit> promise);
+  td::actor::Task<td::Unit> dispatch(std::vector<InsertData> data, std::optional<ScanCheckpoint> checkpoint,
+                                    td::Promise<td::Unit> promise);
   ScannerInsertConfig config_;
   std::vector<td::actor::ActorOwn<PostgreSQLInserter>> idle_;
 };

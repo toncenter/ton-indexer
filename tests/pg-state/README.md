@@ -76,3 +76,35 @@ CSV validation and unchanged progress. Set `MIGRATE` to override the migrator
 path. The optional `--kvrocks` test requires Docker and `redis-cli`. It starts
 a temporary Kvrocks 2.14 instance on a random loopback port and stops it
 after importing 1,001 test records.
+
+## Full scan and publication
+
+The scanner test builds a masterchain dictionary and two basechain shard
+dictionaries. It runs the production scanner actors over every prefix. The test compares the resulting rows
+with an uninterrupted scan after a parse error and a rejected account write.
+It covers empty ranges and the all-ones address, then verifies that only
+a complete snapshot can publish its height and initial writer epoch.
+
+```bash
+cmake --build build --target test-scanner-snapshot -j3
+ctest --test-dir build/ton-index-worker/ton-smc-scanner --output-on-failure
+```
+
+CTest uses plain domains and 32 ranges on a private PostgreSQL server.
+The pgton run covers all 65,552 ranges at the production prefix width and
+checks the archive block hash and DNS recovery. Use a new prefix on a
+scratch server. The script keeps both fresh databases for inspection.
+
+```bash
+export OUT="$PWD/build/validation14/stage53"
+mkdir -p "$OUT"
+(cd ton-index-go && go build -o "$OUT/" ./cmd/dns-wallet-writers)
+PGPORT=5020 PREFIX=full_test python3 ton-index-worker/ton-smc-scanner/test/full_scan.py
+```
+
+For a node-backed check, follow the [snapshot procedure](../../docs/runbooks/procedures/shard-state-bootstrap.md).
+Interrupt a full run after several ranges commit and check that publication
+fails. Restart at the same height and verify that each shard resumes from
+its own committed ranges. A targeted scan of the committed addresses in
+another database can cross-check those rows independently. Only a full
+run with both scanner flags can initialize the watermark.

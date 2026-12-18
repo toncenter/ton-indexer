@@ -338,6 +338,30 @@ create table dns_wallet_writers
     source_mc_seqno  integer not null
 );
 
+-- A full scanner run registers every expected range before the first write.
+-- NULL accounts means pending. Zero is a committed empty range.
+create table _ton_state_scan_ranges
+(
+    shard    text not null,
+    range_id integer not null check (range_id >= 0),
+    accounts integer check (accounts >= 0),
+    primary key (shard, range_id)
+);
+
+create table _ton_state_snapshot
+(
+    id             integer primary key check (id = 1),
+    mc_seqno       integer not null check (mc_seqno > 0),
+    mc_root_hash   tonhash not null,
+    testnet        boolean not null,
+    max_data_depth integer not null,
+    shard_count    integer not null check (shard_count > 0),
+    range_count    integer not null check (range_count >= shard_count),
+    -- Set by DNS recovery. Publication without history explicitly records 0.
+    dns_from       integer check (dns_from between 0 and mc_seqno),
+    dns_writers    bigint check (dns_writers >= 0)
+);
+
 -- Empty until the snapshot and its dependent data have been verified.
 create table _ton_state_watermark
 (

@@ -79,6 +79,11 @@ func run(ctx context.Context, opt options) error {
 	}
 	defer state.Close(ctx)
 
+	if !opt.dryRun {
+		if err := lockSnapshot(ctx, state, history, opt); err != nil {
+			return err
+		}
+	}
 	roots := mainnetRoots
 	if opt.testnet {
 		roots = testnetRoots
@@ -105,7 +110,7 @@ func run(ctx context.Context, opt options) error {
 	}
 	var applied int64
 	if !opt.dryRun {
-		applied, err = writeAll(ctx, state, writers)
+		applied, err = writeAll(ctx, state, writers, opt.from)
 		if err != nil {
 			return err
 		}

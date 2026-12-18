@@ -161,7 +161,46 @@ func writeJSON(path string, writers []writerPayload) error {
 	return f.Close()
 }
 
-func writeAll(ctx context.Context, conn *pgx.Conn, writers []writerPayload) (int64, error) {
+// Hold the same session lock as the scanner while reading NFT membership.
+// A targeted test database has no snapshot row and cannot publish a watermark.
+func lockSnapshot(ctx context.Context, conn, history *pgx.Conn, opt options) error {
+	var locked bool
+	if err := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock(5525326, 1405)").Scan(&locked); err != nil {
+		return err
+	}
+	if !locked {
+		return fmt.Errorf("another snapshot operation is running")
+	}
+	var ready bool
+	var root *string
+	err := conn.QueryRow(ctx, `
+        SELECT NOT EXISTS (SELECT FROM _ton_state_watermark) AND NOT EXISTS (
+            SELECT FROM _ton_state_snapshot WHERE mc_seqno <> $1 OR testnet <> $2
+              OR range_count <> (SELECT count(accounts) FROM _ton_state_scan_ranges)
+              OR dns_from < $3), (SELECT mc_root_hash::text FROM _ton_state_snapshot)`,
+		opt.seqno, opt.testnet, opt.from).Scan(&ready, &root)
+	if err != nil {
+		return err
+	}
+	if !ready {
+		return fmt.Errorf("expected an unpublished complete snapshot at MC %d with matching network and archive range", opt.seqno)
+	}
+	if root != nil {
+		var matches bool
+		err = history.QueryRow(ctx, `
+            SELECT EXISTS (SELECT FROM blocks WHERE workchain=-1 AND mc_block_seqno=$1
+                AND seqno=$1 AND root_hash=$2::tonhash)`, opt.seqno, *root).Scan(&matches)
+		if err != nil {
+			return err
+		}
+		if !matches {
+			return fmt.Errorf("archive does not match snapshot root at MC %d", opt.seqno)
+		}
+	}
+	return nil
+}
+
+func writeAll(ctx context.Context, conn *pgx.Conn, writers []writerPayload, from int) (int64, error) {
 	var applied int64
 	err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
 		for batch := range slices.Chunk(writers, 1000) {
@@ -182,7 +221,9 @@ func writeAll(ctx context.Context, conn *pgx.Conn, writers []writerPayload) (int
 			}
 			applied += tag.RowsAffected()
 		}
-		return nil
+		// Even zero writers is a valid result for a checked archive.
+		_, err := tx.Exec(ctx, "UPDATE _ton_state_snapshot SET dns_from=$1, dns_writers=$2 WHERE id=1", from, len(writers))
+		return err
 	})
 	return applied, err
 }

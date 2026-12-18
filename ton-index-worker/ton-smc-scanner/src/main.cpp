@@ -9,7 +9,6 @@
 #include "crypto/vm/cp0.h"
 #include "DbScanner.h"
 #include "SmcScanner.h"
-#include "Storage.h"
 
 #include <algorithm>
 #include <atomic>
@@ -214,8 +213,8 @@ int main(int argc, char *argv[]) {
     insert_retry_max_delay = std::chrono::milliseconds(v);
     return td::Status::OK();
   });
-  p.add_option('W', "working-dir", "Path for working directory, for storing checkpoints", [&](td::Slice fname) {
-    options_.working_dir_ = fname.str();
+  p.add_option('W', "working-dir", "Deprecated, checkpoints are stored in PostgreSQL", [](td::Slice) {
+    LOG(WARNING) << "Ignoring --working-dir, full scan checkpoints are stored in PostgreSQL";
   });
   p.add_option('\0', "interfaces", "Detect interfaces", [&] {
     options_.index_interfaces_ = true;
@@ -260,30 +259,9 @@ int main(int argc, char *argv[]) {
     LOG(ERROR) << "Specify --pg";
     return 2;
   }
-  try {
-    auto role = storage::read_role(pg_dsn);
-    if (role != storage::Role::State && role != storage::Role::Standalone) {
-      LOG(ERROR) << "Scanner requires a state or standalone database";
-      return 2;
-    }
-  } catch (const std::exception& e) {
-    LOG(ERROR) << "Cannot validate state database: " << e.what();
-    return 2;
-  }
-
   if (insert_retry_max_delay < insert_retry_initial_delay) {
     LOG(ERROR) << "--insert-retry-max-delay-ms must be greater than or equal to --insert-retry-initial-delay-ms";
     std::exit(2);
-  }
-
-  if (options_.working_dir_.empty()) {
-    LOG(WARNING) << "You did not specify --working-dir option, checkpoints will not be saved and the process will start from scratch in case of crash";
-  } else {
-    auto S = td::mkdir(options_.working_dir_);
-    if (S.is_error()) {
-      LOG(ERROR) << "Failed to create working directory " << options_.working_dir_ << ": " << S.move_as_error();
-      std::exit(2);
-    }
   }
 
   if (!accounts_file.empty()) {
@@ -355,6 +333,17 @@ int main(int argc, char *argv[]) {
     options_.account_addresses_ = std::move(addresses);
   }
 
+  std::unique_ptr<pqxx::connection> snapshot_db;
+  try {
+    snapshot_db = std::make_unique<pqxx::connection>(pg_dsn);
+    lock_scanner(*snapshot_db, options_.full_snapshot());
+  } catch (const std::exception& e) {
+    LOG(ERROR) << "Cannot start scanner: " << e.what();
+    return 2;
+  }
+  options_.snapshot_db_ = snapshot_db.get();
+  options_.testnet_ = is_testnet;
+  options_.max_data_depth_ = max_data_depth;
   NftItemDetectorR::is_testnet = is_testnet;
 
 #if TON_USE_JEMALLOC

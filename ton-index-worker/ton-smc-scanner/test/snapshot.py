@@ -7,6 +7,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ton-index-postgres/test"))
 from pg_connection_actor import fault, temporary_server
+from full_scan import full_scan
 
 
 def exercise(binary, env, psql, order):
@@ -49,6 +50,7 @@ def main():
         return 77
     psql = str(Path(initdb).with_name("psql"))
     with temporary_server(initdb, pg_ctl) as env:
+        full_scan(binary, scanner, migrate, env, psql)
         for role in ("state", "standalone", "cold", "hot"):
             subprocess.run([psql, "-Xq", "-c", "CREATE DATABASE " + role], env=env, check=True)
             db = dict(env, PGDATABASE=role)

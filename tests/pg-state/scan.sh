@@ -34,7 +34,7 @@ if [[ -n $lib ]]; then opts+=(-v "$lib:/usr/lib/x86_64-linux-gnu/libjemalloc.so.
 
 scan() {
   local name=$1 height=$2 size=${3:-3}
-  local args=(--db /tondb --pg "$dsn" --working-dir /work/scan --threads 5 --seqno "$height"
+  local args=(--db /tondb --pg "$dsn" --threads 5 --seqno "$height"
     --batch-size "$size" --accounts-file /accounts --account-states --interfaces)
   if [[ ${TESTNET:-0} == 1 ]]; then args+=(--testnet); fi
   timeout 180 docker run --rm "${opts[@]}" --entrypoint /bin/scanner "$IMAGE" "${args[@]}" \

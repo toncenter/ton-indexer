@@ -107,8 +107,11 @@ class Test final : public Actor {
 };
 }  // namespace
 
+int full_scan_test(const std::string& mode);
+
 int main(int argc, char** argv) {
   CHECK(argc == 2);
+  if (std::string_view(argv[1]).starts_with("scan-")) return full_scan_test(argv[1]);
   td::actor::Scheduler scheduler({3});
   scheduler.run_in_context([&] { td::actor::create_actor<Test>("SnapshotTest", argv[1]).release(); });
   scheduler.run();
