@@ -64,18 +64,18 @@ func (p *actionsQueryParts) applyCursor(c actionsCursor) {
 		c.End, base64.StdEncoding.EncodeToString(c.ActionId[:])))
 }
 
-// narrowWindow bounds the router window by the cursor so pages past the split go straight to cold.
+// Only the upper bound can rule out hot. An ascending cursor crossing
+// the split must still see rows from cold when its frontier is ahead.
 func (c actionsCursor) narrowWindow(w *routeWindow) {
-	v := uint64(c.TraceEnd)
-	start, end := &w.startLt, &w.endLt
-	if c.Utime {
-		start, end = &w.startUtime, &w.endUtime
+	if !c.Desc {
+		return
 	}
-	if c.Desc {
-		if *end == nil || v < **end {
-			*end = &v
-		}
-	} else if *start == nil || v > **start {
-		*start = &v
+	end := &w.endLt
+	if c.Utime {
+		end = &w.endUtime
+	}
+	v := uint64(c.TraceEnd)
+	if *end == nil || v < **end {
+		*end = &v
 	}
 }

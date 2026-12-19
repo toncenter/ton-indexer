@@ -242,12 +242,6 @@ type RawAction struct {
 
 	AncestorType []string
 	Accounts     []AccountAddress
-
-	// Set on a row read from the per-type columns instead of the payload.
-	Legacy bool `json:"-"`
-	// JvaultClaimUnpairedJettons keeps the claimed jetton addresses of a claim whose
-	// amounts could not be paired with them.
-	JvaultClaimUnpairedJettons []AccountAddress `json:"-"`
 } // @name RawAction
 
 type RawActionJettonSwapPeerSwap struct {

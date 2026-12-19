@@ -38,3 +38,15 @@ after committing 102, then runs the tracker again without another block.
 It also checks grouped messages spanning two heights, empty cells, nullable
 states, large fees, hot partition removal, archive fallback at a different
 frontier, and rejection of incompatible database roles.
+
+The trace starting in block 101 finishes in 103. Its actions and account
+links become visible together at the trace's end height, even when an action
+ended earlier. The test covers a block with no actions, a trace above the
+transaction limit, message counts including external logs, and an invalid
+action payload. It checks both directions of cursor pagination when cold
+is ahead of hot.
+
+If hot has lost the beginning of a trace to rotation, the API retries the
+whole page in the archive when it needs the missing transactions. With only
+hot and state, the trace has `is_incomplete=true` and contains the retained
+transactions. Its counters still describe the complete trace.

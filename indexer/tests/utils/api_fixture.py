@@ -328,8 +328,8 @@ def resolve_trace(client: ApiClient, input_hash: str) -> dict:
     header["external_hash"] = normalize_hash(header["external_hash"]) if header["external_hash"] else None
     for key in ("mc_seqno_start", "mc_seqno_end", "start_lt", "start_utime", "end_lt", "end_utime"):
         header[key] = int(header[key])
-    header.update(state="complete", pending_edges_=0, edges_=max(0, len(records) - 1),
-                  nodes_=len(records), classification_state="unclassified")
+    info = source["trace_info"]
+    header.update(msg_count=info["messages"], tx_count=info["transactions"])
     return {"trace": header, "transactions": records}
 
 

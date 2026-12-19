@@ -32,34 +32,6 @@ func RegisterTONTypes(ctx context.Context, conn *pgx.Conn) error {
 	return rowdata.RegisterTONTypes(ctx, conn)
 }
 
-func afterConnectRegisterTypes(ctx context.Context, conn *pgx.Conn) error {
-	if err := RegisterTONTypes(ctx, conn); err != nil {
-		return err
-	}
-
-	optional_type_names := []string{
-		"peer_swap_details",
-		"liquidity_vault_excess_details",
-		"_peer_swap_details",
-		"_liquidity_vault_excess_details",
-	}
-	for _, type_name := range optional_type_names {
-		var regtype *string
-		if err := conn.QueryRow(ctx, "select to_regtype($1)::text", type_name).Scan(&regtype); err != nil {
-			return fmt.Errorf("failed to look up type '%s': %v", type_name, err)
-		}
-		if regtype == nil {
-			continue
-		}
-		data_type, err := conn.LoadType(ctx, type_name)
-		if err != nil {
-			return fmt.Errorf("failed to load type '%s': %v", type_name, err)
-		}
-		conn.TypeMap().RegisterType(data_type)
-	}
-	return nil
-}
-
 type ServiceVersion struct {
 	Major int32
 	Minor int32
@@ -94,7 +66,7 @@ func makePool(dsn string, maxconns int, minconns int) (*pgxpool.Pool, error) {
 	}
 	config.ConnConfig.RuntimeParams["jit"] = "off"
 	config.HealthCheckPeriod = 60 * time.Second
-	config.AfterConnect = afterConnectRegisterTypes
+	config.AfterConnect = RegisterTONTypes
 	return pgxpool.NewWithConfig(context.Background(), config)
 }
 

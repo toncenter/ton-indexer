@@ -205,18 +205,15 @@ func strString(s *string) string {
 	return *s
 }
 
-// TestLegacyRowSelectors pins the nine details fields whose source column depends on the
-// Legacy flag. Each case fills every candidate column with a distinct value.
-func TestLegacyRowSelectors(t *testing.T) {
+func TestActionPayloadFields(t *testing.T) {
 	saved := parse.MarketplaceCache
-	parse.MarketplaceCache = map[string]string{string(rowDestSecondary): "legacy-mp", string(payloadMarketplace): "payload-mp"}
+	parse.MarketplaceCache = map[string]string{string(rowDestSecondary): "other-mp", string(payloadMarketplace): "payload-mp"}
 	t.Cleanup(func() { parse.MarketplaceCache = saved })
 
 	for _, tc := range []struct {
 		name        string
 		raw         models.RawAction
 		pick        func(details any) string
-		wantLegacy  string
 		wantPayload string
 	}{
 		{
@@ -227,7 +224,6 @@ func TestLegacyRowSelectors(t *testing.T) {
 				details := d.(*models.ActionDetailsNftPutOnSale)
 				return addrString(details.MarketplaceAddress) + " " + strString(details.Marketplace)
 			},
-			wantLegacy:  string(rowDestSecondary) + " payload-mp",
 			wantPayload: string(payloadMarketplace) + " payload-mp",
 		},
 		{
@@ -238,7 +234,6 @@ func TestLegacyRowSelectors(t *testing.T) {
 				details := d.(*models.ActionDetailsNftPutOnAuction)
 				return addrString(details.MarketplaceAddress) + " " + strString(details.Marketplace)
 			},
-			wantLegacy:  string(rowDestSecondary) + " legacy-mp",
 			wantPayload: string(payloadMarketplace) + " payload-mp",
 		},
 		{
@@ -248,7 +243,6 @@ func TestLegacyRowSelectors(t *testing.T) {
 			pick: func(d any) string {
 				return addrString(d.(models.ActionDetailsEvaaSupply).SenderJettonWallet)
 			},
-			wantLegacy:  string(rowAsset),
 			wantPayload: string(rowSourceSecondary),
 		},
 		{
@@ -258,7 +252,6 @@ func TestLegacyRowSelectors(t *testing.T) {
 			pick: func(d any) string {
 				return addrString(d.(models.ActionDetailsCoffeeCreatePool).PoolCreatorContract)
 			},
-			wantLegacy:  string(rowAsset),
 			wantPayload: string(rowDestSecondary),
 		},
 		{
@@ -268,7 +261,6 @@ func TestLegacyRowSelectors(t *testing.T) {
 			pick: func(d any) string {
 				return addrString(d.(models.ActionDetailsCoffeeCreatePoolCreator).ProvidedAsset)
 			},
-			wantLegacy:  string(rowAsset),
 			wantPayload: string(rowDestSecondary),
 		},
 		{
@@ -278,7 +270,6 @@ func TestLegacyRowSelectors(t *testing.T) {
 			pick: func(d any) string {
 				return strString(d.(models.ActionDetailsCocoonClientIncreaseStake).NewStake)
 			},
-			wantLegacy:  "20",
 			wantPayload: "10",
 		},
 		{
@@ -288,7 +279,6 @@ func TestLegacyRowSelectors(t *testing.T) {
 			pick: func(d any) string {
 				return strString(d.(models.ActionDetailsCocoonClientWithdraw).WithdrawAmount)
 			},
-			wantLegacy:  "20",
 			wantPayload: "10",
 		},
 		{
@@ -298,7 +288,6 @@ func TestLegacyRowSelectors(t *testing.T) {
 			pick: func(d any) string {
 				return strString(d.(*models.ActionDetailsDkgLogFallback).Timestamp)
 			},
-			wantLegacy:  "111",
 			wantPayload: "222",
 		},
 		{
@@ -308,39 +297,18 @@ func TestLegacyRowSelectors(t *testing.T) {
 			pick: func(d any) string {
 				return strString(d.(models.ActionDetailsChangeWalletKey).NewPublicKey)
 			},
-			wantLegacy:  "old-key",
 			wantPayload: "new-key",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, legacy := range []bool{true, false} {
-				raw := tc.raw
-				raw.Legacy = legacy
-				action, err := parse.ParseRawAction(&raw)
-				if err != nil {
-					t.Fatalf("ParseRawAction: %v", err)
-				}
-				want := tc.wantPayload
-				if legacy {
-					want = tc.wantLegacy
-				}
-				if got := tc.pick(action.Details); got != want {
-					t.Errorf("Legacy=%v: got %q, want %q", legacy, got, want)
-				}
+			action, err := parse.ParseRawAction(&tc.raw)
+			if err != nil {
+				t.Fatalf("ParseRawAction: %v", err)
+			}
+			if got := tc.pick(action.Details); got != tc.wantPayload {
+				t.Errorf("got %q, want %q", got, tc.wantPayload)
 			}
 		})
-	}
-}
-
-func TestLegacyEvaaSupplySenderCollected(t *testing.T) {
-	raw := &models.RawAction{EvaaSupplySenderJettonWallet: addrPtr(rowAsset)}
-	for _, legacy := range []bool{true, false} {
-		raw.Legacy = legacy
-		collected := map[models.AccountAddress]bool{}
-		parse.CollectAddressesFromAction(&collected, raw)
-		if got := collected[rowAsset]; got != legacy {
-			t.Errorf("Legacy=%v: sender collected = %v", legacy, got)
-		}
 	}
 }
 

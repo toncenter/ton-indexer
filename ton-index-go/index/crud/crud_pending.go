@@ -8,6 +8,7 @@ import (
 
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/parse"
+	"github.com/toncenter/ton-indexer/ton-index-go/index/rowdata"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -211,8 +212,8 @@ func queryCompletedEmulatedTraces(emulatedContext *EmulatedTracesContext,
 		defer cancel_ctx()
 		// Only complete traces are stored. Their actions share the history commit.
 		query := fmt.Sprintf(`SELECT DISTINCT M.msg_hash FROM messages M JOIN traces T ON T.trace_id = M.trace_id
-			WHERE M.msg_hash IN (%s) AND T.mc_seqno_end <=
-			(SELECT finalized_mc_seqno FROM _ton_indexer_progress WHERE id = 1)`,
+			WHERE M.msg_hash IN (%s) AND M.mc_seqno BETWEEN T.mc_seqno_start AND T.mc_seqno_end
+			AND T.mc_seqno_end <= `+rowdata.FinalizedMC,
 			strings.Join(trace_external_hashes, ","))
 		rows, err := conn.Query(ctx, query)
 		if err != nil {
@@ -257,7 +258,7 @@ func QueryPendingTransactionsImpl(emulatedContext *EmulatedTracesContext, conn *
 		}
 		if len(msg_hashes) > 0 {
 			msg_hashes_in := strings.Join(msg_hashes, ",")
-			query := fmt.Sprintf(`select msg_hash from messages where msg_hash in (%s) and direction = 'in'`, msg_hashes_in)
+			query := fmt.Sprintf(`select msg_hash from messages where msg_hash in (%s) and direction = 'in' and mc_seqno <= `+rowdata.FinalizedMC, msg_hashes_in)
 			var present_msg_hashes []string
 			ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
 			defer cancel_ctx()

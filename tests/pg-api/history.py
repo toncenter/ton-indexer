@@ -44,11 +44,11 @@ def database(role):
 
 
 @contextmanager
-def api(pg, state=None, hot=None):
+def api(pg, state=None, hot=None, *, max_trace_txs=4000):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         host = "127.0.0.1:" + str(sock.getsockname()[1])
-    args = [API, "-bind", host, "-pg", pg, "-maxconns", "1"]
+    args = [API, "-bind", host, "-pg", pg, "-maxconns", "1", "-max-trace-txs", str(max_trace_txs)]
     if state:
         args += ["-pg-state", state]
     if hot:
@@ -84,6 +84,8 @@ def state_fixture(db):
 
 def block(db, height, hot):
     h = key(height)
+    start = 101 if height == 103 else height
+    trace = key(start)
     ts = 2**31 + height
     db.execute("""INSERT INTO blocks(workchain,shard,seqno,root_hash,file_hash,mc_block_seqno,global_id,
         version,after_merge,before_split,after_split,want_merge,want_split,key_block,vert_seqno_incr,
@@ -98,7 +100,7 @@ def block(db, height, hot):
         account_state_balance_extra_currencies_after,account_state_status_after,account_state_code_hash_after,descr)
         VALUES (%s,%s,%s,-1,-9223372036854775808,%s,%s,%s,%s,%s,%s,'active','active',1,%s,%s,
         123456789012345678901,'{"1":"2"}','active',%s,'ord')""",
-        (ACCOUNT, h, height, height, height, h, key(height - 1), height - 1, ts, key(1), key(2), key(3)))
+        (ACCOUNT, h, height, height, height, trace, key(height - 1), height - 1, ts, key(1), key(2), key(3)))
     db.execute("""INSERT INTO messages(tx_hash,tx_lt,mc_seqno,msg_hash,direction,destination,created_at,
         import_fee,body_hash,init_state_hash) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
         (h, height, height, key(height + 1000), "out" if height == 103 else "in", ACCOUNT, ts, FEES[height - 100], EMPTY, BODY))
@@ -106,16 +108,32 @@ def block(db, height, hot):
         db.execute("""INSERT INTO messages(tx_hash,tx_lt,mc_seqno,msg_hash,direction,created_lt,
             source,destination,body_hash,init_state_hash,opcode) VALUES (%s,%s,%s,%s,%s,101,%s,%s,%s,%s,0)""",
             (h, height, height, key(900), "out" if height == 101 else "in", ACCOUNT, ACCOUNT, BODY, EMPTY))
-    if height == 103:
-        for action_id in (key(901), key(902)):
-            db.execute("""INSERT INTO actions(trace_id,action_id,start_lt,end_lt,start_utime,end_utime,
-                trace_end_lt,trace_end_utime,trace_mc_seqno_end,tx_hashes,type,payload)
-                VALUES (%s,%s,103,103,%s,%s,103,%s,103,ARRAY[%s]::tonhash[],'ton_transfer',decode('0180','hex'))""",
-                (h, action_id, ts, ts, ts, h))
+    if height == 104:
+        for n in (903, 904):
+            db.execute("""INSERT INTO messages(tx_hash,tx_lt,mc_seqno,msg_hash,direction,source,body_hash)
+                VALUES (%s,104,104,%s,'out',%s,%s)""", (h, key(n), ACCOUNT, EMPTY))
+    db.execute("UPDATE messages SET trace_id=%s WHERE mc_seqno=%s", (trace, height))
     if hot:
         db.execute("INSERT INTO message_contents_hot VALUES (%s,%s,%s)", (height, BODY, BOC))
+    if height == 101:
+        return  # The trace starting in 101 completes in 103.
+    db.execute("""INSERT INTO traces(trace_id,mc_seqno_start,mc_seqno_end,start_lt,start_utime,
+        end_lt,end_utime,tx_count,msg_count) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        (trace, start, height, start, 2**31 + start, height, ts,
+         2 if height == 103 else 1, 3 if height in (103, 104) else 1))
     if height == 104:
-        db.execute("INSERT INTO traces(trace_id,mc_seqno_start,mc_seqno_end) VALUES (%s,104,104)", (h,))
+        return  # Classified block without actions.
+    for n in ((901, 902) if height == 103 else (height + 100,)):
+        # The first action ends before the trace. Both actions are published in 103.
+        end = start if n == 901 else height
+        hashes = [trace, h] if n == 901 else [h]
+        db.execute("""INSERT INTO actions(trace_id,action_id,start_lt,end_lt,start_utime,end_utime,
+            trace_end_lt,trace_end_utime,mc_seqno_end,trace_mc_seqno_end,tx_hashes,source,type,payload)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::text[]::tonhash[],%s,'ton_transfer',decode('0180','hex'))""",
+            (trace, key(n), start, end, 2**31 + start, 2**31 + end, height, ts, end, height, hashes, ACCOUNT))
+        db.execute("""INSERT INTO action_accounts(action_id,trace_id,account,trace_end_lt,action_end_lt,
+            trace_end_utime,trace_mc_seqno_end,action_end_utime) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
+            (key(n), trace, ACCOUNT, height, end, ts, height, 2**31 + end))
 
 
 def track(db, expected):
@@ -133,6 +151,18 @@ def check_gap(get):
     get("transactionsByMasterchainBlock", seqno=103, status=404)
     get("adjacentTransactions", hash=key(101), status=404)
     get("balanceChanges", trace_id=key(104), status=404)
+    get("balanceChanges", action_id=key(901), status=404)
+    for endpoint in ("traces", "actions"):
+        get(endpoint, mc_seqno=103, status=404)
+        for filters in (dict(trace_id=key(101)), dict(tx_hash=key(101)), dict(msg_hash=key(900))):
+            assert get(endpoint, **filters)[endpoint] == []
+        for filters in ({}, dict(account=ACCOUNT)):
+            row, = get(endpoint, limit=1, **filters)[endpoint]
+            assert row["trace_id"] == key(100)
+        assert get(endpoint, limit=1, offset=1)[endpoint] == []
+    assert get("actions", action_id=key(901), include_accounts=True, include_transactions=True)["actions"] == []
+    assert get("actions", mc_seqno=101)["actions"] == []
+    assert get("events", trace_id=key(101))["events"] == []
     assert not get("transactions", hash=key(103))["transactions"]
     assert not get("messages", msg_hash=key(1104))["messages"]
     assert len(get("messages", sort="desc", limit=2)["messages"]) == 2
@@ -182,18 +212,50 @@ def check_complete(get):
     adjacent, = get("adjacentTransactions", hash=key(101))["transactions"]
     assert adjacent["hash"] == key(103)
     check_comment(adjacent["in_msg"])
-    actions = get("actions", trace_id=key(103), include_transactions=True)["actions"]
-    assert len(actions) == 2
-    for action in actions:
-        tx, = action["transactions_full"]
-        assert tx["hash"] == key(103)
-        check_comment(tx["in_msg"])
     get("balanceChanges", trace_id=key(104))
+    check_traces_and_actions(get)
+
+
+def check_traces_and_actions(get):
+    trace, = get("traces", mc_seqno=104, include_actions=True)["traces"]
+    assert trace["actions"] == [] and trace["trace_info"]["messages"] == 3
+    assert trace["trace_info"]["transactions"] == 1
+    assert get("actions", mc_seqno=104)["actions"] == []
+    assert get("actions", mc_seqno=101)["actions"] == []
+    assert [t["mc_seqno_end"] for t in get("traces", limit=4)["traces"]] == ["104", "103", "102", "100"]
+    for filters in (dict(trace_id=key(101)), dict(tx_hash=key(101)), dict(msg_hash=key(900)), dict(mc_seqno=103)):
+        page = get("traces", include_actions=True, **filters)
+        trace, = page["traces"]
+        assert ACCOUNT in page["address_book"]
+        assert trace["trace_info"] == dict(trace_state="complete", messages=3, transactions=2,
+                                            pending_messages=0, classification_state="unclassified")
+        assert trace["transactions_order"] == [key(101), key(103)] and not trace["is_incomplete"]
+        assert trace["trace"]["children"][0]["tx_hash"] == key(103)
+        check_comment(trace["transactions"][key(103)]["in_msg"])
+        assert [a["action_id"] for a in trace["actions"]] == [key(901), key(902)]
+    event, = get("events", trace_id=key(101))["events"]
+    assert event["actions"] == trace["actions"]
+    for filters in (dict(trace_id=key(101)), dict(mc_seqno=103), dict(msg_hash=key(900))):
+        page = get("actions", include_transactions=True, include_accounts=True, **filters)
+        assert ACCOUNT in page["address_book"]
+        assert [a["action_id"] for a in page["actions"]] == [key(902), key(901)]
+        for action in page["actions"]:
+            assert action["accounts"] == [ACCOUNT]
+            assert [t["hash"] for t in action["transactions_full"]] == action["transactions"]
+            check_comment(action["transactions_full"][-1]["in_msg"])
+    assert [a["action_id"] for a in get("actions", tx_hash=key(101))["actions"]] == [key(901)]
+    assert [a["action_id"] for a in get("actions", start_utime=2**31 + 103)["actions"]] == [key(902), key(901)]
+    first = get("actions", limit=2, account=ACCOUNT)
+    second = get("actions", limit=2, account=ACCOUNT, cursor=first["next_cursor"])
+    assert [a["action_id"] for a in first["actions"] + second["actions"]] == [key(n) for n in (902, 901, 202, 200)]
+    assert second["actions"] == get("actions", limit=2, account=ACCOUNT, offset=2)["actions"]
+    assert get("actions", account=ACCOUNT, initiated_by_account=False)["actions"] == []
 
 
 def exercise(role, db, dsn, state):
     hot = role == "hot"
-    partitions = ("blocks", "shard_state", "transactions", "messages", "message_contents_hot")
+    partitions = ("blocks", "shard_state", "transactions", "messages", "message_contents_hot",
+                  "traces", "actions", "action_accounts")
     if hot:
         for table in partitions:
             db.execute(f"CREATE TABLE {table}_old PARTITION OF {table} FOR VALUES FROM (100) TO (102)")
@@ -206,19 +268,33 @@ def exercise(role, db, dsn, state):
         block(db, n, hot)
     with api(dsn, state) as get:
         get("masterchainInfo", status=404)
-        assert not get("transactions")["transactions"]
+        for endpoint in ("transactions", "traces", "actions"):
+            assert get(endpoint)[endpoint] == []
         db.execute("INSERT INTO _ton_indexer_progress(id,finalized_mc_seqno) VALUES (1,99)")
         with psycopg.connect(dsn) as delayed:
             block(delayed, 102, hot)
             for n in (103, 104):
                 block(db, n, hot)
             assert db.execute("SELECT array_agg(seqno ORDER BY seqno) FROM blocks").fetchone()[0] == [100, 101, 103, 104]
+            for table, col in (("traces", "mc_seqno_end"), ("actions", "trace_mc_seqno_end"),
+                               ("action_accounts", "trace_mc_seqno_end")):
+                assert db.execute(f"SELECT count(*) FROM {table} WHERE {col}=103").fetchone()[0]
             track(db, 101)
             check_gap(get)
         # Publication by ProgressTracker is asynchronous after the missing COMMIT.
         check_gap(get)
         track(db, 104)
         check_complete(get)
+        if role == "standalone":
+            with api(dsn, max_trace_txs=1) as capped:
+                trace, = capped("traces", trace_id=key(101))["traces"]
+                assert trace["is_incomplete"] and "transactions" not in trace
+                assert (trace["trace_info"]["transactions"], trace["trace_info"]["messages"]) == (2, 3)
+            # A damaged payload only removes that action, including in nested responses.
+            db.execute("UPDATE actions SET payload=decode('ff','hex') WHERE action_id=%s", (key(901),))
+            good, = get("actions", trace_id=key(101))["actions"]
+            trace, = get("traces", trace_id=key(101), include_actions=True)["traces"]
+            assert good["action_id"] == key(902) and trace["actions"] == [good]
         if hot:
             db.execute("ALTER TABLE unpublished RENAME TO _ton_hot_cold_split")
             db.execute("INSERT INTO _ton_hot_cold_split VALUES (1,102,102,%s)", (2**31 + 102,))
@@ -228,6 +304,14 @@ def exercise(role, db, dsn, state):
             assert not get("transactions", hash=key(100))["transactions"]
             pair, = get("messages", msg_hash=key(900))["messages"]
             assert pair["message_content"]["body"] == BOC and not pair.get("out_msg_tx_hash")
+            for endpoint in ("traces", "actions"):
+                assert get(endpoint, trace_id=key(100))[endpoint] == []
+            trace, = get("traces", trace_id=key(101))["traces"]
+            assert trace["is_incomplete"] and trace["transactions_order"] == [key(103)]
+            check_comment(trace["transactions"][key(103)]["in_msg"])
+            action, = get("actions", action_id=key(902), include_accounts=True, include_transactions=True)["actions"]
+            assert action["accounts"] == [ACCOUNT]
+            check_comment(action["transactions_full"][0]["in_msg"])
     print(role, "OK", flush=True)
 
 
@@ -253,8 +337,34 @@ def main():
             check_comment(page[0]["out_msgs"][0])
             older, = get("messages", msg_hash=key(1100))["messages"]
             assert older["init_state"]["body"] == BOC
+            for endpoint in ("traces", "actions"):
+                row, = get(endpoint, limit=5)[endpoint]
+                assert row["trace_id"] == key(100)
+            assert get("traces", trace_id=key(101))["traces"] == []
+            assert get("actions", action_id=key(901), include_transactions=True)["actions"] == []
+            mixed = get("actions", action_id=[key(902), key(200)], include_accounts=True, include_transactions=True)
+            assert [a["action_id"] for a in mixed["actions"]] == [key(902), key(200)]
+            for a in mixed["actions"]:
+                assert a["accounts"] == [ACCOUNT] and len(a["transactions_full"]) == 1
             track(cold, 104)
             check_complete(get)
+            # Cold can also be ahead. An explicit block stays on its assigned
+            # source, while mixed ID pages retain the order of the SQL cursor.
+            hot.execute("UPDATE _ton_indexer_progress SET finalized_mc_seqno=102")
+            for endpoint in ("traces", "actions"):
+                get(endpoint, mc_seqno=103, status=404)
+            traces = get("traces", trace_id=[key(102), key(104)])["traces"]
+            assert [t["trace_id"] for t in traces] == [key(104), key(102)]
+            for sort, ids in (("desc", [902, 202]), ("asc", [202, 902])):
+                params = dict(action_id=[key(202), key(902)], sort=sort, include_accounts=True,
+                              include_transactions=True, limit=1)
+                first = get("actions", **params)
+                second = get("actions", cursor=first["next_cursor"], **params)
+                rows = first["actions"] + second["actions"]
+                assert [a["action_id"] for a in rows] == [key(n) for n in ids]
+                for a in rows:
+                    assert a["accounts"] == [ACCOUNT] and len(a["transactions_full"]) == 1
+            track(hot, 104)
         print("hot + cold + state OK")
         for args in [
             ["-pg", state_dsn],

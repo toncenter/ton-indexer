@@ -1,13 +1,12 @@
 package crud
 
 import (
-	"context"
 	"fmt"
-	"log"
 	"strings"
 
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/parse"
+	"github.com/toncenter/ton-indexer/ton-index-go/index/rowdata"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -69,71 +68,67 @@ func (db *DbClient) QueryActionsV2(
 		cur.narrowWindow(&w)
 	}
 
-	fc, release, err := db.acquireFedForRequest(settings)
+	fc, release, err := db.historySnapshot(settings)
 	if err != nil {
 		return nil, nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
 	defer release()
 
-	fetch := func(query string, conn *pgxpool.Conn) ([]models.RawAction, error) {
-		if settings.DebugRequest {
-			log.Println("Debug query:", query, "Args:", parts.args)
-		}
-		return queryRawActionsImplV2(query, parts.args, conn, settings)
+	page := tracePageRequest{window: w, seqno: req.McSeqno, offset: offset, limit: int(limit), byID: actionsHasIdFilter(req)}
+	fetch := func(conn *pgxpool.Conn, offset, limit int) ([]models.RawAction, error) {
+		query := buildActionsOffsetQueryV2(parts, offset, limit)
+		return queryRawActionsImpl(query, conn, settings, parts.args...)
 	}
 
-	var raw_actions []models.RawAction
-	// Router-served pages enrich from the same DB that served the page.
-	routed := false
-	servedCold := false
-	if req.McSeqno != nil {
-		// a masterchain round's actions live wholly in one partition
-		conn, cerr := fc.connForSeqno(uint64(*req.McSeqno))
-		if cerr != nil {
-			return nil, nil, nil, nil, models.IndexError{Code: 500, Message: cerr.Error()}
+	var raw []models.RawAction
+	var actions []models.Action
+	var addresses map[models.AccountAddress]bool
+	var msgs messageBatch
+	for {
+		rows, sources, err := readTracePage(fc, page, settings, fetch, actionMergeKey, actionOrderKey(w.orderByNow))
+		if err != nil {
+			return nil, nil, nil, nil, err
 		}
-		exists, eerr := queryBlockExists(*req.McSeqno, conn, settings)
-		if eerr != nil {
-			return nil, nil, nil, nil, eerr
-		}
-		if !exists {
-			return nil, nil, nil, nil, models.IndexError{Code: 404, Message: fmt.Sprintf("masterchain block %d not found", *req.McSeqno)}
-		}
-		raw_actions, err = fetch(buildActionsOffsetQueryV2(parts, offset, int(limit)), conn)
-	} else if fc.federated && actionsHasIdFilter(req) && offset+int(limit) <= idMergeMaxRows {
-		if dec, ok := idSingleLeg(w, fc.split, fc.utimeMargin); ok {
-			// Enrichment must follow the DB that served the page (cold on hot-error fallback).
-			routed = true
-			query := buildActionsOffsetQueryV2(parts, offset, int(limit))
-			raw_actions, servedCold, err = routedPage(fc, dec,
-				func(conn *pgxpool.Conn) ([]models.RawAction, error) { return fetch(query, conn) },
-				actionOrderKey(w.orderByNow), int(limit), 0)
+		raw = rows
+		actions = make([]models.Action, len(raw))
+		addresses = make(map[models.AccountAddress]bool)
+		for i := range raw {
+			parse.CollectAddressesFromAction(&addresses, &raw[i])
+			action, err := parse.ParseRawAction(&raw[i])
 			if err != nil {
 				return nil, nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 			}
-		} else {
-			// Mixed results must be enriched from each action's owning partition.
-			query := buildActionsOffsetQueryV2(parts, 0, offset+int(limit))
-			desc := sortOrder == "desc"
-			raw_actions, err = hotThenCold(fc, -1,
-				func(conn *pgxpool.Conn) ([]models.RawAction, error) { return fetch(query, conn) },
-				actionMergeKey, &desc)
-			if err != nil {
-				return nil, nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-			}
-			raw_actions = slicePage(raw_actions, offset, int(limit))
+			actions[i] = *action
 		}
-	} else {
-		routed = true
-		raw_actions, servedCold, err = queryActionsRouted(fc, w, parts, offset, int(limit), fetch)
+		msgs = nil
+		retry := false
+		for conn, idxs := range sources {
+			if req.IncludeAccounts != nil && *req.IncludeAccounts {
+				if err := queryActionsAccountsImpl(actions, idxs, conn, settings); err != nil {
+					return nil, nil, nil, nil, err
+				}
+			}
+			if req.IncludeTransactions != nil && *req.IncludeTransactions {
+				missing, err := attachActionTransactions(fc, conn, actions, idxs, settings, &msgs)
+				if err != nil {
+					return nil, nil, nil, nil, err
+				}
+				if missing && conn == fc.hotConn {
+					retry = true
+					break
+				}
+			}
+		}
+		if !retry {
+			break
+		}
+		page.archiveOnly = true
 	}
-	if err != nil {
-		return nil, nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-	}
+	release()
 
 	var nextCursor *string
-	if n := len(raw_actions); n > 0 && n == int(limit) {
-		cur, cerr := actionsCursorAfter(&raw_actions[n-1], w.orderByNow, w.sortDesc)
+	if n := len(raw); n > 0 && n == int(limit) {
+		cur, cerr := actionsCursorAfter(&raw[n-1], w.orderByNow, w.sortDesc)
 		var token string
 		if cerr == nil {
 			token, cerr = cur.encode()
@@ -144,119 +139,9 @@ func (db *DbClient) QueryActionsV2(
 		nextCursor = &token
 	}
 
-	actions := []models.Action{}
-	book := models.AddressBook{}
-	metadata := models.Metadata{}
-	addr_map := map[models.AccountAddress]bool{}
-	for idx := range raw_actions {
-		parse.CollectAddressesFromAction(&addr_map, &raw_actions[idx])
-		action, perr := parse.ParseRawAction(&raw_actions[idx])
-		if perr != nil {
-			return nil, nil, nil, nil, models.IndexError{Code: 500, Message: perr.Error()}
-		}
-		actions = append(actions, *action)
-	}
-	if req.IncludeAccounts != nil && *req.IncludeAccounts {
-		var eerr error
-		if routed {
-			eerr = enrichActionsAccountsRouted(fc, actions, servedCold, settings)
-		} else {
-			eerr = enrichActionsAccounts(fc, actions, settings)
-		}
-		if eerr != nil {
-			return nil, nil, nil, nil, models.IndexError{Code: 500, Message: eerr.Error()}
-		}
-	}
-	var txs []models.Transaction
-	if req.IncludeTransactions != nil && *req.IncludeTransactions {
-		txs, err = attachActionTransactions(fc, actions, settings)
-		if err != nil {
-			return nil, nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-	}
-	if len(addr_map) > 0 {
-		addr_list := []models.AccountAddress{}
-		for k := range addr_map {
-			addr_list = append(addr_list, k)
-		}
-		if db.Kvrocks != nil {
-			release()
-			book, metadata, err = db.queryKvrocksEnrichment(addr_list, settings)
-			if err != nil {
-				return nil, nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-			}
-		} else if !settings.NoAddressBook || !settings.NoMetadata {
-			coldConn, cerr := fc.cold()
-			if cerr != nil {
-				return nil, nil, nil, nil, models.IndexError{Code: 500, Message: cerr.Error()}
-			}
-			if !settings.NoAddressBook {
-				book, err = QueryAddressBookImpl(addr_list, coldConn, settings)
-				if err != nil {
-					return nil, nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-				}
-			}
-			if !settings.NoMetadata {
-				metadata, err = QueryMetadataImpl(addr_list, coldConn, settings)
-				if err != nil {
-					return nil, nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-				}
-			}
-		}
-	}
-	release()
-	markTransactionMessages(txs)
-	return actions, book, metadata, nextCursor, nil
-}
-
-// enrichActionsAccounts batches account enrichment by the action's owning DB.
-func enrichActionsAccounts(fc *fedConns, actions []models.Action, settings models.RequestSettings) error {
-	if len(actions) == 0 {
-		return nil
-	}
-	hotIdx, coldIdx := []int{}, []int{}
-	for i := range actions {
-		if fc.coldForSeqno(uint64(actions[i].TraceMcSeqnoEnd)) {
-			coldIdx = append(coldIdx, i)
-		} else {
-			hotIdx = append(hotIdx, i)
-		}
-	}
-	if len(hotIdx) > 0 {
-		conn, err := fc.hot()
-		if err != nil {
-			return err
-		}
-		if err := queryActionsAccountsImpl(actions, hotIdx, conn, settings); err != nil {
-			return err
-		}
-	}
-	if len(coldIdx) > 0 {
-		conn, err := fc.cold()
-		if err != nil {
-			return err
-		}
-		if err := queryActionsAccountsImpl(actions, coldIdx, conn, settings); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// enrichActionsAccountsRouted uses the one DB that served the routed page.
-func enrichActionsAccountsRouted(fc *fedConns, actions []models.Action, servedCold bool, settings models.RequestSettings) error {
-	if len(actions) == 0 {
-		return nil
-	}
-	idxs := make([]int, len(actions))
-	for i := range actions {
-		idxs[i] = i
-	}
-	conn, err := fc.conn(servedCold)
-	if err != nil {
-		return err
-	}
-	return queryActionsAccountsImpl(actions, idxs, conn, settings)
+	msgs.mark()
+	book, metadata, err := db.enrichHistoryPage(addresses, settings)
+	return actions, book, metadata, nextCursor, err
 }
 
 func actionsHasIdFilter(req models.ActionRequest) bool {
@@ -267,14 +152,18 @@ func actionsHasIdFilter(req models.ActionRequest) bool {
 type actionKey struct {
 	traceId  models.HashType
 	actionId models.HashType
+	seqnoEnd int32
 }
 
-func actionMergeKey(a *models.RawAction) actionKey {
-	var tid models.HashType
-	if a.TraceId != nil {
-		tid = *a.TraceId
+func actionMergeKey(a *models.RawAction, byTime bool) (tracePageKey, error) {
+	cursor, err := actionsCursorAfter(a, byTime, false)
+	if err != nil {
+		return tracePageKey{}, err
 	}
-	return actionKey{tid, a.ActionId}
+	return tracePageKey{
+		traceRowID: traceRowID{traceID: string(cursor.TraceId[:]), actionID: string(cursor.ActionId[:]), height: a.TraceMcSeqnoEnd},
+		traceEnd:   uint64(cursor.TraceEnd), actionEnd: uint64(cursor.End),
+	}, nil
 }
 
 // actionOrderKey returns the row's router sort key; action keys are non-null.
@@ -291,59 +180,19 @@ func actionOrderKey(orderByNow bool) func(*models.RawAction) *uint64 {
 	}
 }
 
-// queryActionsRouted returns one router-served page plus the side it came from.
-func queryActionsRouted(
-	fc *fedConns,
-	w routeWindow,
-	parts actionsQueryParts,
-	offset, limit int,
-	fetch func(query string, conn *pgxpool.Conn) ([]models.RawAction, error),
-) ([]models.RawAction, bool, error) {
-	query := buildActionsOffsetQueryV2(parts, offset, limit)
-
-	// Match the sort axis selected by actionsQueryPartsV2.
-	orderByNow := w.orderByNow
-
-	// Single pool: read cold directly, no classification.
-	dec := routeCold
-	var floor uint64
-	if fc.federated {
-		dec = classifyRoute(w, fc.split, fc.utimeMargin)
-
-		// Verify against the same floor classifyRoute used.
-		floor = fc.split.Lt
-		if orderByNow {
-			floor = fc.split.Utime + fc.utimeMargin
-		}
-	}
-
-	return routedPage(fc, dec,
-		func(conn *pgxpool.Conn) ([]models.RawAction, error) { return fetch(query, conn) },
-		actionOrderKey(orderByNow), limit, floor)
-}
-
 func actionsQueryPartsV2(req models.ActionRequest, sort_order string) actionsQueryParts {
 	utime_req := req.GetUtimeParams()
 	lt_req := req.GetLtParams()
 
-	clmn_query_default := `A.trace_id, A.action_id, A.start_lt, A.end_lt, A.start_utime, A.end_utime, 
-		A.trace_end_lt, A.trace_end_utime, A.trace_mc_seqno_end, A.source, A.source_secondary,
-		A.destination, A.destination_secondary, A.asset, A.asset_secondary, A.asset2, A.asset2_secondary, A.opcode, A.tx_hashes,
-		A.type, A.payload, A.value, A.amount, A.success, 2 as finality,
-		A.trace_external_hash, A.trace_external_hash_norm, A.value_extra_currencies,
-		A.ancestor_type, ARRAY[]::text[]`
-	clmn_query := clmn_query_default
+	clmn_query := actionColumns
 	from_query := `actions as A`
-	filter_list := []string{}
+	filter_list := []string{"A.trace_mc_seqno_end <= " + rowdata.FinalizedMC}
 	orderby_query := ``
 	var order_cols []string
 	args := []any{req.SupportedActionTypes}
 	// time
 	order_by_now := false
-	join_accounts := false
-	if v := req.AccountAddress; v != nil && len(*v) > 0 {
-		join_accounts = true
-	}
+	join_accounts := req.AccountAddress != nil && len(*req.AccountAddress) > 0
 	if v := utime_req.StartUtime; v != nil {
 		field := "A.trace_end_utime"
 		if join_accounts {
@@ -376,9 +225,9 @@ func actionsQueryPartsV2(req models.ActionRequest, sort_order string) actionsQue
 	}
 	if v := req.AccountAddress; join_accounts && v != nil {
 		filter_str := fmt.Sprintf("AA.account = '%s'::tonaddr", v.FilterString())
-		filter_list = append(filter_list, filter_str)
+		filter_list = append(filter_list, filter_str, "AA.trace_mc_seqno_end <= "+rowdata.FinalizedMC)
 		if v := req.InitiatedByAccount; v != nil {
-			exists_clause := `exists (select 1 from transactions as root where root.hash = AA.trace_id and root.account = AA.account)`
+			exists_clause := `exists (select 1 from transactions as root where root.hash = AA.trace_id and root.mc_block_seqno <= AA.trace_mc_seqno_end and root.account = AA.account)`
 			if !*v {
 				exists_clause = "not " + exists_clause
 			}
@@ -399,34 +248,34 @@ func actionsQueryPartsV2(req models.ActionRequest, sort_order string) actionsQue
 				limit 1
 			) as A on true`
 		if order_by_now {
-			clmn_query = `distinct on (AA.account, AA.trace_end_utime, AA.trace_id, AA.action_end_utime, AA.action_id) ` + clmn_query_default
+			clmn_query = `distinct on (AA.account, AA.trace_end_utime, AA.trace_id, AA.action_end_utime, AA.action_id) ` + actionColumns
 		} else {
-			clmn_query = `distinct on (AA.account, AA.trace_end_lt, AA.trace_id, AA.action_end_lt, AA.action_id) ` + clmn_query_default
+			clmn_query = `distinct on (AA.account, AA.trace_end_lt, AA.trace_id, AA.action_end_lt, AA.action_id) ` + actionColumns
 		}
 	}
 	if v := req.TransactionHash; v != nil {
 		filter_str := filterByArray("T.hash", v)
 		if len(filter_str) > 0 {
 			filter_list = append(filter_list, filter_str)
-			from_query += ` join transactions as T on A.trace_id = T.trace_id and A.tx_hashes @> array[T.hash::tonhash]`
+			from_query += ` join transactions as T on A.trace_id = T.trace_id and T.mc_block_seqno <= A.trace_mc_seqno_end and A.tx_hashes @> array[T.hash::tonhash]`
 		}
 		if len(filter_str) > 0 && !join_accounts {
 			if order_by_now {
-				clmn_query = `distinct on (A.trace_end_utime, A.trace_id, A.end_utime, A.action_id) ` + clmn_query_default
+				clmn_query = `distinct on (A.trace_end_utime, A.trace_id, A.end_utime, A.action_id) ` + actionColumns
 			} else {
-				clmn_query = `distinct on (A.trace_end_lt, A.trace_id, A.end_lt, A.action_id) ` + clmn_query_default
+				clmn_query = `distinct on (A.trace_end_lt, A.trace_id, A.end_lt, A.action_id) ` + actionColumns
 			}
 		}
 	}
 	if v := req.MessageHash; len(v) > 0 {
 		filter_str := fmt.Sprintf("(%s or %s)", filterByArray("M.msg_hash", v), filterByArray("M.msg_hash_norm", v))
 		filter_list = append(filter_list, filter_str)
-		from_query += ` join messages as M on A.trace_id = M.trace_id and array[M.tx_hash::tonhash] <@ A.tx_hashes`
+		from_query += ` join messages as M on A.trace_id = M.trace_id and M.mc_seqno <= A.trace_mc_seqno_end and array[M.tx_hash::tonhash] <@ A.tx_hashes`
 		if !join_accounts {
 			if order_by_now {
-				clmn_query = `distinct on (A.trace_end_utime, A.trace_id, A.end_utime, A.action_id) ` + clmn_query_default
+				clmn_query = `distinct on (A.trace_end_utime, A.trace_id, A.end_utime, A.action_id) ` + actionColumns
 			} else {
-				clmn_query = `distinct on (A.trace_end_lt, A.trace_id, A.end_lt, A.action_id) ` + clmn_query_default
+				clmn_query = `distinct on (A.trace_end_lt, A.trace_id, A.end_lt, A.action_id) ` + actionColumns
 			}
 		}
 	}
@@ -453,7 +302,7 @@ func actionsQueryPartsV2(req models.ActionRequest, sort_order string) actionsQue
 			filter_list = append(filter_list, filter_str)
 		}
 	}
-	if strings.Contains(from_query, "action_accounts") {
+	if join_accounts {
 		if order_by_now {
 			orderby_query = fmt.Sprintf(" order by AA.account %s, AA.trace_end_utime %s, AA.trace_id %s, AA.action_end_utime %s, AA.action_id %s",
 				sort_order, sort_order, sort_order, sort_order, sort_order)
@@ -510,89 +359,7 @@ type actionsQueryParts struct {
 }
 
 func buildActionsOffsetQueryV2(p actionsQueryParts, offset, limit int) string {
-	filter_query := ``
-	if len(p.filterList) > 0 {
-		filter_query = ` where ` + strings.Join(p.filterList, " and ")
-	}
+	filter_query := ` where ` + strings.Join(p.filterList, " and ")
 	limit_query := fmt.Sprintf(" limit %d offset %d", max(1, limit), max(0, offset))
 	return `select ` + p.clmnQuery + ` from ` + p.fromQuery + filter_query + p.orderBy + limit_query
-}
-
-func queryRawActionsImplV2(query string, args []any, conn *pgxpool.Conn, settings models.RequestSettings) ([]models.RawAction, error) {
-	ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
-	defer cancel_ctx()
-
-	rows, err := conn.Query(ctx, query, args...)
-	if err != nil {
-		return nil, models.IndexError{Code: 500, Message: err.Error()}
-	}
-	// select {
-	// case <-ctx.Done():
-	// 	return nil, fmt.Errorf("query timeout %v", settings.Timeout)
-	// default:
-	// }
-	defer rows.Close()
-	res, pending, err := scanRawActions(rows)
-	if err != nil {
-		return nil, models.IndexError{Code: 500, Message: err.Error()}
-	}
-	rows.Close()
-	if res, err = resolveLegacyActions(ctx, conn, res, pending); err != nil {
-		return nil, models.IndexError{Code: 500, Message: err.Error()}
-	}
-	return res, nil
-}
-
-func attachActionTransactions(fc *fedConns, actions []models.Action, settings models.RequestSettings) ([]models.Transaction, error) {
-	if len(actions) == 0 {
-		return nil, nil
-	}
-
-	// Collect all unique transaction hashes from all actions
-	txHashSet := make(map[models.HashType]bool)
-	for _, action := range actions {
-		for _, txHash := range action.TxHashes {
-			txHashSet[txHash] = true
-		}
-	}
-
-	if len(txHashSet) == 0 {
-		return nil, nil
-	}
-
-	// Convert set to slice
-	txHashes := make([]models.HashType, 0, len(txHashSet))
-	for hash := range txHashSet {
-		txHashes = append(txHashes, hash)
-	}
-
-	query := visibleTransactions + " and " + filterByArray("T.hash", txHashes)
-
-	// tx hashes across a page of actions can be hot- or cold-only -> consult both
-	txs, err := hotThenCold(fc, len(txHashes),
-		func(conn *pgxpool.Conn) ([]models.Transaction, error) {
-			return fc.transactions(conn, settings, query)
-		},
-		func(t *models.Transaction) models.HashType { return t.Hash },
-		nil)
-	if err != nil {
-		return nil, models.IndexError{Code: 500, Message: err.Error()}
-	}
-	// Create a map of transactions by hash
-	txMap := make(map[models.HashType]*models.Transaction)
-	for i := range txs {
-		txMap[txs[i].Hash] = &txs[i]
-	}
-
-	// Assign transactions to actions
-	for i := range actions {
-		actions[i].Transactions = make([]*models.Transaction, 0, len(actions[i].TxHashes))
-		for _, txHash := range actions[i].TxHashes {
-			if tx, ok := txMap[txHash]; ok {
-				actions[i].Transactions = append(actions[i].Transactions, tx)
-			}
-		}
-	}
-
-	return txs, nil
 }

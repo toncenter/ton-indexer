@@ -14,6 +14,22 @@ def _client(response):
     return api_fixture.ApiClient(api_key="test", opener=lambda request: io.BytesIO(payload))
 
 
+def test_trace_fixture_preserves_external_message_count():
+    tx_hash = "12" * 32
+
+    class Client:
+        def get_v3(self, endpoint, **params):
+            return {"traces": [{
+                "trace_id": tx_hash, "mc_seqno_start": "100", "mc_seqno_end": "100",
+                "start_lt": "10", "end_lt": "10", "start_utime": 42, "end_utime": 42,
+                "trace_info": {"transactions": 1, "messages": 3},
+                "transactions": {tx_hash: {"lt": "10", "mc_block_seqno": 100, "account": "0:" + "0" * 64}},
+            }]}
+
+    header = api_fixture.resolve_trace(Client(), tx_hash)["trace"]
+    assert (header["tx_count"], header["msg_count"]) == (1, 3)
+
+
 def test_get_library_parses_toncenter_v2_library_result():
     response = {
         "@type": "smc.libraryResult",

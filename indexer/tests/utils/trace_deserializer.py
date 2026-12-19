@@ -123,11 +123,9 @@ def deserialize_trace(data: Dict[str, Any]) -> Trace:
         start_utime=data['start_utime'],
         end_lt=data['end_lt'],
         end_utime=data['end_utime'],
-        state=data['state'],
-        pending_edges_=data['pending_edges_'],
-        edges_=data['edges_'],
-        nodes_=data['nodes_'],
-        classification_state=data['classification_state'],
+        # Historical LZ4 fixtures carry the old counter names.
+        msg_count=data.get('msg_count', data.get('edges_')),
+        tx_count=data.get('tx_count', data.get('nodes_')),
     )
 
 

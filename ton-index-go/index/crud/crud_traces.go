@@ -1,7 +1,6 @@
 package crud
 
 import (
-	"context"
 	"fmt"
 	"log"
 	"strings"
@@ -9,20 +8,20 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/parse"
+	"github.com/toncenter/ton-indexer/ton-index-go/index/rowdata"
 )
 
 const tracesColumns = `E.trace_id, E.external_hash, E.mc_seqno_start, E.mc_seqno_end,
 			   E.start_lt, E.start_utime, E.end_lt, E.end_utime,
-			   E.state, E.edges_, E.nodes_, E.pending_edges_, E.classification_state`
+			   E.msg_count, E.tx_count`
 
 // tracesBaseFilters builds the request filters shared by trace queries.
 // Split bounds and limits are added by each query shape.
 func tracesBaseFilters(req models.TracesRequest) []string {
 	utime_req := req.GetUtimeParams()
 	lt_req := req.GetLtParams()
-	filter_list := []string{}
+	filter_list := []string{"E.mc_seqno_end <= " + rowdata.FinalizedMC}
 
-	// time window is a filter only; ordering is always by end_lt
 	if v := utime_req.StartUtime; v != nil {
 		filter_list = append(filter_list, fmt.Sprintf("E.end_utime >= %d", *v))
 	}
@@ -43,7 +42,7 @@ func tracesBaseFilters(req models.TracesRequest) []string {
 			fmt.Sprintf(`EXISTS (
 				SELECT 1
 				FROM transactions AS T
-				WHERE T.trace_id = E.trace_id
+				WHERE T.trace_id = E.trace_id AND T.mc_block_seqno BETWEEN E.mc_seqno_start AND E.mc_seqno_end
 				  AND T.account = '%s'
 			)`, v.FilterString()))
 	}
@@ -55,7 +54,7 @@ func tracesBaseFilters(req models.TracesRequest) []string {
 				fmt.Sprintf(`EXISTS (
 					SELECT 1
 					FROM transactions AS T
-					WHERE T.trace_id = E.trace_id
+					WHERE T.trace_id = E.trace_id AND T.mc_block_seqno BETWEEN E.mc_seqno_start AND E.mc_seqno_end
 					  AND %s
 				)`, cond))
 		}
@@ -71,7 +70,7 @@ func tracesBaseFilters(req models.TracesRequest) []string {
 			fmt.Sprintf(`EXISTS (
 				SELECT 1
 				FROM messages AS M
-				WHERE M.trace_id = E.trace_id
+				WHERE M.trace_id = E.trace_id AND M.mc_seqno BETWEEN E.mc_seqno_start AND E.mc_seqno_end
 				  AND %s
 			)`, cond))
 	}
@@ -84,7 +83,6 @@ func tracesBaseFilters(req models.TracesRequest) []string {
 		}
 	}
 	if v := req.McSeqno; v != nil {
-		filter_list = append(filter_list, `E.state = 'complete'`)
 		filter_list = append(filter_list, fmt.Sprintf("E.mc_seqno_end = %d", *v))
 	}
 	return filter_list
@@ -94,10 +92,7 @@ func tracesBaseFilters(req models.TracesRequest) []string {
 func buildTracesOffsetQuery(req models.TracesRequest, sortOrder string, offset, limit int,
 	orderByNow bool) string {
 
-	filter_query := ``
-	if filter_list := tracesBaseFilters(req); len(filter_list) > 0 {
-		filter_query = ` where ` + strings.Join(filter_list, " and ")
-	}
+	filter_query := ` where ` + strings.Join(tracesBaseFilters(req), " and ")
 	orderby_query := fmt.Sprintf(" order by E.end_lt %s, E.trace_id %s", sortOrder, sortOrder)
 	if orderByNow {
 		orderby_query = fmt.Sprintf(" order by E.end_utime %s, E.trace_id %s", sortOrder, sortOrder)
@@ -108,25 +103,22 @@ func buildTracesOffsetQuery(req models.TracesRequest, sortOrder string, offset, 
 
 func queryTraces(query string, conn *pgxpool.Conn, settings models.RequestSettings) ([]models.Trace, error) {
 	traces := []models.Trace{}
-	ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
-	defer cancel_ctx()
+	ctx, cancel := requestContext(settings)
+	defer cancel()
 	rows, err := conn.Query(ctx, query)
 	if err != nil {
 		return nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
 	defer rows.Close()
 	for rows.Next() {
-		if loc, err := parse.ScanTrace(rows); err == nil {
-			loc.Transactions = make(map[models.HashType]*models.Transaction)
-			traces = append(traces, *loc)
-		} else {
-			return nil, models.IndexError{Code: 500, Message: err.Error()}
+		trace, err := parse.ScanTrace(rows)
+		if err != nil {
+			return nil, err
 		}
+		trace.Transactions = make(map[models.HashType]*models.Transaction)
+		traces = append(traces, *trace)
 	}
-	if rows.Err() != nil {
-		return nil, models.IndexError{Code: 500, Message: rows.Err().Error()}
-	}
-	return traces, nil
+	return traces, rows.Err()
 }
 
 // Traces prefer the lt axis; utime is used only when no lt bound is present.
@@ -153,189 +145,17 @@ func tracesHasIdFilter(req models.TracesRequest) bool {
 	return len(req.TraceId) > 0 || len(req.TransactionHash) > 0 || len(req.MessageHash) > 0
 }
 
-// Keep separate trace versions; the table key is (trace_id, mc_seqno_end).
-type traceKey struct {
-	id       models.HashType
-	seqnoEnd int32
+func traceMergeKey(t *models.Trace, byTime bool) (tracePageKey, error) {
+	id, err := models.ParseHashBytes(string(*t.TraceId))
+	if err != nil {
+		return tracePageKey{}, err
+	}
+	key := tracePageKey{traceRowID: traceRowID{traceID: string(id), height: t.McSeqnoEnd}}
+	if end := traceOrderKey(byTime)(t); end != nil {
+		key.traceEnd = *end
+	}
+	return key, nil
 }
-
-func traceMergeKey(t *models.Trace) traceKey {
-	var id models.HashType
-	if t.TraceId != nil {
-		id = *t.TraceId
-	}
-	return traceKey{id, t.McSeqnoEnd}
-}
-
-// queryTracesRouted returns one router-served page plus the side it came from.
-func queryTracesRouted(req models.TracesRequest, settings models.RequestSettings,
-	sortOrder string, fc *fedConns, offset, limit int, orderByNow bool) ([]models.Trace, bool, error) {
-	// Check both sides because hot may be ahead of replication while cold retains older partitions.
-	if fc.federated && tracesHasIdFilter(req) && offset+limit <= idMergeMaxRows {
-		w := routeWindow{
-			startLt:    req.StartLt,
-			endLt:      req.EndLt,
-			startUtime: (*uint64)(req.StartUtime),
-			endUtime:   (*uint64)(req.EndUtime),
-			orderByNow: orderByNow,
-			sortDesc:   sortOrder == "desc",
-		}
-		if dec, ok := idSingleLeg(w, fc.split, fc.utimeMargin); ok {
-			query := buildTracesOffsetQuery(req, sortOrder, offset, limit, orderByNow)
-			return routedPage(fc, dec,
-				func(conn *pgxpool.Conn) ([]models.Trace, error) {
-					if settings.DebugRequest {
-						log.Println("Debug router query:", query)
-					}
-					return queryTraces(query, conn, settings)
-				},
-				traceOrderKey(orderByNow), limit, 0)
-		}
-		query := buildTracesOffsetQuery(req, sortOrder, 0, offset+limit, orderByNow)
-		desc := sortOrder == "desc"
-		rows, err := hotThenCold(fc, -1,
-			func(conn *pgxpool.Conn) ([]models.Trace, error) {
-				if settings.DebugRequest {
-					log.Println("Debug id-merge query:", query)
-				}
-				return queryTraces(query, conn, settings)
-			},
-			traceMergeKey, &desc)
-		if err != nil {
-			return nil, false, err
-		}
-		// Mixed results are enriched per row using McSeqnoStart.
-		return slicePage(rows, offset, limit), false, nil
-	}
-
-	query := buildTracesOffsetQuery(req, sortOrder, offset, limit, orderByNow)
-
-	// Single pool: read cold directly, no classification.
-	dec := routeCold
-	var floor uint64
-	if fc.federated {
-		w := routeWindow{
-			startLt:    req.StartLt,
-			endLt:      req.EndLt,
-			startUtime: (*uint64)(req.StartUtime),
-			endUtime:   (*uint64)(req.EndUtime),
-			orderByNow: orderByNow,
-			sortDesc:   sortOrder == "desc",
-		}
-		dec = classifyRoute(w, fc.split, fc.utimeMargin)
-
-		// Verify against the same floor classifyRoute used.
-		floor = fc.split.Lt
-		if orderByNow {
-			floor = fc.split.Utime + fc.utimeMargin
-		}
-	}
-
-	return routedPage(fc, dec,
-		func(conn *pgxpool.Conn) ([]models.Trace, error) {
-			if settings.DebugRequest {
-				log.Println("Debug router query:", query)
-			}
-			return queryTraces(query, conn, settings)
-		},
-		traceOrderKey(orderByNow), limit, floor)
-}
-
-func enrichTraces(traces []models.Trace, idxs []int, includeActions bool, supportedActionTypes []string,
-	conn *pgxpool.Conn, settings models.RequestSettings, fc *fedConns) ([]models.AccountAddress, error) {
-
-	traces_map := map[models.HashType]int{}
-	trace_id_list := []models.HashType{}
-	addr_map := map[models.AccountAddress]bool{}
-	for _, idx := range idxs {
-		traces_map[*traces[idx].TraceId] = idx
-		if settings.MaxTraceTransactions > 0 && traces[idx].TraceMeta.Transactions > int64(settings.MaxTraceTransactions) {
-			traces[idx].IsIncomplete = true
-			traces[idx].Warning = "trace is too large"
-		} else {
-			trace_id_list = append(trace_id_list, *traces[idx].TraceId)
-		}
-	}
-	if len(trace_id_list) > 0 {
-		if includeActions {
-			arrayFilter := filterByArray("A.trace_id", trace_id_list)
-			typeFilter := `A.type = ANY($1) AND NOT(A.ancestor_type && $1::varchar[])`
-			if len(arrayFilter) > 0 {
-				typeFilter = " AND " + typeFilter
-			}
-			query := `select A.trace_id, A.action_id, A.start_lt, A.end_lt, A.start_utime, A.end_utime,
-				A.trace_end_lt, A.trace_end_utime, A.trace_mc_seqno_end, A.source, A.source_secondary,
-				A.destination, A.destination_secondary, A.asset, A.asset_secondary, A.asset2, A.asset2_secondary, A.opcode, A.tx_hashes,
-				A.type, A.payload, A.value, A.amount, A.success, 2 as finality,
-				A.trace_external_hash, A.trace_external_hash_norm, A.value_extra_currencies,
-				A.ancestor_type, ARRAY[]::text[] from actions as A where ` +
-				arrayFilter + typeFilter + `order by trace_id, start_lt, end_lt`
-			actions, err := queryRawActionsImpl(query, conn, settings, supportedActionTypes)
-			if err != nil {
-				return nil, models.IndexError{Code: 500, Message: fmt.Sprintf("failed query actions: %s", err.Error())}
-			}
-			for _, idx := range idxs {
-				if traces[idx].Actions == nil {
-					new_actions := make([]*models.Action, 0)
-					traces[idx].Actions = &new_actions
-				}
-			}
-			for idx := range actions {
-				raw_action := &actions[idx]
-
-				parse.CollectAddressesFromAction(&addr_map, raw_action)
-
-				action, err := parse.ParseRawAction(raw_action)
-				if err != nil {
-					return nil, models.IndexError{Code: 500, Message: fmt.Sprintf("failed to parse action: %s", err.Error())}
-				}
-				*traces[traces_map[*action.TraceId]].Actions = append(*traces[traces_map[*action.TraceId]].Actions, action)
-			}
-		}
-		{
-			query := visibleTransactions + " and " + filterByArray("T.trace_id", trace_id_list) + ` order by T.trace_id, T.lt, T.account`
-			txs, err := fc.transactions(conn, settings, query)
-			if err != nil {
-				return nil, models.IndexError{Code: 500, Message: fmt.Sprintf("failed query transactions: %s", err.Error())}
-			}
-			for idx := range txs {
-				tx := &txs[idx]
-
-				collectAddressesFromTransactions(addr_map, tx)
-				if v := tx.TraceId; v != nil {
-					trace := &traces[traces_map[*v]]
-					trace.TransactionsOrder = append(trace.TransactionsOrder, tx.Hash)
-					trace.Transactions[tx.Hash] = tx
-				}
-			}
-		}
-	}
-	for _, idx := range idxs {
-		if len(traces[idx].TransactionsOrder) > 0 {
-			trace, err := parse.AssembleTraceTxsFromMap(&traces[idx].TransactionsOrder, &traces[idx].Transactions)
-			if err != nil {
-				if len(traces[idx].Warning) > 0 {
-					traces[idx].Warning += ", " + err.Error()
-				} else {
-					traces[idx].Warning = err.Error()
-				}
-			}
-			if trace != nil {
-				traces[idx].Trace = trace
-			}
-		}
-	}
-
-	// TODO: use .Keys method from 1.23 version
-	addr_list := []models.AccountAddress{}
-	for k := range addr_map {
-		addr_list = append(addr_list, k)
-	}
-
-	return addr_list, nil
-}
-
-// Exported methods
 
 func (db *DbClient) QueryTraces(
 	req models.TracesRequest,
@@ -360,147 +180,148 @@ func (db *DbClient) QueryTraces(
 		}
 	}
 
-	fc, release, err := db.acquireFedForRequest(settings)
+	fc, release, err := db.historySnapshot(settings)
 	if err != nil {
 		return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
 	defer release()
-
-	// offset > 0 keeps legacy offset/limit paging, offset == 0 uses the fast keyset cascade.
-	offset := 0
-	if lim_req.Offset != nil {
-		offset = int(max(0, *lim_req.Offset))
+	page := tracePageRequest{
+		seqno: req.McSeqno, limit: int(limit), byID: tracesHasIdFilter(req),
+		window: routeWindow{
+			startLt: req.StartLt, endLt: req.EndLt,
+			startUtime: (*uint64)(req.StartUtime), endUtime: (*uint64)(req.EndUtime),
+			orderByNow: tracesOrderByNow(req), sortDesc: sortOrder == "desc",
+		},
 	}
-	// Prefer order by lt if any lt filter passed.
-	orderByNow := tracesOrderByNow(req)
-
-	// The writer publishes a guarded split so a trace and its related rows are
-	// retained on the side that owns mc_seqno_end.
-	var seqnoConn *pgxpool.Conn
-	if seqno := req.McSeqno; seqno != nil {
-		seqnoConn, err = fc.connForSeqno(uint64(*seqno))
-		if err != nil {
-			return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
+	if lim_req.Offset != nil {
+		page.offset = int(max(0, *lim_req.Offset))
+	}
+	fetch := func(conn *pgxpool.Conn, offset, limit int) ([]models.Trace, error) {
+		query := buildTracesOffsetQuery(req, sortOrder, offset, limit, page.window.orderByNow)
+		if settings.DebugRequest {
+			log.Println("Debug query:", query)
 		}
-		exists, existsErr := queryBlockExists(*seqno, seqnoConn, settings)
-		if existsErr != nil {
-			return nil, nil, nil, existsErr
-		}
-		if !exists {
-			return nil, nil, nil, models.IndexError{Code: 404, Message: fmt.Sprintf("masterchain block %d not found", *seqno)}
-		}
+		return queryTraces(query, conn, settings)
 	}
 
 	var traces []models.Trace
-	servedCold := false
-	if seqno := req.McSeqno; seqno != nil {
-		query := buildTracesOffsetQuery(req, sortOrder, offset, int(limit), orderByNow)
-		if settings.DebugRequest {
-			log.Println("Debug mc_seqno query:", query)
-		}
-		traces, err = queryTraces(query, seqnoConn, settings)
-		servedCold = fc.coldForSeqno(uint64(*seqno))
-	} else {
-		// Enrich from the same side that served the routed page.
-		traces, servedCold, err = queryTracesRouted(req, settings, sortOrder, fc, offset, int(limit), orderByNow)
-	}
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	if traces == nil {
-		traces = []models.Trace{}
-	}
-
-	// Keep a defensive cold-enrichment fallback for exceptional traces whose
-	// start lies below the published guarded split.
-	hotIdx, coldIdx := []int{}, []int{}
-	for i := range traces {
-		toCold := servedCold
-		if !servedCold && traces[i].McSeqnoStart > 0 && uint64(traces[i].McSeqnoStart) < fc.split.Seqno {
-			toCold = true
-		}
-		if toCold {
-			coldIdx = append(coldIdx, i)
-		} else {
-			hotIdx = append(hotIdx, i)
-		}
-	}
-	// Enrich traces from associated databases
-	addr_set := map[models.AccountAddress]bool{}
-	collect := func(conn *pgxpool.Conn, idxs []int) error {
-		if len(idxs) == 0 {
-			return nil
-		}
-		al, err := enrichTraces(traces, idxs, req.IncludeActions, req.SupportedActionTypes, conn, settings, fc)
+	var addresses map[models.AccountAddress]bool
+	for {
+		rows, sources, err := readTracePage(fc, page, settings, fetch, traceMergeKey, traceOrderKey(page.window.orderByNow))
 		if err != nil {
-			return models.IndexError{Code: 500, Message: err.Error()}
+			return nil, nil, nil, err
 		}
-		for _, a := range al {
-			addr_set[a] = true
-		}
-		return nil
-	}
-	if len(hotIdx) > 0 {
-		hot, err := fc.hot()
-		if err != nil {
-			return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-		if err := collect(hot, hotIdx); err != nil {
-			return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-	}
-
-	if len(coldIdx) > 0 {
-		cold, err := fc.cold()
-		if err != nil {
-			return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-		if err := collect(cold, coldIdx); err != nil {
-			return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-	}
-	addr_list := make([]models.AccountAddress, 0, len(addr_set))
-	for a := range addr_set {
-		addr_list = append(addr_list, a)
-	}
-
-	// address book / metadata
-	book := models.AddressBook{}
-	metadata := models.Metadata{}
-	if len(addr_list) > 0 {
-		if db.Kvrocks != nil {
-			release()
-			book, metadata, err = db.queryKvrocksEnrichment(addr_list, settings)
+		traces = rows
+		addresses = make(map[models.AccountAddress]bool)
+		retry := false
+		for conn, idxs := range sources {
+			missing, err := fc.enrichTraces(conn, traces, idxs, req, settings, addresses)
 			if err != nil {
-				return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
+				return nil, nil, nil, err
 			}
-		} else if !settings.NoAddressBook || !settings.NoMetadata {
-			cold, err := fc.cold()
-			if err != nil {
-				return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-			}
-			if !settings.NoAddressBook {
-				book, err = QueryAddressBookImpl(addr_list, cold, settings)
-				if err != nil {
-					return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-				}
-			}
-			if !settings.NoMetadata {
-				metadata, err = QueryMetadataImpl(addr_list, cold, settings)
-				if err != nil {
-					return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-				}
+			if missing && conn == fc.hotConn {
+				retry = true
+				break
 			}
 		}
+		if !retry {
+			break
+		}
+		// Rotation removed part of a trace. Re-read the entire page at the archive frontier.
+		page.archiveOnly = true
 	}
-
 	release()
+
 	var msgs messageBatch
 	for i := range traces {
-		for _, tx := range traces[i].Transactions {
+		trace := &traces[i]
+		for _, tx := range trace.Transactions {
 			msgs.addTransaction(tx)
+		}
+		if len(trace.TransactionsOrder) > 0 {
+			root, err := parse.AssembleTraceTxsFromMap(&trace.TransactionsOrder, &trace.Transactions)
+			trace.Trace = root
+			if err != nil && trace.Warning == "" {
+				trace.Warning = err.Error()
+			}
 		}
 	}
 	msgs.mark()
-	return traces, book, metadata, nil
+	book, metadata, err := db.enrichHistoryPage(addresses, settings)
+	return traces, book, metadata, err
+}
+
+func (fc *fedConns) enrichTraces(conn *pgxpool.Conn, traces []models.Trace, idxs []int, req models.TracesRequest,
+	settings models.RequestSettings, addresses map[models.AccountAddress]bool) (bool, error) {
+	byID := make(map[models.HashType][]*models.Trace, len(idxs))
+	ids := make([]models.HashType, 0, len(idxs))
+	for _, i := range idxs {
+		trace := &traces[i]
+		if settings.MaxTraceTransactions > 0 && trace.TraceMeta.Transactions > int64(settings.MaxTraceTransactions) {
+			trace.IsIncomplete = true
+			trace.Warning = "trace is too large"
+			continue
+		}
+		id := *trace.TraceId
+		byID[id] = append(byID[id], trace)
+		ids = append(ids, id)
+		if req.IncludeActions {
+			trace.Actions = &[]*models.Action{}
+		}
+	}
+	if len(ids) == 0 {
+		return false, nil
+	}
+
+	query := visibleTransactions + " and " + filterByArray("T.trace_id", ids) + " order by T.trace_id, T.lt, T.account"
+	txs, err := fc.transactions(conn, settings, query)
+	if err != nil {
+		return false, err
+	}
+	for i := range txs {
+		tx := &txs[i]
+		for _, trace := range byID[*tx.TraceId] {
+			if tx.McSeqno < trace.McSeqnoStart || tx.McSeqno > trace.McSeqnoEnd {
+				continue
+			}
+			trace.TransactionsOrder = append(trace.TransactionsOrder, tx.Hash)
+			trace.Transactions[tx.Hash] = tx
+			collectAddressesFromTransactions(addresses, tx)
+		}
+	}
+	for _, i := range idxs {
+		trace := &traces[i]
+		if !trace.IsIncomplete && int64(len(trace.Transactions)) < trace.TraceMeta.Transactions {
+			if conn == fc.hotConn {
+				return true, nil
+			}
+			trace.IsIncomplete = true
+			trace.Warning = "some transactions are outside the available history"
+		}
+	}
+	if req.IncludeActions {
+		query := "select " + actionColumns + " from actions A where A.trace_mc_seqno_end <= " + rowdata.FinalizedMC +
+			" and " + filterByArray("A.trace_id", ids) + `
+			and A.type = ANY($1) and not (A.ancestor_type && $1::varchar[])
+			order by A.trace_id, A.start_lt, A.end_lt`
+		raw, err := queryRawActionsImpl(query, conn, settings, req.SupportedActionTypes)
+		if err != nil {
+			return false, err
+		}
+		for i := range raw {
+			a := &raw[i]
+			for _, trace := range byID[*a.TraceId] {
+				if trace.McSeqnoEnd != a.TraceMcSeqnoEnd {
+					continue
+				}
+				parse.CollectAddressesFromAction(&addresses, a)
+				action, err := parse.ParseRawAction(a)
+				if err != nil {
+					return false, err
+				}
+				*trace.Actions = append(*trace.Actions, action)
+			}
+		}
+	}
+	return false, nil
 }

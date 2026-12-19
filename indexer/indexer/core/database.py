@@ -9,9 +9,9 @@ from enum import IntEnum
 
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy_utils import create_database, database_exists, CompositeType
+from sqlalchemy_utils import create_database, database_exists
 
-from sqlalchemy import Column, String, Integer, BigInteger, Boolean, Index, Enum, Numeric, cast
+from sqlalchemy import Column, String, Integer, BigInteger, LargeBinary, Boolean, Index, Enum, Numeric, cast
 from sqlalchemy.schema import ForeignKeyConstraint
 from sqlalchemy import ForeignKey
 from sqlalchemy.orm import relationship, foreign, remote
@@ -245,18 +245,14 @@ class Trace(Base):
     external_hash: str = Column(TonHash)
     external_hash_norm: str = Column(TonHash)
     mc_seqno_start: int = Column(Integer)
-    mc_seqno_end: int = Column(Integer)
+    mc_seqno_end: int = Column(Integer, primary_key=True)
     start_lt: int = Column(BigInteger)
-    start_utime: int = Column(Integer)
+    start_utime: int = Column(BigInteger)
     end_lt: int = Column(BigInteger)
-    end_utime: int = Column(Integer)
-    state = Column(Enum('complete', 'pending', 'broken', name='trace_state'))
-    pending_edges_: int = Column(BigInteger)
-    edges_: int = Column(BigInteger)
-    nodes_: int = Column(BigInteger)
-    classification_state = Column(Enum('unclassified', 'failed', 'ok', 'broken', name='trace_classification_state'))
+    end_utime: int = Column(BigInteger)
+    msg_count: int = Column(BigInteger)
+    tx_count: int = Column(BigInteger)
 
-    # edges: List[TraceEdge] = relationship("TraceEdge", back_populates="trace", uselist=True, viewonly=True)
     transactions: List["Transaction"] = relationship("Transaction",
                                                      foreign_keys=[trace_id],
                                                      primaryjoin='Trace.trace_id == Transaction.trace_id',
@@ -281,27 +277,16 @@ class Trace(Base):
         return self._finality_cache
 
 
-class TraceEdge(Base):
-    __tablename__ = 'trace_edges'
-    trace_id: str = Column(TonHash, ForeignKey("traces.trace_id"), primary_key=True)
-    msg_hash: str = Column(TonHash, primary_key=True)
-    left_tx: str = Column(String)
-    right_tx: str = Column(String)
-    incomplete: bool = Column(Boolean)
-    broken: bool = Column(Boolean)
-
-    # trace: "Trace" = relationship("Trace", back_populates="edges", viewonly=True)
-
 class ActionAccount(Base):
     __tablename__ = 'action_accounts'
     action_id: str = Column(TonHash, primary_key=True)
     trace_id: str = Column(TonHash, primary_key=True)
     account: str = Column(TonAddr, primary_key=True)
-    trace_end_lt: int = Column(Numeric)
-    action_end_lt: int = Column(Numeric)
-    trace_end_utime: int = Column(Numeric)
-    trace_mc_seqno_end: int = Column(Numeric)
-    action_end_utime: int = Column(Numeric)
+    trace_end_lt: int = Column(BigInteger)
+    action_end_lt: int = Column(BigInteger)
+    trace_end_utime: int = Column(BigInteger)
+    trace_mc_seqno_end: int = Column(Integer, primary_key=True)
+    action_end_utime: int = Column(BigInteger)
 
 class Action(Base):
     __tablename__ = 'actions'
@@ -327,314 +312,16 @@ class Action(Base):
     opcode: int | None = Column(BigInteger)
     success: bool = Column(Boolean)
     finality: FinalityState = FinalityState.finalized
-    ton_transfer_data = Column(CompositeType("ton_transfer_details", [
-        Column("content", String),
-        Column("encrypted", Boolean)
-    ]))
-    jetton_transfer_data = Column(CompositeType("jetton_transfer_details", [
-        Column("response_destination", TonAddr),
-        Column("forward_amount", Numeric),
-        Column("query_id", Numeric),
-        Column("custom_payload", TonBytes),
-        Column("forward_payload", TonBytes),
-        Column("comment", String),
-        Column("is_encrypted_comment", Boolean)
-    ]))
-    nft_transfer_data = Column(CompositeType("nft_transfer_details", [
-        Column("is_purchase", Boolean),
-        Column("price", Numeric),
-        Column("query_id", Numeric),
-        Column("custom_payload", TonBytes),
-        Column("forward_payload", TonBytes),
-        Column("forward_amount", Numeric),
-        Column("response_destination", TonAddr),
-        Column("nft_item_index", Numeric),
-        Column("marketplace", String),
-        Column("real_prev_owner", TonAddr),
-        Column("marketplace_address", TonAddr),
-        Column("payout_amount", Numeric),
-        Column("payout_comment_encrypted", Boolean),
-        Column("payout_comment_encoded", Boolean),
-        Column("payout_comment", String),
-        Column("royalty_amount", Numeric),
-    ]))
-    jetton_swap_data = Column(CompositeType("jetton_swap_details", [
-        Column("dex", String),
-        Column("sender", TonAddr),
-        Column("dex_incoming_transfer", CompositeType("dex_transfer_details",[
-            Column("amount", Numeric),
-            Column("asset", TonAddr),
-            Column("source", TonAddr),
-            Column("destination", TonAddr),
-            Column("source_jetton_wallet", TonAddr),
-            Column("destination_jetton_wallet", TonAddr)
-        ])),
-        Column("dex_outgoing_transfer", CompositeType("dex_transfer_details", [
-            Column("amount", Numeric),
-            Column("asset", TonAddr),
-            Column("source", TonAddr),
-            Column("destination", TonAddr),
-            Column("source_jetton_wallet", TonAddr),
-            Column("destination_jetton_wallet", TonAddr)
-        ])),
-        Column("peer_swaps", ARRAY(CompositeType("peer_swap_details", [
-            Column("asset_in", TonAddr),
-            Column("amount_in", Numeric),
-            Column("asset_out", TonAddr),
-            Column("amount_out", Numeric),
-        ]))),
-        Column("min_out_amount", Numeric)
-    ]))
-    change_dns_record_data = Column(CompositeType("change_dns_record_details", [
-        Column("key", String),
-        Column("value_schema", String),
-        Column("value", String),
-        Column("flags", Integer)
-    ]))
-    nft_mint_data = Column(CompositeType("nft_mint_details", [
-        Column("nft_item_index", Numeric)]))
-    nft_listing_data = Column(CompositeType("nft_listing_details", [
-        Column("nft_item_index", Numeric),
-        Column("full_price", Numeric),
-        Column("marketplace_fee", Numeric),
-        Column("royalty_amount", Numeric),
-        Column("mp_fee_factor", Numeric),
-        Column("mp_fee_base", Numeric),
-        Column("royalty_fee_base", Numeric),
-        Column("max_bid", Numeric),
-        Column("min_bid", Numeric),
-        Column("marketplace_fee_address", TonAddr),
-        Column("royalty_address", TonAddr),
-        Column("marketplace", String)
-    ]))
-    evaa_supply_data = Column(CompositeType("evaa_supply_details", [
-        Column("sender_jetton_wallet", TonAddr),
-        Column("recipient_jetton_wallet", TonAddr),
-        Column("master_jetton_wallet", TonAddr),
-        Column("master", TonAddr),
-        Column("asset_id", String),
-        Column("is_ton", Boolean)
-    ]))
-    evaa_withdraw_data = Column(CompositeType("evaa_withdraw_details", [
-        Column("sender_jetton_wallet", TonAddr),
-        Column("recipient_jetton_wallet", TonAddr),
-        Column("master_jetton_wallet", TonAddr),
-        Column("master", TonAddr),
-        Column("fail_reason", String),
-        Column("asset_id", String)
-    ]))
-    evaa_liquidate_data = Column(CompositeType("evaa_liquidate_details", [
-        Column("fail_reason", String),
-        Column("debt_amount", Numeric),
-        Column("asset_id", String)
-
-    ]))
-    dex_deposit_liquidity_data = Column(CompositeType("dex_deposit_liquidity_details", [
-        Column("dex", String),
-        Column("amount1", Numeric),  # actual amount deposited
-        Column("amount2", Numeric),  # actual amount deposited
-        Column("asset1", TonAddr),
-        Column("asset2", TonAddr),
-        Column('user_jetton_wallet_1', TonAddr),
-        Column('user_jetton_wallet_2', TonAddr),
-        Column("lp_tokens_minted", Numeric),  # or `liquidity` points credited (if it's an NFT)
-        Column("target_asset_1", TonAddr),
-        Column("target_asset_2", TonAddr),  # these should be the same as asset_(1,2)
-        Column("target_amount_1", Numeric),  # desired amount to be deposited
-        Column("target_amount_2", Numeric),  # desired amount to be deposited
-        Column("vault_excesses", ARRAY(CompositeType("liquidity_vault_excess_details", [
-            Column("asset", TonAddr),
-            Column("amount", Numeric),  # usually amount_(1,2) - target_amount_(1,2)
-        ]))),
-        # fields for tonco (concentrated liquidity):
-        Column("tick_lower", Numeric),
-        Column("tick_upper", Numeric),
-        Column("nft_index", Numeric),
-        Column("nft_address", TonAddr),
-    ]))
-    dex_withdraw_liquidity_data = Column(CompositeType("dex_withdraw_liquidity_details", [
-        Column("dex", String),
-        Column("amount1", Numeric),
-        Column("amount2", Numeric),
-        Column('asset1_out', TonAddr),
-        Column('asset2_out', TonAddr),
-        Column('user_jetton_wallet_1', TonAddr),
-        Column('user_jetton_wallet_2', TonAddr),
-        Column('dex_jetton_wallet_1', TonAddr),
-        Column('dex_jetton_wallet_2', TonAddr),
-        Column("lp_tokens_burnt", Numeric),
-        Column('dex_wallet_1', TonAddr),
-        Column('dex_wallet_2', TonAddr),
-        # new fields for tonco (concentrated liquidity):
-        Column('burned_nft_index', Numeric),
-        Column('burned_nft_address', TonAddr),
-        Column('tick_lower', Numeric),
-        Column('tick_upper', Numeric)
-    ]))
-    jvault_claim_data = Column(CompositeType("jvault_claim_details", [
-        Column("claimed_jettons", TonAddrArray()),
-        Column("claimed_amounts", ARRAY(Numeric()))
-    ]))
-    jvault_stake_data = Column(CompositeType("jvault_stake_details", [
-        Column("period", Numeric),
-        Column("minted_stake_jettons", Numeric),
-        Column("stake_wallet", TonAddr)
-    ]))
-    multisig_create_order_data = Column(CompositeType("multisig_create_order_details", [
-        Column("query_id", Numeric),
-        Column("order_seqno", Numeric),
-        Column("is_created_by_signer", Boolean),
-        Column("is_signed_by_creator", Boolean),
-        Column("creator_index", Numeric),
-        Column("expiration_date", Numeric),
-        Column("order_boc", TonBytes),
-    ]))
-    multisig_approve_data = Column(CompositeType("multisig_approve_details", [
-        Column("signer_index", Numeric),
-        Column("exit_code", Numeric),
-    ]))
-    multisig_execute_data = Column(CompositeType("multisig_execute_details", [
-        Column("query_id", Numeric),
-        Column("order_seqno", Numeric),
-        Column("expiration_date", Numeric),
-        Column("approvals_num", Numeric),
-        Column("signers_hash", TonHash),
-        Column("order_boc", TonBytes),
-    ]))
-    vesting_send_message_data = Column(CompositeType("vesting_send_message_details", [
-        Column("query_id", Numeric),
-        Column("message_boc", TonBytes),
-    ]))
-    vesting_add_whitelist_data = Column(CompositeType("vesting_add_whitelist_details", [
-        Column("query_id", Numeric),
-        Column("accounts_added", TonAddrArray())
-    ]))
-    staking_data = Column(CompositeType("staking_details", [
-        Column("provider", String),
-        Column("ts_nft", TonAddr),
-        Column("tokens_burnt", Numeric),
-        Column("tokens_minted", Numeric),
-    ]))
-    tonco_deploy_pool_data = Column(CompositeType("tonco_deploy_pool_details", [
-        Column("jetton0_router_wallet", TonAddr),
-        Column("jetton1_router_wallet", TonAddr),
-        Column("jetton0_minter", TonAddr),
-        Column("jetton1_minter", TonAddr),
-        Column("tick_spacing", Integer),
-        Column("initial_price_x96", Numeric),
-        Column("protocol_fee", Integer),
-        Column("lp_fee_base", Integer),
-        Column("lp_fee_current", Integer),
-        Column("pool_active", Boolean),
-    ]))
-    coffee_create_pool_data = Column(CompositeType("coffee_create_pool_details", [
-        Column("amount_1", Numeric),
-        Column("amount_2", Numeric),
-        Column("initiator_1", TonAddr),
-        Column("initiator_2", TonAddr),
-        Column("provided_asset", TonAddr),
-        Column("lp_tokens_minted", Numeric),
-        Column("pool_creator_contract", TonAddr)
-    ]))
-    coffee_staking_deposit_data = Column(CompositeType("coffee_staking_deposit_details", [
-        Column("minted_item_address", TonAddr),
-        Column("minted_item_index", Numeric),
-    ]))
-    coffee_staking_withdraw_data = Column(CompositeType("coffee_staking_withdraw_details", [
-        Column("nft_address", TonAddr),
-        Column("nft_index", Numeric),
-        Column("points", Numeric),
-    ]))
-    layerzero_send_data = Column(CompositeType("layerzero_send_details", [
-        Column("send_request_id", Numeric),
-        Column("msglib_manager", String),
-        Column("msglib", String),
-        Column("uln", TonAddr),
-        Column("native_fee", Numeric),
-        Column("zro_fee", Numeric),
-        Column("endpoint", TonAddr),
-        Column("channel", TonAddr),
-    ]))
-    layerzero_packet_data = Column(CompositeType("layerzero_packet_details", [
-        Column("src_oapp", String),
-        Column("dst_oapp", String),
-        Column("src_eid", Integer),
-        Column("dst_eid", Integer),
-        Column("nonce", Numeric),
-        Column("guid", String),
-        Column("message", String),
-    ]))
-    layerzero_dvn_verify_data = Column(CompositeType("layerzero_dvn_verify_details", [
-        Column("nonce", Numeric),
-        Column("status", String), # "succeeded" | "nonce_out_of_range" | "dvn_not_configured" | "unknown_<code>"
-        Column("dvn", TonAddr),
-        Column("proxy", TonAddr),
-        Column("uln", TonAddr),
-        Column("uln_connection", TonAddr),
-    ]))
-    cocoon_worker_payout_data = Column(CompositeType("cocoon_worker_payout_details", [
-        Column("payout_type", String),  # "regular" or "last"
-        Column("query_id", Numeric),
-        Column("new_tokens", Numeric),
-        Column("worker_state", Integer),
-        Column("worker_tokens", Numeric),
-    ]))
-    cocoon_proxy_payout_data = Column(CompositeType("cocoon_proxy_payout_details", [
-        Column("query_id", Numeric),
-    ]))
-    cocoon_proxy_charge_data = Column(CompositeType("cocoon_proxy_charge_details", [
-        Column("query_id", Numeric),
-        Column("new_tokens_used", Numeric),
-        Column("expected_address", String),
-    ]))
-    cocoon_client_top_up_data = Column(CompositeType("cocoon_client_top_up_details", [
-        Column("query_id", Numeric),
-    ]))
-    cocoon_register_proxy_data = Column(CompositeType("cocoon_register_proxy_details", [
-        Column("query_id", Numeric),
-    ]))
-    cocoon_unregister_proxy_data = Column(CompositeType("cocoon_unregister_proxy_details", [
-        Column("query_id", Numeric),
-        Column("seqno", Integer),
-    ]))
-    cocoon_client_register_data = Column(CompositeType("cocoon_client_register_details", [
-        Column("query_id", Numeric),
-        Column("nonce", Numeric),
-    ]))
-    cocoon_client_change_secret_hash_data = Column(CompositeType("cocoon_client_change_secret_hash_details", [
-        Column("query_id", Numeric),
-        Column("new_secret_hash", String),  # uint256 as string
-    ]))
-    cocoon_client_request_refund_data = Column(CompositeType("cocoon_client_request_refund_details", [
-        Column("query_id", Numeric),
-        Column("via_wallet", Boolean),
-    ]))
-    cocoon_grant_refund_data = Column(CompositeType("cocoon_grant_refund_details", [
-        Column("query_id", Numeric),
-        Column("new_tokens_used", Numeric),
-        Column("expected_address", String),
-    ]))  # payout_amount stored in action.amount
-    cocoon_client_increase_stake_data = Column(CompositeType("cocoon_client_increase_stake_details", [
-        Column("query_id", Numeric),
-        Column("new_stake", Numeric),
-    ]))
-    cocoon_client_withdraw_data = Column(CompositeType("cocoon_client_withdraw_details", [
-        Column("query_id", Numeric),
-        Column("withdraw_amount", Numeric),
-    ]))
-    trace_end_lt: int = Column(Numeric)
-    trace_end_utime: int = Column(Numeric)
+    payload: bytes = Column(LargeBinary, nullable=False)
+    trace_end_lt: int = Column(BigInteger)
+    trace_end_utime: int = Column(BigInteger)
     trace_external_hash: str = Column(TonHash)
     trace_external_hash_norm: str = Column(TonHash)
-    mc_seqno_end: int = Column(Numeric)
-    trace_mc_seqno_end: int = Column(Numeric)
+    mc_seqno_end: int = Column(Integer)
+    trace_mc_seqno_end: int = Column(Integer, primary_key=True)
     value_extra_currencies: dict = Column(JSONB)
     parent_action_id: str = Column(String)
     ancestor_type: list[str] = Column(ARRAY(String), default=[])
-    # type-specific payloads that don't fit address-typed standard columns
-    # (e.g. tgbtc bitcoin_txid/pubkey)
-    extra: dict = Column(JSONB)
-
     accounts: list[str]
 
     def __repr__(self):

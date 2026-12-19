@@ -138,11 +138,10 @@ func ScanMessageContent(row pgx.Row) (*models.MessageContent, error) {
 }
 
 func ScanTrace(row pgx.Row) (*models.Trace, error) {
-	var trace models.Trace
+	trace := models.Trace{TraceMeta: models.TraceMeta{TraceState: "complete", ClassificationState: "unclassified"}}
 	err := row.Scan(&trace.TraceId, &trace.ExternalHash, &trace.McSeqnoStart, &trace.McSeqnoEnd,
 		&trace.StartLt, &trace.StartUtime, &trace.EndLt, &trace.EndUtime,
-		&trace.TraceMeta.TraceState, &trace.TraceMeta.Messages, &trace.TraceMeta.Transactions,
-		&trace.TraceMeta.PendingMessages, &trace.TraceMeta.ClassificationState)
+		&trace.TraceMeta.Messages, &trace.TraceMeta.Transactions)
 
 	if err != nil {
 		return nil, err
