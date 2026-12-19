@@ -147,11 +147,26 @@ build/import-address-metadata -pg "$STATE_PG" -source-kvrocks "$OLD_KVROCKS"
 ```
 
 Для Kvrocks при необходимости задайте `KVROCKS_USER`, `KVROCKS_PASSWORD`
-через окружение и номер базы через `-source-db`. Утилита читает только
-ключи `ton-index:v1:address_metadata:*:payload`. Импорт сохраняет поля
+через окружение и номер базы через `-source-db`. Вместе с каждым ключом
+`ton-index:v1:address_metadata:*:payload` утилита читает одноимённые ключи
+с суффиксами `:is_nsfw` и `:is_scam`. Если флагов нет, значение по умолчанию
+для обоих — `false`. Импорт сохраняет поля
 по ключу `(address,type)`, включая сроки действия и `reindex_allowed`
 (по умолчанию `true`, если поле отсутствует). Более свежие строки по
 `updated_at` сохраняются. При ошибке все изменения импорта откатываются.
+
+В свежих базах 1.4 оба столбца создаёт мигратор. Если тестовую базу
+`state` или `standalone` создали до этапа 8.3, перед импортом и запуском API
+один раз выполните в ней
+
+```sql
+ALTER TABLE address_metadata
+    ADD COLUMN IF NOT EXISTS is_nsfw boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS is_scam boolean NOT NULL DEFAULT false;
+```
+
+Если метаданные уже загружены из Kvrocks старой утилитой, повторите
+импорт из того же источника для восстановления флагов.
 
 Сверьте число прочитанных и применённых записей в логе и выборку в
 целевой базе. Для Kvrocks возможны повторы ключей при `SCAN`.

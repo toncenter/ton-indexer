@@ -1,4 +1,4 @@
-# PostgreSQL history API
+# PostgreSQL API
 
 The v1.4 API checks the database roles on startup. Use these flags for each layout.
 
@@ -14,11 +14,38 @@ each query determines the key for message bodies. The API reads finalized
 history up to that database's `_ton_indexer_progress.finalized_mc_seqno`.
 State used for address books and metadata may already be newer.
 
-## Run the regression
+## Reading current state
+
+Without Kvrocks flags the API reads current accounts, tokens, sales, DNS,
+multisig, vesting, nominator pools, address books and metadata from PostgreSQL.
+Use the state primary for `-pg-state` or the standalone primary for `-pg`.
+The API reads a page and its state enrichment in a read-only repeatable read
+transaction. For history pages it first releases the history connections,
+then looks up the page's addresses together. Metadata tasks go to the writable
+state database. If its regular user lacks privileges, set `-pg-master` to
+a writable DSN for that same database.
+
+Optionally pass `-pg-state-replica "$REPLICA_PG"`, including in standalone.
+This can point at a load balancer. The API samples the primary state watermark
+and writer epoch once per state snapshot. It checks the candidate's version,
+role, epoch and watermark in the transaction that will serve the read.
+A missing watermark, older height, different epoch, failed connection or
+failed check sends the read to the primary. With no replica configured there
+is no watermark query. A lagging history database does not limit current state.
+`walletStates` checks retained key publications against the main history's
+finalized height, even when hot has rotated the messages.
+
+`-dns-self-assigned-only` restricts address book domains to those where
+owner, wallet and [last writer](../../docs/runbooks/procedures/dns-self-assigned.md)
+match. `dns/records` still lists all matches and adds `self_assigned`.
+An unknown writer does not count as a match. This option requires the
+external address cache to be disabled.
+
+## Run the regressions
 
 Use a test server with PostgreSQL, pgton, Python 3, psycopg 3 and requests.
-Set `PGHOST`, `PGUSER` and the usual libpq authentication options. The test
-creates and drops four temporary databases and starts the API on loopback.
+Set `PGHOST`, `PGUSER` and the usual libpq authentication options. The tests
+create and drop temporary databases and start the API on loopback.
 The default port is `PGPORT` or 5432. To use separate clusters, set
 `STANDALONE_PORT`, `HOT_PORT`, `COLD_PORT` and `STATE_PORT`.
 
@@ -27,6 +54,7 @@ From a [configured build](../../docs/runbooks/standard-deployment.md) run
 ```sh
 cmake --build build --target ton-index-go test-archive-history
 python3 tests/pg-api/history.py
+python3 tests/pg-api/state.py
 ```
 
 Use `INDEX_API`, `INDEX_MIGRATE` and `INDEX_TRACKER` to override the paths
@@ -50,3 +78,11 @@ If hot has lost the beginning of a trace to rotation, the API retries the
 whole page in the archive when it needs the missing transactions. With only
 hot and state, the trace has `is_incomplete=true` and contains the retained
 transactions. Its counters still describe the complete trace.
+
+`state.py` checks all four layouts with one connection per pool, including
+key publications, DNS authors, NFT sales, marketplace names, token events,
+metadata flags and the task queue. It inserts and updates records between
+pages sorted by ascending ID. It simulates a stale replica and a change of
+writer using a separate schema, without pausing WAL replay. Set
+`STATE_REPLICA_PORT` to also verify a read on a physical replica of the
+state cluster. Use the same host and credentials as the primary.

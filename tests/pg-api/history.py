@@ -44,7 +44,7 @@ def database(role):
 
 
 @contextmanager
-def api(pg, state=None, hot=None, *, max_trace_txs=4000):
+def api(pg, state=None, hot=None, *, max_trace_txs=4000, extra_args=()):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         host = "127.0.0.1:" + str(sock.getsockname()[1])
@@ -53,6 +53,7 @@ def api(pg, state=None, hot=None, *, max_trace_txs=4000):
         args += ["-pg-state", state]
     if hot:
         args += ["-pg-hot", hot]
+    args.extend(extra_args)
 
     def get(path, status=200, **params):
         r = requests.get(f"http://{host}/api/v3/{path}", params=params, timeout=5)

@@ -10,6 +10,7 @@ import (
 	"github.com/toncenter/ton-indexer/ton-index-go/index/detect"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/parse"
+	"github.com/toncenter/ton-indexer/ton-index-go/index/rowdata"
 )
 
 func buildNFTCollectionsQuery(req models.NFTCollectionRequest, settings models.RequestSettings) (string, error) {
@@ -30,14 +31,12 @@ func buildNFTCollectionsQuery(req models.NFTCollectionRequest, settings models.R
 		if len(filter_str) > 0 {
 			filter_list = append(filter_list, filter_str)
 		}
-		orderby_query = ``
 	}
 	if v := req.OwnerAddress; v != nil {
 		filter_str := filterByArray("N.owner_address", v)
 		if len(filter_str) > 0 {
 			filter_list = append(filter_list, filter_str)
 		}
-		orderby_query = ``
 	}
 
 	// build query
@@ -80,7 +79,6 @@ func buildNFTItemsQuery(req models.NFTItemRequest, settings models.RequestSettin
 		if len(filter_str) > 0 {
 			filter_list = append(filter_list, filter_str)
 		}
-		orderby_query = ``
 	}
 	if v := req.OwnerAddress; v != nil {
 		var filter_str string
@@ -92,12 +90,12 @@ func buildNFTItemsQuery(req models.NFTItemRequest, settings models.RequestSettin
 		if len(filter_str) > 0 {
 			filter_list = append(filter_list, filter_str)
 		}
-		orderby_query = ` order by N.owner_address, N.collection_address, N.index`
+		orderby_query = ` order by N.owner_address, N.collection_address, N.index, N.id`
 	}
 	if v := req.CollectionAddress; v != nil {
 		if len(req.CollectionAddress) == 1 {
 			filter_list = append(filter_list, fmt.Sprintf("N.collection_address = '%s'", v[0].FilterString()))
-			orderby_query = ` order by N.collection_address, N.index`
+			orderby_query = ` order by N.collection_address, N.index, N.id`
 		} else if len(req.CollectionAddress) > 1 {
 			filter_str := filterByArray("N.collection_address", v)
 			if len(filter_str) > 0 {
@@ -121,7 +119,7 @@ func buildNFTItemsQuery(req models.NFTItemRequest, settings models.RequestSettin
 		}
 	}
 	if v := req.SortByLastTransactionLt; v != nil && *v {
-		orderby_query = ` order by N.last_transaction_lt desc`
+		orderby_query = ` order by N.last_transaction_lt desc, N.id`
 	}
 
 	// build query
@@ -153,7 +151,7 @@ func nftTransfersQueryParts(req models.NFTTransferRequest, sortOrder string) nft
 	lt_req := req.GetLtParams()
 
 	from_query := ` nft_transfers as T`
-	filter_list := []string{}
+	filter_list := []string{"T.mc_seqno <= " + rowdata.FinalizedMC}
 
 	if v := req.OwnerAddress; v != nil {
 		if v1 := req.Direction; v1 != nil {
@@ -218,18 +216,13 @@ func buildNFTTransfersOffsetQuery(p nftTransfersParts, offset, limit int) string
 	return `select` + nftTransfersColumns + ` from` + p.fromQuery + filter_query + p.orderBy + limit_query
 }
 
-func queryNFTCollectionsImpl(query string, conn *pgxpool.Conn, settings models.RequestSettings) ([]models.NFTCollection, error) {
+func queryNFTCollectionsImpl(query string, conn SQLQueryer, settings models.RequestSettings) ([]models.NFTCollection, error) {
 	ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
 	defer cancel_ctx()
 	rows, err := conn.Query(ctx, query)
 	if err != nil {
 		return nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
-	// select {
-	// case <-ctx.Done():
-	// 	return nil, fmt.Errorf("query timeout %v", settings.Timeout)
-	// default:
-	// }
 	defer rows.Close()
 
 	nfts := []models.NFTCollection{}
@@ -247,18 +240,13 @@ func queryNFTCollectionsImpl(query string, conn *pgxpool.Conn, settings models.R
 	return nfts, nil
 }
 
-func queryNFTItemsWithCollectionsImpl(query string, conn *pgxpool.Conn, settings models.RequestSettings, args ...any) ([]models.NFTItem, error) {
+func queryNFTItemsWithCollectionsImpl(query string, conn SQLQueryer, settings models.RequestSettings, args ...any) ([]models.NFTItem, error) {
 	ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
 	defer cancel_ctx()
 	rows, err := conn.Query(ctx, query, args...)
 	if err != nil {
 		return nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
-	// select {
-	// case <-ctx.Done():
-	// 	return nil, fmt.Errorf("query timeout %v", settings.Timeout)
-	// default:
-	// }
 	defer rows.Close()
 
 	nfts := []models.NFTItem{}
@@ -282,11 +270,6 @@ func queryNFTTransfersImpl(query string, conn *pgxpool.Conn, settings models.Req
 	if err != nil {
 		return nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
-	// select {
-	// case <-ctx.Done():
-	// 	return nil, fmt.Errorf("query timeout %v", settings.Timeout)
-	// default:
-	// }
 	defer rows.Close()
 
 	res := []models.NFTTransfer{}
@@ -300,14 +283,6 @@ func queryNFTTransfersImpl(query string, conn *pgxpool.Conn, settings models.Req
 	if rows.Err() != nil {
 		return nil, models.IndexError{Code: 500, Message: rows.Err().Error()}
 	}
-	if err := detect.MarkNFTTransfers(res); err != nil {
-		hashes := make([]string, len(res))
-		for i, t := range res {
-			hashes[i] = string(t.TransactionHash)
-		}
-		log.Printf("Error marking nft transfers with hashes %v: %v", hashes, err)
-	}
-
 	return res, nil
 }
 
@@ -397,7 +372,7 @@ func (db *DbClient) QueryNFTCollections(
 	}
 
 	// read data
-	conn, releaseConn, err := acquireConnForRequest(db.Pool, settings)
+	conn, releaseConn, err := db.stateSnapshot(settings)
 	if err != nil {
 		return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
@@ -408,8 +383,6 @@ func (db *DbClient) QueryNFTCollections(
 		return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
 
-	book := models.AddressBook{}
-	metadata := models.Metadata{}
 	addr_list := []models.AccountAddress{}
 	for _, t := range res {
 		addr_list = append(addr_list, t.Address)
@@ -417,29 +390,21 @@ func (db *DbClient) QueryNFTCollections(
 			addr_list = append(addr_list, *t.OwnerAddress)
 		}
 	}
-	if len(addr_list) > 0 {
-		if db.Kvrocks != nil {
-			releaseConn()
-			book, metadata, err = db.queryKvrocksEnrichment(addr_list, settings)
-			if err != nil {
-				return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-			}
-		} else {
-			if !settings.NoAddressBook {
-				book, err = QueryAddressBookImpl(addr_list, conn, settings)
-				if err != nil {
-					return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-				}
-			}
-			if !settings.NoMetadata {
-				metadata, err = QueryMetadataImpl(addr_list, conn, settings)
-				if err != nil {
-					return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-				}
+	book, metadata, err := enrichState(conn, uniqueAccountAddresses(addr_list), settings)
+	return res, book, metadata, err
+}
+
+func nftItemAddresses(items []models.NFTItem) []models.AccountAddress {
+	var addresses []models.AccountAddress
+	for _, item := range items {
+		addresses = append(addresses, item.Address)
+		for _, a := range []*models.AccountAddress{item.CollectionAddress, item.OwnerAddress, item.RealOwner, item.SaleContractAddress, item.AuctionContractAddress} {
+			if a != nil {
+				addresses = append(addresses, *a)
 			}
 		}
 	}
-	return res, book, metadata, nil
+	return uniqueAccountAddresses(addresses)
 }
 
 func (db *DbClient) QueryNFTItems(
@@ -453,26 +418,7 @@ func (db *DbClient) QueryNFTItems(
 		if err != nil {
 			return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 		}
-		addr_list := []models.AccountAddress{}
-		for _, t := range res {
-			addr_list = append(addr_list, t.Address)
-			if t.CollectionAddress != nil {
-				addr_list = append(addr_list, *t.CollectionAddress)
-			}
-			if t.OwnerAddress != nil {
-				addr_list = append(addr_list, *t.OwnerAddress)
-			}
-			if t.RealOwner != nil {
-				addr_list = append(addr_list, *t.RealOwner)
-			}
-			if t.SaleContractAddress != nil {
-				addr_list = append(addr_list, *t.SaleContractAddress)
-			}
-			if t.AuctionContractAddress != nil {
-				addr_list = append(addr_list, *t.AuctionContractAddress)
-			}
-		}
-		book, metadata, err := db.queryKvrocksEnrichment(addr_list, settings)
+		book, metadata, err := db.queryKvrocksEnrichment(nftItemAddresses(res), settings)
 		if err != nil {
 			return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 		}
@@ -488,7 +434,7 @@ func (db *DbClient) QueryNFTItems(
 	}
 
 	// read data
-	conn, releaseConn, err := acquireConnForRequest(db.Pool, settings)
+	conn, releaseConn, err := db.stateSnapshot(settings)
 	if err != nil {
 		return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
@@ -499,33 +445,8 @@ func (db *DbClient) QueryNFTItems(
 		return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
 
-	book := models.AddressBook{}
-	metadata := models.Metadata{}
-	addr_list := []models.AccountAddress{}
-	for _, t := range res {
-		addr_list = append(addr_list, t.Address)
-		if t.CollectionAddress != nil {
-			addr_list = append(addr_list, *t.CollectionAddress)
-		}
-		if t.OwnerAddress != nil {
-			addr_list = append(addr_list, *t.OwnerAddress)
-		}
-	}
-	if len(addr_list) > 0 {
-		if !settings.NoAddressBook {
-			book, err = QueryAddressBookImpl(addr_list, conn, settings)
-			if err != nil {
-				return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-			}
-		}
-		if !settings.NoMetadata {
-			metadata, err = QueryMetadataImpl(addr_list, conn, settings)
-			if err != nil {
-				return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-			}
-		}
-	}
-	return res, book, metadata, nil
+	book, metadata, err := enrichState(conn, nftItemAddresses(res), settings)
+	return res, book, metadata, err
 }
 
 func (db *DbClient) QueryNFTTransfers(
@@ -573,8 +494,14 @@ func (db *DbClient) QueryNFTTransfers(
 		return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
 
-	book := models.AddressBook{}
-	metadata := models.Metadata{}
+	release()
+	if err := detect.MarkNFTTransfers(res); err != nil {
+		hashes := make([]string, len(res))
+		for i, t := range res {
+			hashes[i] = string(t.TransactionHash)
+		}
+		log.Printf("Error marking nft transfers with hashes %v: %v", hashes, err)
+	}
 	addr_list := []models.AccountAddress{}
 	for _, t := range res {
 		addr_list = append(addr_list, t.NftItemAddress)
@@ -585,31 +512,6 @@ func (db *DbClient) QueryNFTTransfers(
 			addr_list = append(addr_list, *t.ResponseDestination)
 		}
 	}
-	if len(addr_list) > 0 {
-		if db.Kvrocks != nil {
-			release()
-			book, metadata, err = db.queryKvrocksEnrichment(addr_list, settings)
-			if err != nil {
-				return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-			}
-		} else {
-			coldConn, cerr := fc.cold()
-			if cerr != nil {
-				return nil, nil, nil, models.IndexError{Code: 500, Message: cerr.Error()}
-			}
-			if !settings.NoAddressBook {
-				book, err = QueryAddressBookImpl(addr_list, coldConn, settings)
-				if err != nil {
-					return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-				}
-			}
-			if !settings.NoMetadata {
-				metadata, err = QueryMetadataImpl(addr_list, coldConn, settings)
-				if err != nil {
-					return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-				}
-			}
-		}
-	}
-	return res, book, metadata, nil
+	book, metadata, err := db.enrichPage(addr_list, settings)
+	return res, book, metadata, err
 }

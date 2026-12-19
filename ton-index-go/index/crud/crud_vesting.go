@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
 )
 
@@ -51,7 +50,7 @@ func (db *DbClient) QueryVestingContracts(
 		return vestings, book, nil
 	}
 
-	conn, releaseConn, err := acquireConnForRequest(db.Pool, settings)
+	conn, releaseConn, err := db.stateSnapshot(settings)
 	if err != nil {
 		return nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
@@ -161,7 +160,7 @@ func buildVestingContractsQuery(req models.VestingContractsRequest, settings mod
 	return query, nil
 }
 
-func queryVestingContractsImpl(query string, conn *pgxpool.Conn, settings models.RequestSettings) ([]models.VestingInfo, error) {
+func queryVestingContractsImpl(query string, conn SQLQueryer, settings models.RequestSettings) ([]models.VestingInfo, error) {
 	vestings := []models.VestingInfo{}
 	contractAddresses := []models.AccountAddress{}
 

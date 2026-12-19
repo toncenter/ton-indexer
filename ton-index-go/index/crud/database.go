@@ -13,12 +13,13 @@ import (
 )
 
 type DbClient struct {
-	Pool      *pgxpool.Pool
-	HotPool   *pgxpool.Pool
-	StatePool *pgxpool.Pool
-	singleHot bool
-	Split     *SplitProvider
-	Kvrocks   *KvrocksStore
+	Pool         *pgxpool.Pool
+	HotPool      *pgxpool.Pool
+	StatePool    *pgxpool.Pool
+	stateReplica *pgxpool.Pool
+	singleHot    bool
+	Split        *SplitProvider
+	Kvrocks      *KvrocksStore
 
 	RouterUtimeMargin uint64
 }
@@ -83,9 +84,9 @@ func NewDbClient(dsn string, maxconns int, minconns int, kvrocks *KvrocksStore) 
 }
 
 type DatabaseConfig struct {
-	PG, Hot, State     string
-	MaxConns, MinConns int
-	SplitTTL           time.Duration
+	PG, Hot, State, StateReplica string
+	MaxConns, MinConns           int
+	SplitTTL                     time.Duration
 }
 
 func (cfg DatabaseConfig) open(dsn string, roles ...string) (*pgxpool.Pool, string, error) {
@@ -130,6 +131,17 @@ func NewAPIClient(cfg DatabaseConfig, kvrocks *KvrocksStore) (*DbClient, error) 
 			return nil, fmt.Errorf("-pg-state: %w", err)
 		}
 	}
+	if cfg.StateReplica != "" {
+		if kvrocks != nil {
+			db.Close()
+			return nil, fmt.Errorf("-pg-state-replica cannot be combined with Kvrocks")
+		}
+		db.stateReplica, err = makePool(cfg.StateReplica, cfg.MaxConns, 0)
+		if err != nil {
+			db.Close()
+			return nil, fmt.Errorf("-pg-state-replica: %w", err)
+		}
+	}
 	if cfg.Hot != "" {
 		db.HotPool, _, err = cfg.open(cfg.Hot, "hot")
 		if err != nil {
@@ -142,6 +154,9 @@ func NewAPIClient(cfg DatabaseConfig, kvrocks *KvrocksStore) (*DbClient, error) 
 }
 
 func (db *DbClient) Close() {
+	if db.stateReplica != nil {
+		db.stateReplica.Close()
+	}
 	if db.StatePool != nil && db.StatePool != db.Pool {
 		db.StatePool.Close()
 	}

@@ -385,8 +385,13 @@ func (fc *fedConns) calculateBalanceChanges(
 	}
 
 	var state SQLQueryer = conn
-	if fc.db.StatePool != fc.db.Pool {
-		state = fc.db.StatePool
+	if len(candidates) > 0 && fc.db.Kvrocks == nil && fc.db.StatePool != fc.db.Pool {
+		tx, release, err := fc.db.stateSnapshot(settings)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+		state = tx
 	}
 	wallets, err := checkJettonWallets(candidates, state, fc.db.Kvrocks, settings)
 	if err != nil {

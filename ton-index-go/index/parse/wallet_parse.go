@@ -127,7 +127,7 @@ var walletParsersMap = map[string]walletInfoParser{
 
 func ParseWalletState(state models.AccountStateFull) (*models.WalletState, error) {
 	var info models.WalletState
-	if state.AccountAddress != nil && state.DataBoc != nil {
+	if state.CodeHash != nil && state.DataBoc != nil {
 		if parser, ok := walletParsersMap[state.CodeHash.String()]; ok {
 			if err := parser.Parse(state.DataBoc.String(), &info); err != nil {
 				return nil, err

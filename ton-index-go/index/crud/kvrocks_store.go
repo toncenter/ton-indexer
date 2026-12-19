@@ -553,22 +553,6 @@ func addressesToIDs(addresses []models.AccountAddress) []string {
 	return ids
 }
 
-func uniqueAccountAddresses(addresses []models.AccountAddress) []models.AccountAddress {
-	seen := make(map[models.AccountAddress]struct{}, len(addresses))
-	unique := make([]models.AccountAddress, 0, len(addresses))
-	for _, address := range addresses {
-		if (&address).IsAddressNone() {
-			continue
-		}
-		if _, ok := seen[address]; ok {
-			continue
-		}
-		seen[address] = struct{}{}
-		unique = append(unique, address)
-	}
-	return unique
-}
-
 func stringsToAddresses(ids []string) []models.AccountAddress {
 	addresses := make([]models.AccountAddress, 0, len(ids))
 	for _, id := range ids {

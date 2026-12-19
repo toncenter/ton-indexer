@@ -187,7 +187,7 @@ func applyMetadataImageTransforms(metadata models.Metadata) {
 	}
 }
 
-func QueryMetadataImpl(addr_list []models.AccountAddress, conn *pgxpool.Conn, settings models.RequestSettings) (models.Metadata, error) {
+func QueryMetadataImpl(addr_list []models.AccountAddress, conn SQLQueryer, settings models.RequestSettings) (models.Metadata, error) {
 	if settings.UseCache {
 		metadata, err := services.AddressInfoCacheClient.GetMetadata(addr_list)
 		if err != nil {
@@ -214,11 +214,18 @@ func QueryMetadataImpl(addr_list []models.AccountAddress, conn *pgxpool.Conn, se
 		addr_list = append(addr_list, additional_addrs...)
 	}
 
-	query := "select n.address, m.valid, 'nft_items' as type, m.name, m.symbol, m.description, m.image, m.extra, n.index from nft_items n left join address_metadata m on n.address = m.address and m.type = 'nft_items' where n.address = ANY($1::tonaddr[]) and not n.destroyed" +
-		" union all " +
-		"select c.address, m.valid, 'nft_collections' as type, m.name, m.symbol, m.description, m.image, m.extra, null as index from nft_collections c left join address_metadata m on c.address = m.address and m.type = 'nft_collections' where c.address = ANY($1::tonaddr[]) and not c.destroyed" +
-		" union all " +
-		"select j.address, m.valid, 'jetton_masters' as type, m.name, m.symbol, m.description, m.image, m.extra, null as index from jetton_masters j left join address_metadata m on j.address = m.address and m.type = 'jetton_masters'  where j.address = ANY($1::tonaddr[]) and not j.destroyed"
+	const query = `SELECT t.address, m.valid, t.type, m.name, m.symbol, m.description, m.image, m.extra,
+			t.index, m.is_nsfw, m.is_scam
+		FROM (
+			SELECT address, 'nft_items' AS type, index FROM nft_items
+			WHERE address = ANY($1::tonaddr[]) AND NOT destroyed
+			UNION ALL
+			SELECT address, 'nft_collections', NULL FROM nft_collections
+			WHERE address = ANY($1::tonaddr[]) AND NOT destroyed
+			UNION ALL
+			SELECT address, 'jetton_masters', NULL FROM jetton_masters
+			WHERE address = ANY($1::tonaddr[]) AND NOT destroyed
+		) t LEFT JOIN address_metadata m USING (address, type)`
 
 	rows, err := conn.Query(ctx, query, tonaddrArrayParam(addr_list))
 	if err != nil {
@@ -231,7 +238,7 @@ func QueryMetadataImpl(addr_list []models.AccountAddress, conn *pgxpool.Conn, se
 
 	for rows.Next() {
 		var row models.TokenInfo
-		err := rows.Scan(&row.Address, &row.Valid, &row.Type, &row.Name, &row.Symbol, &row.Description, &row.Image, &row.Extra, &row.NftIndex)
+		err := rows.Scan(&row.Address, &row.Valid, &row.Type, &row.Name, &row.Symbol, &row.Description, &row.Image, &row.Extra, &row.NftIndex, &row.IsNsfw, &row.IsScam)
 		if err != nil {
 			return nil, models.IndexError{Code: 500, Message: err.Error()}
 		}
@@ -266,6 +273,10 @@ func QueryMetadataImpl(addr_list []models.AccountAddress, conn *pgxpool.Conn, se
 				})
 			}
 		}
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 
 	metadata := models.Metadata{}
@@ -317,41 +328,9 @@ func (db *DbClient) queryKvrocksAddressBook(addrList []models.AccountAddress, se
 }
 
 func (db *DbClient) QueryAddressBookByAddresses(addrList []models.AccountAddress, settings models.RequestSettings) (models.AddressBook, error) {
-	if len(addrList) == 0 || settings.NoAddressBook {
-		return models.AddressBook{}, nil
-	}
-	if db == nil {
-		return nil, models.IndexError{Code: 500, Message: "address book backend is not configured"}
-	}
-
-	addrSet := make(map[models.AccountAddress]struct{}, len(addrList))
-	uniqueAddrList := make([]models.AccountAddress, 0, len(addrList))
-	for _, addr := range addrList {
-		if addr.IsAddressNone() {
-			continue
-		}
-		if _, ok := addrSet[addr]; ok {
-			continue
-		}
-		addrSet[addr] = struct{}{}
-		uniqueAddrList = append(uniqueAddrList, addr)
-	}
-	if len(uniqueAddrList) == 0 {
-		return models.AddressBook{}, nil
-	}
-
-	if db.Kvrocks != nil {
-		return QueryAddressBookImplKvrocks(uniqueAddrList, db.Kvrocks, settings)
-	}
-	if db.StatePool == nil {
-		return nil, models.IndexError{Code: 500, Message: "PostgreSQL address book backend is not configured"}
-	}
-	conn, releaseConn, err := acquireConnForRequest(db.StatePool, settings)
-	if err != nil {
-		return nil, models.IndexError{Code: 500, Message: err.Error()}
-	}
-	defer releaseConn()
-	return QueryAddressBookImpl(uniqueAddrList, conn, settings)
+	settings.NoMetadata = true
+	book, _, err := db.enrichPage(addrList, settings)
+	return book, err
 }
 
 func SubstituteImgproxyBaseUrl(metadata *models.Metadata, base_url string) {
@@ -378,7 +357,7 @@ func SubstituteImgproxyBaseUrl(metadata *models.Metadata, base_url string) {
 	}
 }
 
-func QueryAddressBookImpl(addr_list []models.AccountAddress, conn *pgxpool.Conn, settings models.RequestSettings) (models.AddressBook, error) {
+func QueryAddressBookImpl(addr_list []models.AccountAddress, conn SQLQueryer, settings models.RequestSettings) (models.AddressBook, error) {
 	if settings.UseCache {
 		book, err := services.AddressInfoCacheClient.GetAddressBook(addr_list)
 		if err != nil {
@@ -387,108 +366,47 @@ func QueryAddressBookImpl(addr_list []models.AccountAddress, conn *pgxpool.Conn,
 			return book, nil
 		}
 	}
-	book := models.AddressBook{}
-	quote_addr_list := []string{}
-	for _, item := range addr_list {
-		quote_addr_list = append(quote_addr_list, fmt.Sprintf("'%s'", item.FilterString()))
+	query := `SELECT a.account, las.code_hash, cm.methods, dns.domain
+		FROM unnest($1::tonaddr[]) AS a(account)
+		LEFT JOIN latest_account_states las ON las.account = a.account
+		LEFT JOIN contract_methods cm ON cm.code_hash = las.code_hash
+		LEFT JOIN (
+			SELECT DISTINCT ON (d.nft_item_owner) d.nft_item_owner, d.domain
+			FROM dns_entries d
+			WHERE d.nft_item_owner = ANY($1::tonaddr[])
+			  AND d.nft_item_owner::text = d.dns_wallet::text AND NOT d.destroyed`
+	if settings.DnsSelfAssignedOnly {
+		query += ` AND ` + dnsWriterIsOwner
 	}
+	query += ` ORDER BY d.nft_item_owner, length(d.domain), d.domain
+		) dns ON dns.nft_item_owner = a.account`
+	ctx, cancel := requestContext(settings)
+	defer cancel()
+	rows, err := conn.Query(ctx, query, tonaddrArrayParam(addr_list))
+	if err != nil {
+		return nil, models.IndexError{Code: 500, Message: err.Error()}
+	}
+	defer rows.Close()
 
-	// read address book first
-	book_tmp := models.AddressBook{}
-	addr_list_str := strings.Join(quote_addr_list, ",")
-	{
-		query := fmt.Sprintf(`SELECT las.account, las.code_hash, cm.methods
-							FROM latest_account_states las
-							LEFT JOIN contract_methods cm ON las.code_hash = cm.code_hash
-							WHERE las.account IN (%s)`, addr_list_str)
-		ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
-		defer cancel_ctx()
-		rows, err := conn.Query(ctx, query)
-		if err != nil {
+	book := make(models.AddressBook, len(addr_list))
+	for rows.Next() {
+		var account models.AccountAddress
+		var codeHash *models.HashType
+		var methods []uint32
+		var domain *string
+		if err := rows.Scan(&account, &codeHash, &methods, &domain); err != nil {
 			return nil, models.IndexError{Code: 500, Message: err.Error()}
 		}
-		defer rows.Close()
-
-		for rows.Next() {
-			var account models.AccountAddress
-			var code_hash *models.HashType
-			var methods *[]uint32
-			if err := rows.Scan(&account, &code_hash, &methods); err == nil {
-				addr_str := models.GetAccountAddressFriendly(account, code_hash, settings.IsTestnet)
-
-				// detect interfaces
-				var interfaces []string
-				if code_hash != nil || methods != nil {
-					codeHashStr := ""
-					if code_hash != nil {
-						codeHashStr = code_hash.String()
-					}
-					var methodIDs []uint32
-					if methods != nil {
-						methodIDs = *methods
-					}
-					interfaces = detect.DetectInterface(codeHashStr, methodIDs)
-				}
-
-				interfacesPtr := &interfaces
-				book_tmp[account] = models.AddressBookRow{
-					UserFriendly: &addr_str,
-					Domain:       nil,
-					Interfaces:   interfacesPtr,
-				}
-			} else {
-				return nil, models.IndexError{Code: 500, Message: err.Error()}
-			}
+		friendly := models.GetAccountAddressFriendly(account, codeHash, settings.IsTestnet)
+		hash := ""
+		if codeHash != nil {
+			hash = codeHash.String()
 		}
-		if rows.Err() != nil {
-			return nil, models.IndexError{Code: 500, Message: rows.Err().Error()}
-		}
+		interfaces := detect.DetectInterface(hash, methods)
+		book[account] = models.AddressBookRow{UserFriendly: &friendly, Domain: domain, Interfaces: &interfaces}
 	}
-
-	// read dns entries
-	{
-		query := fmt.Sprintf(`select distinct on(nft_item_owner) nft_item_owner, domain from dns_entries
-			where nft_item_owner in (%s)
-			and nft_item_owner = dns_wallet
-			and not destroyed
-			order by nft_item_owner, length(domain)`, addr_list_str)
-		ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
-		defer cancel_ctx()
-		rows, err := conn.Query(ctx, query)
-		if err != nil {
-			return nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-		defer rows.Close()
-
-		for rows.Next() {
-			var account models.AccountAddress
-			var domain *string
-			if err := rows.Scan(&account, &domain); err == nil {
-				if book_rec, ok := book_tmp[account]; ok {
-					book_rec.Domain = domain
-					book_tmp[account] = book_rec
-				}
-			} else {
-				return nil, models.IndexError{Code: 500, Message: err.Error()}
-			}
-		}
-		if rows.Err() != nil {
-			return nil, models.IndexError{Code: 500, Message: rows.Err().Error()}
-		}
-	}
-
-	for _, addr := range addr_list {
-		if rec, ok := book_tmp[addr]; ok {
-			book[addr] = rec
-		} else {
-			addr_str := models.GetAccountAddressFriendly(addr, nil, settings.IsTestnet)
-			emptyInterfaces := []string{}
-			book[addr] = models.AddressBookRow{
-				UserFriendly: &addr_str,
-				Domain:       nil,
-				Interfaces:   &emptyInterfaces,
-			}
-		}
+	if err := rows.Err(); err != nil {
+		return nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
 	return book, nil
 }
@@ -507,28 +425,10 @@ func (db *DbClient) QueryMetadata(
 	return db.QueryMetadataByAddresses(addr_list, settings)
 }
 
-func (db *DbClient) QueryMetadataByAddresses(
-	addrList []models.AccountAddress,
-	settings models.RequestSettings,
-) (models.Metadata, error) {
-	if len(addrList) == 0 || settings.NoMetadata {
-		return models.Metadata{}, nil
-	}
-	if db == nil {
-		return nil, models.IndexError{Code: 500, Message: "metadata backend is not configured"}
-	}
-	if db.Kvrocks != nil {
-		return QueryMetadataImplKvrocks(addrList, settings, db.Kvrocks)
-	}
-	if db.StatePool == nil {
-		return nil, models.IndexError{Code: 500, Message: "PostgreSQL metadata backend is not configured"}
-	}
-	conn, releaseConn, err := acquireConnForRequest(db.StatePool, settings)
-	if err != nil {
-		return nil, models.IndexError{Code: 500, Message: err.Error()}
-	}
-	defer releaseConn()
-	return QueryMetadataImpl(addrList, conn, settings)
+func (db *DbClient) QueryMetadataByAddresses(addrList []models.AccountAddress, settings models.RequestSettings) (models.Metadata, error) {
+	settings.NoAddressBook = true
+	_, metadata, err := db.enrichPage(addrList, settings)
+	return metadata, err
 }
 
 func (db *DbClient) QueryAddressBook(
@@ -546,35 +446,10 @@ func (db *DbClient) QueryAddressBook(
 			mapping[addr] = ""
 		}
 	}
-	if db.Kvrocks != nil {
-		book, err := QueryAddressBookImplKvrocks(addr_list, db.Kvrocks, settings)
-		if err != nil {
-			return nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-
-		new_addr_book := models.GenericAddressBook{}
-		for k, v := range mapping {
-			if vv, ok := book[v]; ok {
-				new_addr_book[k] = vv
-			} else {
-				emptyInterfaces := []string{}
-				new_addr_book[k] = models.AddressBookRow{
-					UserFriendly: nil,
-					Domain:       nil,
-					Interfaces:   &emptyInterfaces,
-				}
-			}
-		}
-		return new_addr_book, nil
-	}
-	conn, releaseConn, err := acquireConnForRequest(db.StatePool, settings)
+	settings.NoAddressBook = false
+	book, err := db.QueryAddressBookByAddresses(addr_list, settings)
 	if err != nil {
-		return nil, models.IndexError{Code: 500, Message: err.Error()}
-	}
-	defer releaseConn()
-	book, err := QueryAddressBookImpl(addr_list, conn, settings)
-	if err != nil {
-		return nil, models.IndexError{Code: 500, Message: err.Error()}
+		return nil, err
 	}
 
 	new_addr_book := models.GenericAddressBook{}

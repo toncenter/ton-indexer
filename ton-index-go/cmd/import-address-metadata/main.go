@@ -10,6 +10,8 @@ import (
 	"log"
 	"os"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
@@ -69,19 +71,21 @@ func readKvrocks(ctx context.Context, addr string, db int, write writeBatch) err
 			return err
 		}
 		for chunk := range slices.Chunk(keys, batchSize) {
-			values, err := client.MGet(ctx, chunk...).Result()
+			fields := make([]string, 0, 3*len(chunk))
+			for _, key := range chunk {
+				base := strings.TrimSuffix(key, "payload")
+				fields = append(fields, key, base+"is_nsfw", base+"is_scam")
+			}
+			values, err := client.MGet(ctx, fields...).Result()
 			if err != nil {
 				return err
 			}
 			batch := make([]json.RawMessage, len(chunk))
-			for i, v := range values {
-				data, ok := v.(string)
-				var key struct{ Address, Type string }
-				if !ok || json.Unmarshal([]byte(data), &key) != nil || key.Address == "" || key.Type == "" ||
-					chunk[i] != prefix+key.Address+":"+key.Type+":payload" {
-					return fmt.Errorf("missing or inconsistent metadata for key %q", chunk[i])
+			for i, key := range chunk {
+				batch[i], err = kvMetadata(key, values[3*i:3*i+3])
+				if err != nil {
+					return err
 				}
-				batch[i] = json.RawMessage(data)
 			}
 			if err := write(batch); err != nil {
 				return err
@@ -94,18 +98,47 @@ func readKvrocks(ctx context.Context, addr string, db int, write writeBatch) err
 	}
 }
 
+func kvMetadata(key string, fields []any) (json.RawMessage, error) {
+	data, ok := fields[0].(string)
+	var id struct{ Address, Type string }
+	if !ok || json.Unmarshal([]byte(data), &id) != nil || id.Address == "" || id.Type == "" ||
+		key != prefix+id.Address+":"+id.Type+":payload" {
+		return nil, fmt.Errorf("missing or inconsistent metadata for key %q", key)
+	}
+	if fields[1] == nil && fields[2] == nil {
+		return json.RawMessage(data), nil
+	}
+	var row map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(data), &row); err != nil {
+		return nil, err
+	}
+	for i, flag := range []string{"is_nsfw", "is_scam"} {
+		if fields[i+1] == nil {
+			continue
+		}
+		b, err := strconv.ParseBool(fmt.Sprint(fields[i+1]))
+		if err != nil {
+			return nil, fmt.Errorf("%s for %q: %w", flag, key, err)
+		}
+		row[flag] = json.RawMessage(strconv.FormatBool(b))
+	}
+	return json.Marshal(row)
+}
+
 // SCAN can return a key more than once. Keep JSON values intact, including
 // arbitrary-precision numbers in extra and nullable fields of older tables.
 const upsert = `
     INSERT INTO address_metadata AS dst
-        (address,type,valid,name,description,extra,symbol,image,updated_at,expires_at,reindex_allowed)
+        (address,type,valid,name,description,extra,symbol,image,updated_at,expires_at,reindex_allowed,is_nsfw,is_scam)
     SELECT DISTINCT ON (address,type)
-        address,type,valid,name,description,extra,symbol,image,updated_at,expires_at,coalesce(reindex_allowed,true)
+        address,type,valid,name,description,extra,symbol,image,updated_at,expires_at,coalesce(reindex_allowed,true),
+        coalesce(is_nsfw,false),coalesce(is_scam,false)
     FROM jsonb_populate_recordset(NULL::address_metadata,$1::jsonb)
     ON CONFLICT(address,type) DO UPDATE SET
         valid=excluded.valid, name=excluded.name, description=excluded.description, extra=excluded.extra,
         symbol=excluded.symbol, image=excluded.image, updated_at=excluded.updated_at,
-        expires_at=excluded.expires_at, reindex_allowed=excluded.reindex_allowed
+        expires_at=excluded.expires_at, reindex_allowed=excluded.reindex_allowed,
+        is_nsfw=excluded.is_nsfw, is_scam=excluded.is_scam
     WHERE (dst.updated_at IS NULL OR dst.updated_at<=excluded.updated_at)
       AND dst IS DISTINCT FROM excluded`
 

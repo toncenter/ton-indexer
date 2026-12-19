@@ -112,6 +112,8 @@ def check_kvrocks(target):
         row = dict(address=item, type="kv", valid=True, extra={"n": 2**63+1}, updated_at=55, expires_at=66)
         cmd = [metadata, "-pg", target, "-source-kvrocks", addr]
         run(*redis, "set", key, json.dumps(row))
+        run(*redis, "set", key.replace(":payload", ":is_nsfw"), "1")
+        run(*redis, "set", key.replace(":payload", ":is_scam"), "true")
         # Go past the SCAN hint and MGET batch size.
         for start in range(0, 1000, 100):
             pairs = []
@@ -124,6 +126,9 @@ def check_kvrocks(target):
         assert sql(target, """SELECT extra->>'n',updated_at,expires_at,reindex_allowed
                               FROM address_metadata WHERE type='kv' AND reindex_allowed""") == f"{2**63+1}|55|66|t"
         assert sql(target, "SELECT count(*) FROM address_metadata WHERE type='kv'") == "1001"
+        assert sql(target, "SELECT count(*) FROM address_metadata WHERE is_nsfw AND is_scam") == "1"
+        run(*redis, "set", key.replace(":payload", ":is_scam"), "invalid")
+        run(*cmd, error="is_scam")
         run(*redis, "set", key, "{}")
         run(*cmd, error="inconsistent metadata")
         print("Kvrocks passed")

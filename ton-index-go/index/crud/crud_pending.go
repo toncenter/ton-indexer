@@ -31,9 +31,7 @@ func (db *DbClient) QueryPendingActions(settings models.RequestSettings, emulate
 	}
 
 	actions := []models.Action{}
-	book := models.AddressBook{}
 	addr_map := map[models.AccountAddress]bool{}
-	metadata := models.Metadata{}
 
 	for _, raw_action := range raw_actions {
 		parse.CollectAddressesFromAction(&addr_map, &raw_action)
@@ -65,34 +63,9 @@ func (db *DbClient) QueryPendingActions(settings models.RequestSettings, emulate
 		}
 	}
 
-	if len(addr_map) > 0 {
-		var addr_list []models.AccountAddress
-		for k := range addr_map {
-			addr_list = append(addr_list, k)
-		}
-		if db.Kvrocks != nil {
-			releaseConn()
-			book, metadata, err = db.queryKvrocksEnrichment(addr_list, settings)
-			if err != nil {
-				return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-			}
-		} else {
-			if !settings.NoAddressBook {
-				book, err = QueryAddressBookImpl(addr_list, conn, settings)
-				if err != nil {
-					return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-				}
-			}
-			if !settings.NoMetadata {
-				metadata, err = QueryMetadataImpl(addr_list, conn, settings)
-				if err != nil {
-					return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-				}
-			}
-		}
-	}
-
-	return actions, book, metadata, nil
+	releaseConn()
+	book, metadata, err := db.enrichHistoryPage(addr_map, settings)
+	return actions, book, metadata, err
 }
 
 func (db *DbClient) QueryPendingTraces(settings models.RequestSettings, emulatedContext *EmulatedTracesContext, request models.PendingTracesRequest) ([]models.Trace, models.AddressBook, models.Metadata, error) {
@@ -113,33 +86,9 @@ func (db *DbClient) QueryPendingTraces(settings models.RequestSettings, emulated
 		return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
 
-	book := models.AddressBook{}
-	metadata := models.Metadata{}
-
-	if len(addr_list) > 0 {
-		if db.Kvrocks != nil {
-			releaseConn()
-			book, metadata, err = db.queryKvrocksEnrichment(addr_list, settings)
-			if err != nil {
-				return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-			}
-		} else {
-			if !settings.NoAddressBook {
-				book, err = QueryAddressBookImpl(addr_list, conn, settings)
-				if err != nil {
-					return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-				}
-			}
-			if !settings.NoMetadata {
-				metadata, err = QueryMetadataImpl(addr_list, conn, settings)
-				if err != nil {
-					return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-				}
-			}
-		}
-	}
-
-	return res, book, metadata, nil
+	releaseConn()
+	book, metadata, err := db.enrichPage(addr_list, settings)
+	return res, book, metadata, err
 }
 
 func (db *DbClient) QueryPendingTransactions(
@@ -181,19 +130,9 @@ func (db *DbClient) QueryPendingTransactions(
 			}
 		}
 	}
-	book := models.AddressBook{}
-	if len(addr_list) > 0 {
-		if db.Kvrocks != nil {
-			releaseConn()
-			book, err = QueryAddressBookImplKvrocks(addr_list, db.Kvrocks, settings)
-		} else {
-			book, err = QueryAddressBookImpl(addr_list, conn, settings)
-		}
-		if err != nil {
-			return nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-	}
-	return txs, book, nil
+	releaseConn()
+	book, err := db.QueryAddressBookByAddresses(addr_list, settings)
+	return txs, book, err
 }
 
 func queryCompletedEmulatedTraces(emulatedContext *EmulatedTracesContext,

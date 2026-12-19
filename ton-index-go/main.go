@@ -35,6 +35,7 @@ type Settings struct {
 	PgDsn             string
 	PgHotDsn          string
 	PgStateDsn        string
+	PgStateReplicaDsn string
 	PgMasterDsn       string
 	TaskChannelSize   int
 	MaxConns          int
@@ -2742,6 +2743,7 @@ func main() {
 	flag.StringVar(&settings.PgHotDsn, "pg-hot", "",
 		"Hot history DSN when -pg is the cold archive")
 	flag.StringVar(&settings.PgStateDsn, "pg-state", "", "State DSN for hot or cold history (omit for standalone)")
+	flag.StringVar(&settings.PgStateReplicaDsn, "pg-state-replica", "", "Optional state or standalone replica DSN, checked against the primary watermark")
 	flag.StringVar(&settings.PgMasterDsn, "pg-master", "", "PostgreSQL connection string with write access")
 	flag.StringVar(&settings.Request.V2Endpoint, "v2", "", "TON HTTP API endpoint for proxied methods")
 	flag.StringVar(&settings.Request.V2ApiKey, "v2-apikey", "", "API key for TON HTTP API endpoint")
@@ -2756,7 +2758,7 @@ func main() {
 	flag.StringVar(&settings.InstanceName, "name", "Go", "Instance name to show in Swagger UI")
 	flag.BoolVar(&settings.Prefork, "prefork", false, "Prefork workers")
 	flag.BoolVar(&settings.Request.IsTestnet, "testnet", false, "Use testnet address book")
-	flag.BoolVar(&settings.Request.DnsSelfAssignedOnly, "dns-self-assigned-only", false, "Show only self-assigned DNS domains in the address book (Kvrocks only)")
+	flag.BoolVar(&settings.Request.DnsSelfAssignedOnly, "dns-self-assigned-only", false, "Show only self-assigned DNS domains in the address book and mark DNS records")
 	flag.BoolVar(&settings.Debug, "debug", false, "Run service in debug mode")
 	flag.IntVar(&timeout_ms, "query-timeout", 3000, "Query timeout in milliseconds")
 	flag.IntVar(&settings.Request.DefaultLimit, "default-limit", 100, "Default value for limit")
@@ -2778,9 +2780,6 @@ func main() {
 	settings.Request.Timeout = time.Duration(timeout_ms) * time.Millisecond
 	if settings.CacheServiceUrl != "" && settings.Request.DnsSelfAssignedOnly {
 		log.Fatal("-dns-self-assigned-only cannot be combined with -cache-service-url")
-	}
-	if settings.Request.DnsSelfAssignedOnly && kvrocks_addr == "" && kvrocks_sentinels == "" {
-		log.Fatal("-dns-self-assigned-only requires -kvrocks or -kvrocks-sentinels")
 	}
 	if settings.CacheServiceUrl == "" {
 		settings.UseCache = false
@@ -2817,7 +2816,8 @@ func main() {
 
 	pool, err = crud.NewAPIClient(crud.DatabaseConfig{
 		PG: settings.PgDsn, Hot: settings.PgHotDsn, State: settings.PgStateDsn,
-		MaxConns: settings.MaxConns, MinConns: settings.MinConns,
+		StateReplica: settings.PgStateReplicaDsn,
+		MaxConns:     settings.MaxConns, MinConns: settings.MinConns,
 		SplitTTL: time.Millisecond * time.Duration(hotcold_split_ttl_ms),
 	}, kvrocks_store)
 	if err != nil {

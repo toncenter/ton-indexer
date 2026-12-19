@@ -2,124 +2,89 @@ package crud
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"strings"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/detect"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/parse"
+	"github.com/toncenter/ton-indexer/ton-index-go/index/rowdata"
 )
 
-func buildAccountStatesQuery(account_req models.AccountRequest, settings models.RequestSettings) (string, error) {
-	clmn_query_default := `A.account, A.hash, A.balance, A.balance_extra_currencies, A.account_status, A.frozen_hash, A.last_trans_hash, A.last_trans_lt, A.data_hash, A.code_hash, `
-	clmn_query := clmn_query_default + `A.data_boc, A.code_boc, C.methods`
-	from_query := `latest_account_states as A left join contract_methods as C on A.code_hash = C.code_hash`
-	filter_list := []string{}
-	filter_query := ``
-	orderby_query := ``
-
-	// build query
-	if v := account_req.AccountAddress; v != nil {
-		f_str := ``
-		f_str = filterByArray("A.account", v)
-		if len(f_str) > 0 {
-			filter_list = append(filter_list, f_str)
-		}
+func buildAccountStatesQuery(req models.AccountRequest, walletOnly bool) string {
+	bocs := "NULL, NULL"
+	from := `latest_account_states A LEFT JOIN contract_methods C ON A.code_hash = C.code_hash`
+	if walletOnly {
+		bocs = "A.data_boc, NULL"
+	} else if req.IncludeBOC == nil || *req.IncludeBOC {
+		bocs = "A.data_boc, B.code_boc"
+		from += ` LEFT JOIN account_codes B ON A.code_hash = B.code_hash`
 	}
-	if v := account_req.CodeHash; v != nil {
-		f_str := ``
-		f_str = filterByArray("A.code_hash", v)
-		if len(f_str) > 0 {
-			filter_list = append(filter_list, f_str)
-		}
+	query := `SELECT A.account, A.hash, A.balance, A.balance_extra_currencies, A.account_status,
+		A.frozen_hash, A.last_trans_hash, A.last_trans_lt, A.data_hash, A.code_hash, ` +
+		bocs + `, C.methods FROM ` + from
+	var filters []string
+	if f := filterByArray("A.account", req.AccountAddress); f != "" {
+		filters = append(filters, f)
 	}
-	if v := account_req.IncludeBOC; v != nil && !*v {
-		clmn_query = clmn_query_default + `NULL, NULL, C.methods`
+	if f := filterByArray("A.code_hash", req.CodeHash); f != "" {
+		filters = append(filters, f)
 	}
-
-	if len(filter_list) > 0 {
-		filter_query = ` where ` + strings.Join(filter_list, " and ")
+	if len(filters) > 0 {
+		query += " WHERE " + strings.Join(filters, " AND ")
 	}
-	query := `select ` + clmn_query
-	query += ` from ` + from_query
-	query += filter_query
-	query += orderby_query
-	query += ` limit 1000`
-	// log.Println(query)
-	return query, nil
+	return query + " LIMIT 1000"
 }
 
-func queryAccountStateFullImpl(query string, conn *pgxpool.Conn, settings models.RequestSettings) ([]models.AccountStateFull, error) {
-	acsts := []models.AccountStateFull{}
-	{
-		ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
-		defer cancel_ctx()
-		rows, err := conn.Query(ctx, query)
+func queryAccountStateFullImpl(query string, conn SQLQueryer, settings models.RequestSettings) ([]models.AccountStateFull, error) {
+	ctx, cancel := requestContext(settings)
+	defer cancel()
+	rows, err := conn.Query(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	states := []models.AccountStateFull{}
+	for rows.Next() {
+		state, err := parse.ScanAccountStateFull(rows)
 		if err != nil {
-			return nil, models.IndexError{Code: 500, Message: err.Error()}
+			return nil, err
 		}
-		// select {
-		// case <-ctx.Done():
-		// 	return nil, fmt.Errorf("query timeout %v", settings.Timeout)
-		// default:
-		// }
-		defer rows.Close()
-
-		for rows.Next() {
-			if acst, err := parse.ScanAccountStateFull(rows); err == nil {
-				acsts = append(acsts, *acst)
-			} else {
-				return nil, models.IndexError{Code: 500, Message: err.Error()}
-			}
-		}
-		if rows.Err() != nil {
-			return nil, models.IndexError{Code: 500, Message: rows.Err().Error()}
-		}
-		if err := detect.MarkAccountStates(acsts); err != nil {
-			methodIds := make([]string, len(acsts))
-			for i, t := range acsts {
-				if t.ContractMethods != nil {
-					methodIds[i] = strings.Join(strings.Fields(fmt.Sprint(*t.ContractMethods)), ",")
-				} else {
-					methodIds[i] = "nil"
-				}
-			}
-			log.Printf("Error marking account states with method ids %v: %v", methodIds, err)
-		}
+		states = append(states, *state)
 	}
-	return acsts, nil
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return states, detect.MarkAccountStates(states)
 }
 
-func queryTopAccountBalancesImpl(query string, conn *pgxpool.Conn, settings models.RequestSettings) ([]models.AccountBalance, error) {
-	acsts := []models.AccountBalance{}
-	{
-		ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
-		defer cancel_ctx()
-		rows, err := conn.Query(ctx, query)
+func queryTopAccountBalancesImpl(query string, conn SQLQueryer, settings models.RequestSettings) ([]models.AccountBalance, error) {
+	ctx, cancel := requestContext(settings)
+	defer cancel()
+	rows, err := conn.Query(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	balances := []models.AccountBalance{}
+	for rows.Next() {
+		balance, err := parse.ScanAccountBalance(rows)
 		if err != nil {
-			return nil, models.IndexError{Code: 500, Message: err.Error()}
+			return nil, err
 		}
-		defer rows.Close()
-
-		for rows.Next() {
-			if acst, err := parse.ScanAccountBalance(rows); err == nil {
-				acsts = append(acsts, *acst)
-			} else {
-				return nil, models.IndexError{Code: 500, Message: err.Error()}
-			}
-		}
-		if rows.Err() != nil {
-			return nil, models.IndexError{Code: 500, Message: rows.Err().Error()}
-		}
+		balances = append(balances, *balance)
 	}
-	return acsts, nil
+	return balances, rows.Err()
 }
 
-func (db *DbClient) QueryAccountStates(
+func (db *DbClient) QueryAccountStates(req models.AccountRequest, settings models.RequestSettings) ([]models.AccountStateFull, models.AddressBook, models.Metadata, error) {
+	return db.queryAccountStates(req, settings, false)
+}
+
+func (db *DbClient) queryAccountStates(
 	account_req models.AccountRequest,
 	settings models.RequestSettings,
+	walletOnly bool,
 ) ([]models.AccountStateFull, models.AddressBook, models.Metadata, error) {
 	if db.Kvrocks != nil {
 		ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
@@ -141,16 +106,11 @@ func (db *DbClient) QueryAccountStates(
 		return res, book, metadata, nil
 	}
 
-	query, err := buildAccountStatesQuery(account_req, settings)
+	query := buildAccountStatesQuery(account_req, walletOnly)
 	if settings.DebugRequest {
 		log.Println("Debug query:", query)
 	}
-	if err != nil {
-		return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-	}
-
-	// read data
-	conn, releaseConn, err := acquireConnForRequest(db.Pool, settings)
+	conn, releaseConn, err := db.stateSnapshot(settings)
 	if err != nil {
 		return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
@@ -161,30 +121,14 @@ func (db *DbClient) QueryAccountStates(
 		return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
 
-	book := models.AddressBook{}
-	metadata := models.Metadata{}
 	addr_list := []models.AccountAddress{}
 	for _, t := range res {
 		if t.AccountAddress != nil {
 			addr_list = append(addr_list, *t.AccountAddress)
 		}
 	}
-	if len(addr_list) > 0 {
-		if !settings.NoAddressBook {
-			book, err = QueryAddressBookImpl(addr_list, conn, settings)
-			if err != nil {
-				return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-			}
-		}
-		if !settings.NoMetadata {
-			metadata, err = QueryMetadataImpl(addr_list, conn, settings)
-			if err != nil {
-				return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-			}
-		}
-	}
-
-	return res, book, metadata, nil
+	book, metadata, err := enrichState(conn, uniqueAccountAddresses(addr_list), settings)
+	return res, book, metadata, err
 }
 
 func (db *DbClient) QueryWalletStates(
@@ -194,7 +138,7 @@ func (db *DbClient) QueryWalletStates(
 	// include_boc controls the accountStates response. Wallet parsing always
 	// needs the data BOC, even though WalletState never returns the BOC itself.
 	account_req.IncludeBOC = new(true)
-	states, book, metadata, err := db.QueryAccountStates(account_req, settings)
+	states, book, metadata, err := db.queryAccountStates(account_req, settings, true)
 	if err != nil {
 		return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
@@ -229,7 +173,7 @@ func (db *DbClient) FillPQKeysPublished(wallets []models.WalletState, settings m
 	// Return only matching positions. EXISTS stops at the first publication
 	// even if a wallet has published many times.
 	rows, err := pool.Query(ctx, `SELECT a.pos - 1 FROM unnest($1::tonaddr[]) WITH ORDINALITY AS a(wallet, pos)
-		WHERE EXISTS (SELECT 1 FROM pq_key_publications p WHERE p.wallet = a.wallet)`, addresses)
+		WHERE EXISTS (SELECT 1 FROM pq_key_publications p WHERE p.wallet = a.wallet AND p.mc_seqno <= `+rowdata.FinalizedMC+`)`, addresses)
 	if err != nil {
 		return err
 	}
@@ -263,7 +207,7 @@ func (db *DbClient) QueryTopAccountBalances(req models.TopAccountsByBalanceReque
 	query := `select account, balance from latest_account_states order by balance desc` + limit_query
 
 	// read data
-	conn, releaseConn, err := acquireConnForRequest(db.Pool, settings)
+	conn, releaseConn, err := db.stateSnapshot(settings)
 	if err != nil {
 		return nil, models.IndexError{Code: 500, Message: err.Error()}
 	}

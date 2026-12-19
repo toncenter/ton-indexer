@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
 )
 
@@ -41,6 +40,9 @@ func decodeDNSAuctionCursor(cursor string) (string, error) {
 	return member, nil
 }
 
+const dnsWriterIsOwner = `EXISTS (SELECT 1 FROM dns_wallet_writers w
+	WHERE w.nft_item_address = d.nft_item_address AND w.writer = d.nft_item_owner)`
+
 func (db *DbClient) QueryDNSRecords(req models.DNSRecordsRequest, settings models.RequestSettings) ([]models.DNSRecord, models.AddressBook, error) {
 	lim_req := req.GetLimitParams()
 	ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
@@ -71,7 +73,7 @@ func (db *DbClient) QueryDNSRecords(req models.DNSRecordsRequest, settings model
 		return records, book, nil
 	}
 
-	conn, releaseConn, err := acquireConnForRequest(db.Pool, settings)
+	conn, releaseConn, err := db.stateSnapshot(settings)
 	if err != nil {
 		return nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
@@ -82,21 +84,21 @@ func (db *DbClient) QueryDNSRecords(req models.DNSRecordsRequest, settings model
 		return nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
 
-	var query string
-	var queryArg interface{}
-	query = `SELECT nft_item_address, nft_item_owner, domain, dns_next_resolver, dns_wallet, dns_site_adnl, dns_storage_bag_id
-        FROM dns_entries`
+	selfAssigned := "NULL::boolean"
+	if settings.DnsSelfAssignedOnly {
+		selfAssigned = "(d.nft_item_owner = d.dns_wallet) IS TRUE AND " + dnsWriterIsOwner
+	}
+	query := `SELECT nft_item_address, nft_item_owner, domain, dns_next_resolver, dns_wallet,
+		dns_site_adnl, dns_storage_bag_id, ` + selfAssigned + ` FROM dns_entries d WHERE NOT destroyed AND `
+	var queryArg any
 	if req.WalletAddress != nil {
-		query += `
-        WHERE dns_wallet = $1 AND NOT destroyed
-		ORDER BY LENGTH(domain), domain ASC ` + limit_query
+		query += "dns_wallet = $1"
 		queryArg = req.WalletAddress
 	} else {
-		query += `
-        WHERE domain = $1 AND NOT destroyed
-		ORDER BY LENGTH(domain), domain ASC ` + limit_query
+		query += "domain = $1"
 		queryArg = req.Domain
 	}
+	query += " ORDER BY length(domain), domain, nft_item_address" + limit_query
 
 	rows, err := conn.Query(ctx, query, queryArg)
 	if err != nil {
@@ -108,10 +110,13 @@ func (db *DbClient) QueryDNSRecords(req models.DNSRecordsRequest, settings model
 	for rows.Next() {
 		var record models.DNSRecord
 		if err := rows.Scan(&record.NftItemAddress, &record.NftItemOwner, &record.Domain,
-			&record.NextResolver, &record.Wallet, &record.SiteAdnl, &record.StorageBagID); err != nil {
+			&record.NextResolver, &record.Wallet, &record.SiteAdnl, &record.StorageBagID, &record.SelfAssigned); err != nil {
 			return nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 		}
 		records = append(records, record)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
 	book := models.AddressBook{}
 	if !settings.NoAddressBook {
@@ -179,7 +184,7 @@ func dnsAuctionMetadataAddressList(auctions []models.DNSAuction) []models.Accoun
 	return addr_list
 }
 
-func attachAuctionNFTItemsPg(auctions []models.DNSAuction, conn *pgxpool.Conn, settings models.RequestSettings) error {
+func attachAuctionNFTItemsPg(auctions []models.DNSAuction, conn SQLQueryer, settings models.RequestSettings) error {
 	addresses := []models.AccountAddress{}
 	seen := map[models.AccountAddress]struct{}{}
 	for _, a := range auctions {
@@ -250,7 +255,7 @@ func (db *DbClient) QueryDNSAuctions(req models.DNSAuctionsRequest, settings mod
 		return auctions, book, metadata, next_cursor, nil
 	}
 
-	conn, releaseConn, err := acquireConnForRequest(db.Pool, settings)
+	conn, releaseConn, err := db.stateSnapshot(settings)
 	if err != nil {
 		return nil, nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
@@ -307,6 +312,9 @@ func (db *DbClient) QueryDNSAuctions(req models.DNSAuctionsRequest, settings mod
 			return nil, nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 		}
 		records = append(records, record)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
 	auctions := dnsRecordsToAuctions(records, now)
 

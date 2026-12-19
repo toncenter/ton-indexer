@@ -168,11 +168,6 @@ func DecodeJettonWallet(id string, payload string) (models.JettonWallet, error) 
 		LastTransactionLt int64                 `json:"last_transaction_lt,string"`
 		CodeHash          *models.HashType      `json:"code_hash"`
 		DataHash          *models.HashType      `json:"data_hash"`
-		MintlessIsClaimed *bool                 `json:"mintless_is_claimed"`
-		MintlessAmount    *string               `json:"mintless_amount"`
-		MintlessStartFrom *int64                `json:"mintless_start_from"`
-		MintlessExpireAt  *int64                `json:"mintless_expire_at"`
-		CustomPayloadURI  []string              `json:"custom_payload_api_uri"`
 	}
 	if err := json.Unmarshal([]byte(payload), &row); err != nil {
 		return models.JettonWallet{}, fmt.Errorf("decode jetton_wallets %s: %w", id, err)
@@ -185,15 +180,6 @@ func DecodeJettonWallet(id string, payload string) (models.JettonWallet, error) 
 		LastTransactionLt: row.LastTransactionLt,
 		CodeHash:          row.CodeHash,
 		DataHash:          row.DataHash,
-	}
-	if row.MintlessIsClaimed != nil && !*row.MintlessIsClaimed && row.MintlessAmount != nil {
-		res.MintlessInfo = &models.JettonWalletMintlessInfo{
-			IsClaimed:           row.MintlessIsClaimed,
-			Amount:              row.MintlessAmount,
-			StartFrom:           row.MintlessStartFrom,
-			ExpireAt:            row.MintlessExpireAt,
-			CustomPayloadApiUri: row.CustomPayloadURI,
-		}
 	}
 	return res, nil
 }

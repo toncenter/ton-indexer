@@ -280,10 +280,6 @@ func queryMessagesRouted(
 	return msgs, err
 }
 
-func needsPostgresMessageEnrichment(settings models.RequestSettings) bool {
-	return !settings.NoAddressBook || !settings.NoMetadata
-}
-
 func (db *DbClient) QueryMessages(
 	req models.MessageRequest,
 	settings models.RequestSettings,
@@ -324,8 +320,6 @@ func (db *DbClient) QueryMessages(
 	release()
 	markMessages(msgs)
 
-	book := models.AddressBook{}
-	metadata := models.Metadata{}
 	addr_list := []models.AccountAddress{}
 	for _, m := range msgs {
 		if m.Source != nil {
@@ -335,15 +329,6 @@ func (db *DbClient) QueryMessages(
 			addr_list = append(addr_list, *m.Destination)
 		}
 	}
-	if len(addr_list) > 0 && needsPostgresMessageEnrichment(settings) {
-		book, err = db.QueryAddressBookByAddresses(addr_list, settings)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		metadata, err = db.QueryMetadataByAddresses(addr_list, settings)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-	}
-	return msgs, book, metadata, nil
+	book, metadata, err := db.enrichPage(addr_list, settings)
+	return msgs, book, metadata, err
 }

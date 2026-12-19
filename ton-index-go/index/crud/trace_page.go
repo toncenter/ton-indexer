@@ -145,10 +145,5 @@ func (db *DbClient) enrichHistoryPage(addresses map[models.AccountAddress]bool, 
 	for addr := range addresses {
 		list = append(list, addr)
 	}
-	book, err := db.QueryAddressBookByAddresses(list, settings)
-	if err != nil {
-		return nil, nil, err
-	}
-	metadata, err := db.QueryMetadataByAddresses(list, settings)
-	return book, metadata, err
+	return db.enrichPage(list, settings)
 }

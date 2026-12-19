@@ -364,11 +364,11 @@ func (db *DbClient) GetNominatorPools(nominatorAddr string, settings models.Requ
 		return pools, nil
 	}
 
-	conn, err := db.Pool.Acquire(ctx)
+	conn, release, err := db.stateSnapshot(settings)
 	if err != nil {
 		return nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
-	defer conn.Release()
+	defer release()
 
 	contains, err := json.Marshal([]map[string]string{{"address": nominatorAddr}})
 	if err != nil {
@@ -421,11 +421,11 @@ func (db *DbClient) GetPool(poolAddr string, settings models.RequestSettings) (*
 		return poolInfo, nil
 	}
 
-	conn, err := db.Pool.Acquire(ctx)
+	conn, release, err := db.stateSnapshot(settings)
 	if err != nil {
 		return nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
-	defer conn.Release()
+	defer release()
 
 	query := `
 		SELECT state, stake_amount_sent::text, validator_amount::text, validator_address,

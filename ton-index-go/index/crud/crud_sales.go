@@ -5,12 +5,10 @@ import (
 
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/parse"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Query GetGems Sales
-func queryGetgemsSalesImpl(addresses []models.AccountAddress, conn *pgxpool.Conn, settings models.RequestSettings) ([]models.RawNFTSale, error) {
+func queryGetgemsSalesImpl(addresses []models.AccountAddress, conn SQLQueryer, settings models.RequestSettings) ([]models.RawNFTSale, error) {
 	query := `
 		SELECT
 			'getgems_sale' as sale_type,
@@ -111,7 +109,7 @@ func queryGetgemsSalesImpl(addresses []models.AccountAddress, conn *pgxpool.Conn
 }
 
 // Query GetGems Auctions
-func queryGetgemsAuctionsImpl(addresses []models.AccountAddress, conn *pgxpool.Conn, settings models.RequestSettings) ([]models.RawNFTSale, error) {
+func queryGetgemsAuctionsImpl(addresses []models.AccountAddress, conn SQLQueryer, settings models.RequestSettings) ([]models.RawNFTSale, error) {
 	query := `
 		SELECT
 			'getgems_auction' as sale_type,
@@ -230,7 +228,7 @@ func queryGetgemsAuctionsImpl(addresses []models.AccountAddress, conn *pgxpool.C
 }
 
 // Query Telemint NFTs
-func queryTelemintImpl(addresses []models.AccountAddress, conn *pgxpool.Conn, settings models.RequestSettings) ([]models.RawNFTSale, error) {
+func queryTelemintImpl(addresses []models.AccountAddress, conn SQLQueryer, settings models.RequestSettings) ([]models.RawNFTSale, error) {
 	query := `
 		SELECT
 			'telemint' as sale_type,
@@ -319,7 +317,7 @@ func queryTelemintImpl(addresses []models.AccountAddress, conn *pgxpool.Conn, se
 	return results, nil
 }
 
-func queryNFTSalesImpl(addresses []models.AccountAddress, conn *pgxpool.Conn, settings models.RequestSettings, store *KvrocksStore) ([]models.NFTSale, error) {
+func queryNFTSalesImpl(addresses []models.AccountAddress, conn SQLQueryer, settings models.RequestSettings, store *KvrocksStore) ([]models.NFTSale, error) {
 	allRaw := []models.RawNFTSale{}
 	if store != nil {
 		ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
@@ -376,11 +374,11 @@ func (db *DbClient) QueryNFTSales(
 		return nil, nil, nil, models.IndexError{Code: 422, Message: "maximum 1000 addresses allowed"}
 	}
 
-	var conn *pgxpool.Conn
+	var conn SQLQueryer
 	releaseConn := func() {}
 	var err error
 	if db.Kvrocks == nil {
-		conn, releaseConn, err = acquireConnForRequest(db.Pool, settings)
+		conn, releaseConn, err = db.stateSnapshot(settings)
 		if err != nil {
 			return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 		}
@@ -392,8 +390,6 @@ func (db *DbClient) QueryNFTSales(
 		return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
 
-	book := models.AddressBook{}
-	metadata := models.Metadata{}
 	addr_list := []models.AccountAddress{}
 
 	// Collect all addresses for AddressBook and Metadata
@@ -458,28 +454,10 @@ func (db *DbClient) QueryNFTSales(
 		}
 	}
 
-	if len(addr_list) > 0 {
-		if db.Kvrocks != nil {
-			releaseConn()
-			book, metadata, err = db.queryKvrocksEnrichment(addr_list, settings)
-			if err != nil {
-				return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-			}
-		} else {
-			if !settings.NoAddressBook {
-				book, err = QueryAddressBookImpl(addr_list, conn, settings)
-				if err != nil {
-					return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-				}
-			}
-			if !settings.NoMetadata {
-				metadata, err = QueryMetadataImpl(addr_list, conn, settings)
-				if err != nil {
-					return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-				}
-			}
-		}
+	if db.Kvrocks != nil {
+		book, metadata, err := db.queryKvrocksEnrichment(addr_list, settings)
+		return res, book, metadata, err
 	}
-
-	return res, book, metadata, nil
+	book, metadata, err := enrichState(conn, uniqueAccountAddresses(addr_list), settings)
+	return res, book, metadata, err
 }

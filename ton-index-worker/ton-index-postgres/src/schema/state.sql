@@ -306,6 +306,8 @@ create table address_metadata
     updated_at  bigint,
     expires_at  bigint,
     reindex_allowed boolean not null default true,
+    is_nsfw     boolean not null default false,
+    is_scam     boolean not null default false,
     constraint address_metadata_pk primary key (address, type)
 );
 

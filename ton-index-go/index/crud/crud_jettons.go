@@ -32,7 +32,6 @@ func buildJettonMastersQuery(req models.JettonMasterRequest, settings models.Req
 		if len(filter_str) > 0 {
 			filter_list = append(filter_list, filter_str)
 		}
-		orderby_query = ``
 	}
 	if v := req.AdminAddress; v != nil {
 		filter_str := filterByArray("J.admin_address", v)
@@ -56,9 +55,8 @@ func buildJettonMastersQuery(req models.JettonMasterRequest, settings models.Req
 func buildJettonWalletsQuery(req models.JettonWalletRequest, settings models.RequestSettings) (string, error) {
 	lim_req := req.GetLimitParams()
 
-	clmn_query := `J.address, J.balance, J.owner, J.jetton, J.last_transaction_lt, J.code_hash, J.data_hash, 
-		J.mintless_is_claimed, J.mintless_amount, J.mintless_start_from, J.mintless_expire_at, MJM.custom_payload_api_uri`
-	from_query := `jetton_wallets as J left join mintless_jetton_masters as MJM on J.jetton = MJM.address`
+	clmn_query := `J.address, J.balance, J.owner, J.jetton, J.last_transaction_lt, J.code_hash, J.data_hash`
+	from_query := `jetton_wallets as J`
 	filter_list := []string{"not J.destroyed"}
 	filter_query := ``
 	limit_query, err := limitQuery(lim_req, settings)
@@ -66,45 +64,25 @@ func buildJettonWalletsQuery(req models.JettonWalletRequest, settings models.Req
 		return "", err
 	}
 
-	sort_column := "J.id"
-	sort_order := "asc"
+	orderby_query := " ORDER BY J.id ASC"
 	if v := lim_req.Sort; v != nil {
-		sort_column = "J.balance"
-		sort_order, err = getSortOrder(*v)
+		order, err := getSortOrder(*v)
 		if err != nil {
 			return "", err
 		}
-
+		orderby_query = " ORDER BY J.balance " + order + ", J.id ASC"
 	}
-	orderby_query := fmt.Sprintf(` order by %s %s`, sort_column, sort_order)
-
-	if v := req.Address; v != nil {
-		filter_str := filterByArray("J.address", v)
-		if len(filter_str) > 0 {
-			filter_list = append(filter_list, filter_str)
-		}
-		orderby_query = ` order by J.address asc`
+	if f := filterByArray("J.address", req.Address); f != "" {
+		filter_list = append(filter_list, f)
 	}
-	if v := req.OwnerAddress; v != nil {
-		filter_str := filterByArray("J.owner", v)
-		if len(filter_str) > 0 {
-			filter_list = append(filter_list, filter_str)
-		}
-		orderby_query = fmt.Sprintf(` order by J.owner, %s %s`, sort_column, sort_order)
+	if f := filterByArray("J.owner", req.OwnerAddress); f != "" {
+		filter_list = append(filter_list, f)
 	}
-	if v := req.JettonAddress; v != nil {
-		if len(req.JettonAddress) == 1 {
-			filter_list = append(filter_list, fmt.Sprintf("J.jetton = '%s'", v[0].FilterString()))
-			orderby_query = fmt.Sprintf(` order by J.jetton, %s %s`, sort_column, sort_order)
-		} else if len(req.JettonAddress) > 1 {
-			filter_str := filterByArray("J.jetton", v)
-			if len(filter_str) > 0 {
-				filter_list = append(filter_list, filter_str)
-			}
-		}
+	if f := filterByArray("J.jetton", req.JettonAddress); f != "" {
+		filter_list = append(filter_list, f)
 	}
 	if v := req.ExcludeZeroBalance; v != nil && *v {
-		filter_list = append(filter_list, "J.balance + coalesce(mintless_amount, 0) > 0")
+		filter_list = append(filter_list, "J.balance > 0")
 	}
 
 	// build query
@@ -135,7 +113,7 @@ func jettonTransfersQueryParts(req models.JettonTransferRequest, sortOrder strin
 
 	clmn_query := rowdata.JettonTransfersColumns
 	from_query := `jetton_transfers as T`
-	filter_list := []string{"T.tx_aborted is false"}
+	filter_list := []string{"T.tx_aborted is false", "T.mc_seqno <= " + rowdata.FinalizedMC}
 
 	if v := req.OwnerAddress; v != nil {
 		if v1 := req.Direction; v1 != nil {
@@ -207,7 +185,7 @@ func jettonBurnsQueryParts(req models.JettonBurnRequest, sortOrder string) txLtL
 	clmn_query := `T.tx_hash, T.tx_lt, T.tx_now, T.tx_aborted, T.query_id,
 		coalesce(T.owner::text, '') as owner, coalesce(T.jetton_wallet_address::text, '') as jetton_wallet_address, coalesce(T.jetton_master_address::text, '') as jetton_master_address, T.amount, T.response_destination, T.custom_payload, T.trace_id`
 	from_query := `jetton_burns as T`
-	filter_list := []string{}
+	filter_list := []string{"T.mc_seqno <= " + rowdata.FinalizedMC}
 
 	if v := req.OwnerAddress; v != nil {
 		f_str := filterByArray("T.owner", v)
@@ -333,7 +311,7 @@ func queryJettonBurnsRouted(
 	return queryTxLtListRouted(fc, w, parts, offset, limit, fetch, jettonBurnOrderKey(parts.orderByNow))
 }
 
-func queryJettonWalletsTokenInfo(addr_list []models.AccountAddress, conn *pgxpool.Conn, ctx context.Context) (map[models.AccountAddress]models.TokenInfo, []models.AccountAddress, error) {
+func queryJettonWalletsTokenInfo(addr_list []models.AccountAddress, conn SQLQueryer, ctx context.Context) (map[models.AccountAddress]models.TokenInfo, []models.AccountAddress, error) {
 	if len(addr_list) == 0 {
 		return map[models.AccountAddress]models.TokenInfo{}, []models.AccountAddress{}, nil
 	}
@@ -403,18 +381,13 @@ func queryJettonWalletsTokenInfo(addr_list []models.AccountAddress, conn *pgxpoo
 	return token_info_map, additional_addr_slice, nil
 }
 
-func queryJettonMastersImpl(query string, conn *pgxpool.Conn, settings models.RequestSettings) ([]models.JettonMaster, error) {
+func queryJettonMastersImpl(query string, conn SQLQueryer, settings models.RequestSettings) ([]models.JettonMaster, error) {
 	ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
 	defer cancel_ctx()
 	rows, err := conn.Query(ctx, query)
 	if err != nil {
 		return nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
-	// select {
-	// case <-ctx.Done():
-	// 	return nil, fmt.Errorf("query timeout %v", settings.Timeout)
-	// default:
-	// }
 	defer rows.Close()
 
 	res := []models.JettonMaster{}
@@ -431,18 +404,13 @@ func queryJettonMastersImpl(query string, conn *pgxpool.Conn, settings models.Re
 	return res, nil
 }
 
-func queryJettonWalletsImpl(query string, conn *pgxpool.Conn, settings models.RequestSettings) ([]models.JettonWallet, error) {
+func queryJettonWalletsImpl(query string, conn SQLQueryer, settings models.RequestSettings) ([]models.JettonWallet, error) {
 	ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
 	defer cancel_ctx()
 	rows, err := conn.Query(ctx, query)
 	if err != nil {
 		return nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
-	// select {
-	// case <-ctx.Done():
-	// 	return nil, fmt.Errorf("query timeout %v", settings.Timeout)
-	// default:
-	// }
 	defer rows.Close()
 
 	res := []models.JettonWallet{}
@@ -466,11 +434,6 @@ func queryJettonTransfersImpl(query string, conn *pgxpool.Conn, settings models.
 	if err != nil {
 		return nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
-	// select {
-	// case <-ctx.Done():
-	// 	return nil, fmt.Errorf("query timeout %v", settings.Timeout)
-	// default:
-	// }
 	defer rows.Close()
 
 	res := []models.JettonTransfer{}
@@ -484,14 +447,6 @@ func queryJettonTransfersImpl(query string, conn *pgxpool.Conn, settings models.
 	if rows.Err() != nil {
 		return nil, models.IndexError{Code: 500, Message: rows.Err().Error()}
 	}
-
-	if err := detect.MarkJettonTransfers(res); err != nil {
-		hashes := make([]string, len(res))
-		for i, t := range res {
-			hashes[i] = t.TransactionHash.String()
-		}
-		log.Printf("Error marking jetton transfers with hashes %v: %v", hashes, err)
-	}
 	return res, nil
 }
 
@@ -502,11 +457,6 @@ func queryJettonBurnsImpl(query string, conn *pgxpool.Conn, settings models.Requ
 	if err != nil {
 		return nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
-	// select {
-	// case <-ctx.Done():
-	// 	return nil, fmt.Errorf("query timeout %v", settings.Timeout)
-	// default:
-	// }
 	defer rows.Close()
 
 	res := []models.JettonBurn{}
@@ -520,13 +470,7 @@ func queryJettonBurnsImpl(query string, conn *pgxpool.Conn, settings models.Requ
 	if rows.Err() != nil {
 		return nil, models.IndexError{Code: 500, Message: rows.Err().Error()}
 	}
-	if err := detect.MarkJettonBurns(res); err != nil {
-		hashes := make([]string, len(res))
-		for i, t := range res {
-			hashes[i] = t.TransactionHash.String()
-		}
-		log.Printf("Error marking jetton burns with hashes %v: %v", hashes, err)
-	}
+
 	return res, nil
 }
 
@@ -564,7 +508,7 @@ func (db *DbClient) QueryJettonMasters(
 	}
 
 	// read data
-	conn, releaseConn, err := acquireConnForRequest(db.Pool, settings)
+	conn, releaseConn, err := db.stateSnapshot(settings)
 	if err != nil {
 		return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
@@ -575,8 +519,6 @@ func (db *DbClient) QueryJettonMasters(
 		return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
 
-	book := models.AddressBook{}
-	metadata := models.Metadata{}
 	addr_list := []models.AccountAddress{}
 	for _, t := range res {
 		addr_list = append(addr_list, t.Address)
@@ -584,29 +526,8 @@ func (db *DbClient) QueryJettonMasters(
 			addr_list = append(addr_list, *t.AdminAddress)
 		}
 	}
-	if len(addr_list) > 0 {
-		if db.Kvrocks != nil {
-			releaseConn()
-			book, metadata, err = db.queryKvrocksEnrichment(addr_list, settings)
-			if err != nil {
-				return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-			}
-		} else {
-			if !settings.NoAddressBook {
-				book, err = QueryAddressBookImpl(addr_list, conn, settings)
-				if err != nil {
-					return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-				}
-			}
-			if !settings.NoMetadata {
-				metadata, err = QueryMetadataImpl(addr_list, conn, settings)
-				if err != nil {
-					return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-				}
-			}
-		}
-	}
-	return res, book, metadata, nil
+	book, metadata, err := enrichState(conn, uniqueAccountAddresses(addr_list), settings)
+	return res, book, metadata, err
 }
 
 func (db *DbClient) QueryJettonWallets(
@@ -642,7 +563,7 @@ func (db *DbClient) QueryJettonWallets(
 	}
 
 	// read data
-	conn, releaseConn, err := acquireConnForRequest(db.Pool, settings)
+	conn, releaseConn, err := db.stateSnapshot(settings)
 	if err != nil {
 		return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
@@ -654,37 +575,14 @@ func (db *DbClient) QueryJettonWallets(
 		return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
 
-	book := models.AddressBook{}
-	metadata := models.Metadata{}
 	addr_list := []models.AccountAddress{}
 	for _, t := range res {
 		addr_list = append(addr_list, t.Address)
 		addr_list = append(addr_list, t.Owner)
 		addr_list = append(addr_list, t.Jetton)
 	}
-	if len(addr_list) > 0 {
-		if db.Kvrocks != nil {
-			releaseConn()
-			book, metadata, err = db.queryKvrocksEnrichment(addr_list, settings)
-			if err != nil {
-				return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-			}
-		} else {
-			if !settings.NoAddressBook {
-				book, err = QueryAddressBookImpl(addr_list, conn, settings)
-				if err != nil {
-					return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-				}
-			}
-			if !settings.NoMetadata {
-				metadata, err = QueryMetadataImpl(addr_list, conn, settings)
-				if err != nil {
-					return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-				}
-			}
-		}
-	}
-	return res, book, metadata, nil
+	book, metadata, err := enrichState(conn, uniqueAccountAddresses(addr_list), settings)
+	return res, book, metadata, err
 }
 
 func (db *DbClient) QueryJettonTransfers(
@@ -732,8 +630,14 @@ func (db *DbClient) QueryJettonTransfers(
 		return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
 
-	book := models.AddressBook{}
-	metadata := models.Metadata{}
+	release()
+	if err := detect.MarkJettonTransfers(res); err != nil {
+		hashes := make([]string, len(res))
+		for i, t := range res {
+			hashes[i] = t.TransactionHash.String()
+		}
+		log.Printf("Error marking jetton transfers with hashes %v: %v", hashes, err)
+	}
 	addr_list := []models.AccountAddress{}
 	for _, t := range res {
 		addr_list = append(addr_list, t.Source)
@@ -744,33 +648,8 @@ func (db *DbClient) QueryJettonTransfers(
 			addr_list = append(addr_list, *t.ResponseDestination)
 		}
 	}
-	if len(addr_list) > 0 {
-		if db.Kvrocks != nil {
-			release()
-			book, metadata, err = db.queryKvrocksEnrichment(addr_list, settings)
-			if err != nil {
-				return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-			}
-		} else {
-			coldConn, cerr := fc.cold()
-			if cerr != nil {
-				return nil, nil, nil, models.IndexError{Code: 500, Message: cerr.Error()}
-			}
-			if !settings.NoAddressBook {
-				book, err = QueryAddressBookImpl(addr_list, coldConn, settings)
-				if err != nil {
-					return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-				}
-			}
-			if !settings.NoMetadata {
-				metadata, err = QueryMetadataImpl(addr_list, coldConn, settings)
-				if err != nil {
-					return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-				}
-			}
-		}
-	}
-	return res, book, metadata, nil
+	book, metadata, err := db.enrichPage(addr_list, settings)
+	return res, book, metadata, err
 }
 
 func (db *DbClient) QueryJettonBurns(
@@ -818,8 +697,14 @@ func (db *DbClient) QueryJettonBurns(
 		return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
 
-	book := models.AddressBook{}
-	metadata := models.Metadata{}
+	release()
+	if err := detect.MarkJettonBurns(res); err != nil {
+		hashes := make([]string, len(res))
+		for i, t := range res {
+			hashes[i] = t.TransactionHash.String()
+		}
+		log.Printf("Error marking jetton burns with hashes %v: %v", hashes, err)
+	}
 	addr_list := []models.AccountAddress{}
 	for _, t := range res {
 		addr_list = append(addr_list, t.Owner)
@@ -829,31 +714,6 @@ func (db *DbClient) QueryJettonBurns(
 			addr_list = append(addr_list, *t.ResponseDestination)
 		}
 	}
-	if len(addr_list) > 0 {
-		if db.Kvrocks != nil {
-			release()
-			book, metadata, err = db.queryKvrocksEnrichment(addr_list, settings)
-			if err != nil {
-				return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-			}
-		} else {
-			coldConn, cerr := fc.cold()
-			if cerr != nil {
-				return nil, nil, nil, models.IndexError{Code: 500, Message: cerr.Error()}
-			}
-			if !settings.NoAddressBook {
-				book, err = QueryAddressBookImpl(addr_list, coldConn, settings)
-				if err != nil {
-					return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-				}
-			}
-			if !settings.NoMetadata {
-				metadata, err = QueryMetadataImpl(addr_list, coldConn, settings)
-				if err != nil {
-					return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-				}
-			}
-		}
-	}
-	return res, book, metadata, nil
+	book, metadata, err := db.enrichPage(addr_list, settings)
+	return res, book, metadata, err
 }

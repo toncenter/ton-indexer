@@ -6,7 +6,6 @@ import (
 	"log"
 	"strings"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/parse"
 )
@@ -111,7 +110,7 @@ func buildMultisigOrderQuery(order_req models.MultisigOrderRequest, settings mod
 	return query, nil
 }
 
-func queryMultisigImpl(query string, conn *pgxpool.Conn, settings models.RequestSettings) ([]models.Multisig, error) {
+func queryMultisigImpl(query string, conn SQLQueryer, settings models.RequestSettings) ([]models.Multisig, error) {
 	ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
 	defer cancel_ctx()
 
@@ -133,7 +132,7 @@ func queryMultisigImpl(query string, conn *pgxpool.Conn, settings models.Request
 	return multisigs, nil
 }
 
-func queryMultisigOrderImpl(query string, conn *pgxpool.Conn, settings models.RequestSettings, args ...any) ([]models.MultisigOrder, error) {
+func queryMultisigOrderImpl(query string, conn SQLQueryer, settings models.RequestSettings, args ...any) ([]models.MultisigOrder, error) {
 	ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
 	defer cancel_ctx()
 
@@ -198,7 +197,7 @@ func (db *DbClient) QueryMultisigs(
 		return nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
 
-	conn, releaseConn, err := acquireConnForRequest(db.Pool, settings)
+	conn, releaseConn, err := db.stateSnapshot(settings)
 	if err != nil {
 		return nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
@@ -308,7 +307,7 @@ func (db *DbClient) QueryMultisigOrders(
 		return nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
 
-	conn, releaseConn, err := acquireConnForRequest(db.Pool, settings)
+	conn, releaseConn, err := db.stateSnapshot(settings)
 	if err != nil {
 		return nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
