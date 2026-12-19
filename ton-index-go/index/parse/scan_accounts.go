@@ -7,16 +7,6 @@ import (
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
 )
 
-func ScanAccountState(row pgx.Row) (*models.AccountState, error) {
-	var acst models.AccountState
-	err := row.Scan(&acst.Hash, &acst.Account, &acst.Balance, &acst.BalanceExtraCurrencies,
-		&acst.AccountStatus, &acst.FrozenHash, &acst.DataHash, &acst.CodeHash)
-	if err != nil {
-		return nil, err
-	}
-	return &acst, nil
-}
-
 func ScanAccountStateFull(row pgx.Row) (*models.AccountStateFull, error) {
 	var acst models.AccountStateFull
 	err := row.Scan(&acst.AccountAddress, &acst.Hash, &acst.Balance, &acst.BalanceExtraCurrencies,

@@ -11,6 +11,7 @@ import (
 
 	"github.com/toncenter/ton-indexer/ton-index-go/index/detect"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
+	"github.com/toncenter/ton-indexer/ton-index-go/index/rowdata"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/services"
 
 	"github.com/jackc/pgx/v5"
@@ -96,6 +97,16 @@ func (db *DbClient) acquireFedForRequest(settings models.RequestSettings) (*fedC
 	}
 	fc.ctx = context.Background()
 	fc.acquireTimeout = settings.Timeout
+	return fc, release, nil
+}
+
+// Multi-statement history reads share one snapshot per selected database.
+func (db *DbClient) historySnapshot(settings models.RequestSettings) (*fedConns, func(), error) {
+	fc, release, err := db.acquireFedForRequest(settings)
+	if err != nil {
+		return nil, nil, err
+	}
+	fc.snapshot = true
 	return fc, release, nil
 }
 
@@ -332,10 +343,10 @@ func (db *DbClient) QueryAddressBookByAddresses(addrList []models.AccountAddress
 	if db.Kvrocks != nil {
 		return QueryAddressBookImplKvrocks(uniqueAddrList, db.Kvrocks, settings)
 	}
-	if db.Pool == nil {
+	if db.StatePool == nil {
 		return nil, models.IndexError{Code: 500, Message: "PostgreSQL address book backend is not configured"}
 	}
-	conn, releaseConn, err := acquireConnForRequest(db.Pool, settings)
+	conn, releaseConn, err := acquireConnForRequest(db.StatePool, settings)
 	if err != nil {
 		return nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
@@ -509,10 +520,10 @@ func (db *DbClient) QueryMetadataByAddresses(
 	if db.Kvrocks != nil {
 		return QueryMetadataImplKvrocks(addrList, settings, db.Kvrocks)
 	}
-	if db.Pool == nil {
+	if db.StatePool == nil {
 		return nil, models.IndexError{Code: 500, Message: "PostgreSQL metadata backend is not configured"}
 	}
-	conn, releaseConn, err := acquireConnForRequest(db.Pool, settings)
+	conn, releaseConn, err := acquireConnForRequest(db.StatePool, settings)
 	if err != nil {
 		return nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
@@ -556,7 +567,7 @@ func (db *DbClient) QueryAddressBook(
 		}
 		return new_addr_book, nil
 	}
-	conn, releaseConn, err := acquireConnForRequest(db.Pool, settings)
+	conn, releaseConn, err := acquireConnForRequest(db.StatePool, settings)
 	if err != nil {
 		return nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
@@ -590,7 +601,7 @@ func (db *DbClient) QueryBalanceChanges(
 		return models.BalanceChangesResult{}, models.IndexError{Code: 400, Message: "trace_id or action_id is required"}
 	}
 
-	fc, release, err := db.acquireFedForRequest(settings)
+	fc, release, err := db.historySnapshot(settings)
 	if err != nil {
 		return models.BalanceChangesResult{}, models.IndexError{Code: 500, Message: err.Error()}
 	}
@@ -604,17 +615,16 @@ func (db *DbClient) QueryBalanceChanges(
 		var actionTxHashes []models.HashType
 
 		if req.ActionId != nil {
-			var query string
-			var args []any
 			var actionId models.HashType
 			var actionType *string
+			query := `SELECT trace_id, action_id, type, tx_hashes FROM actions WHERE action_id = $1
+				AND trace_mc_seqno_end <= ` + rowdata.FinalizedMC
+			args := []any{*req.ActionId}
 			if req.TraceId != nil {
-				query = `SELECT trace_id, action_id, type, tx_hashes FROM actions WHERE action_id = $1 AND trace_id = $2 ORDER BY trace_mc_seqno_end DESC LIMIT 1`
-				args = []any{*req.ActionId, *req.TraceId}
-			} else {
-				query = `SELECT trace_id, action_id, type, tx_hashes FROM actions WHERE action_id = $1 ORDER BY trace_mc_seqno_end DESC LIMIT 1`
-				args = []any{*req.ActionId}
+				query += " AND trace_id = $2"
+				args = append(args, *req.TraceId)
 			}
+			query += " ORDER BY trace_mc_seqno_end DESC LIMIT 1"
 			if e := conn.QueryRow(ctx, query, args...).Scan(&traceId, &actionId, &actionType, &actionTxHashes); e != nil {
 				if errors.Is(e, pgx.ErrNoRows) {
 					return nil, false, nil
@@ -637,7 +647,7 @@ func (db *DbClient) QueryBalanceChanges(
 			return nil, false, nil
 		}
 
-		res, e := CalculateBalanceChanges(traceId, bounds, actionTxHashes, conn, db.Kvrocks, settings)
+		res, e := fc.calculateBalanceChanges(traceId, bounds, actionTxHashes, conn, settings)
 		if e != nil {
 			if errors.Is(e, errTraceNotFound) {
 				return nil, false, nil

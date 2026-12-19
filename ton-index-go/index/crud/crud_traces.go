@@ -106,139 +106,6 @@ func buildTracesOffsetQuery(req models.TracesRequest, sortOrder string, offset, 
 	return `select ` + tracesColumns + ` from traces as E` + filter_query + orderby_query + limit_query
 }
 
-func queryTracesImpl(query string, includeActions bool, supportedActionTypes []string, conn *pgxpool.Conn, settings models.RequestSettings, store *KvrocksStore) ([]models.Trace, []models.AccountAddress, error) {
-	traces := []models.Trace{}
-	{
-		ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
-		defer cancel_ctx()
-		rows, err := conn.Query(ctx, query)
-		if err != nil {
-			return nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-		defer rows.Close()
-
-		for rows.Next() {
-			if loc, err := parse.ScanTrace(rows); err == nil {
-				loc.Transactions = make(map[models.HashType]*models.Transaction)
-				traces = append(traces, *loc)
-			} else {
-				return nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-			}
-		}
-		if rows.Err() != nil {
-			return nil, nil, models.IndexError{Code: 500, Message: rows.Err().Error()}
-		}
-	}
-	traces_map := map[models.HashType]int{}
-	trace_id_list := []models.HashType{}
-	addr_map := map[models.AccountAddress]bool{}
-	for idx := range traces {
-		traces_map[*traces[idx].TraceId] = idx
-		if settings.MaxTraceTransactions > 0 && traces[idx].TraceMeta.Transactions > int64(settings.MaxTraceTransactions) {
-			traces[idx].IsIncomplete = true
-			traces[idx].Warning = "trace is too large"
-		} else {
-			trace_id_list = append(trace_id_list, *traces[idx].TraceId)
-		}
-	}
-	if len(trace_id_list) > 0 {
-		if includeActions {
-			arrayFilter := filterByArray("A.trace_id", trace_id_list)
-			typeFilter := `A.type = ANY($1) AND NOT(A.ancestor_type && $1::varchar[])`
-			if len(arrayFilter) > 0 {
-				typeFilter = " AND " + typeFilter
-			}
-			query := `select A.trace_id, A.action_id, A.start_lt, A.end_lt, A.start_utime, A.end_utime, 
-				A.trace_end_lt, A.trace_end_utime, A.trace_mc_seqno_end, A.source, A.source_secondary,
-				A.destination, A.destination_secondary, A.asset, A.asset_secondary, A.asset2, A.asset2_secondary, A.opcode, A.tx_hashes,
-				A.type, A.payload, A.value, A.amount, A.success, 2 as finality,
-				A.trace_external_hash, A.trace_external_hash_norm, A.value_extra_currencies,
-				A.ancestor_type,
-				ARRAY[]::text[] from actions as A where ` +
-				arrayFilter + typeFilter + `order by trace_id, start_lt, end_lt`
-			actions, err := queryRawActionsImpl(query, conn, settings, supportedActionTypes)
-			if err != nil {
-				return nil, nil, models.IndexError{Code: 500, Message: fmt.Sprintf("failed query actions: %s", err.Error())}
-			}
-			for idx := range traces {
-				if traces[idx].Actions == nil {
-					new_actions := make([]*models.Action, 0)
-					traces[idx].Actions = &new_actions
-				}
-			}
-			for idx := range actions {
-				raw_action := &actions[idx]
-
-				parse.CollectAddressesFromAction(&addr_map, raw_action)
-
-				action, err := parse.ParseRawAction(raw_action)
-				if err != nil {
-					return nil, nil, models.IndexError{Code: 500, Message: fmt.Sprintf("failed to parse action: %s", err.Error())}
-				}
-				*traces[traces_map[*action.TraceId]].Actions = append(*traces[traces_map[*action.TraceId]].Actions, action)
-			}
-		}
-		{
-			query := `select T.account, T.hash, T.lt, T.block_workchain, T.block_shard, T.block_seqno, T.mc_block_seqno, T.trace_id, 
-				T.prev_trans_hash, T.prev_trans_lt, T.now, T.orig_status, T.end_status, T.total_fees, T.total_fees_extra_currencies, 
-				T.account_state_hash_before, T.account_state_hash_after, T.descr, T.aborted, T.destroyed, T.credit_first, T.is_tock, 
-				T.installed, T.storage_fees_collected, T.storage_fees_due, T.storage_status_change, T.credit_due_fees_collected, T.credit, 
-				T.credit_extra_currencies, T.compute_skipped, T.skipped_reason, T.compute_success, T.compute_msg_state_used, T.compute_account_activated, 
-				T.compute_gas_fees, T.compute_gas_used, T.compute_gas_limit, T.compute_gas_credit, T.compute_mode, T.compute_exit_code, T.compute_exit_arg, 
-				T.compute_vm_steps, T.compute_vm_init_state_hash, T.compute_vm_final_state_hash, T.action_success, T.action_valid, T.action_no_funds, 
-				T.action_status_change, T.action_total_fwd_fees, T.action_total_action_fees, T.action_result_code, T.action_result_arg, 
-				T.action_tot_actions, T.action_spec_actions, T.action_skipped_actions, T.action_msgs_created, T.action_action_list_hash, 
-				T.action_tot_msg_size_cells, T.action_tot_msg_size_bits, T.bounce, T.bounce_msg_size_cells, T.bounce_msg_size_bits, 
-				T.bounce_req_fwd_fees, T.bounce_msg_fees, T.bounce_fwd_fees, T.split_info_cur_shard_pfx_len, T.split_info_acc_split_depth, 
-				T.split_info_this_addr, T.split_info_sibling_addr, false as emulated, 2 as finality from transactions as T where ` + filterByArray("T.trace_id", trace_id_list) + ` order by T.trace_id, T.lt, T.account`
-			txs, err := queryTransactionsImpl(query, conn, settings, store)
-			if err != nil {
-				return nil, nil, models.IndexError{Code: 500, Message: fmt.Sprintf("failed query transactions: %s", err.Error())}
-			}
-			if store != nil {
-				if err := finalizeTransactionSliceFromKvrocks(txs, nil, store, settings); err != nil {
-					return nil, nil, models.IndexError{Code: 500, Message: fmt.Sprintf("failed enrich transactions: %s", err.Error())}
-				}
-			}
-			for idx := range txs {
-				tx := &txs[idx]
-
-				collectAddressesFromTransactions(&addr_map, tx)
-				if v := tx.TraceId; v != nil {
-					trace := &traces[traces_map[*v]]
-					trace.TransactionsOrder = append(trace.TransactionsOrder, tx.Hash)
-					trace.Transactions[tx.Hash] = tx
-				}
-			}
-		}
-	}
-	for idx := range traces {
-		if len(traces[idx].TransactionsOrder) > 0 {
-			trace, err := parse.AssembleTraceTxsFromMap(&traces[idx].TransactionsOrder, &traces[idx].Transactions)
-			if err != nil {
-				if len(traces[idx].Warning) > 0 {
-					traces[idx].Warning += ", " + err.Error()
-				} else {
-					traces[idx].Warning = err.Error()
-				}
-				// return nil, nil, IndexError{Code: 500, Message: fmt.Sprintf("failed to assemble trace: %s", err.Error())}
-			}
-			if trace != nil {
-				traces[idx].Trace = trace
-			}
-		}
-	}
-
-	// TODO: use .Keys method from 1.23 version
-	addr_list := []models.AccountAddress{}
-	for k := range addr_map {
-		addr_list = append(addr_list, k)
-	}
-
-	return traces, addr_list, nil
-}
-
-// queryTraces runs a traces page/group query and scans the trace rows
 func queryTraces(query string, conn *pgxpool.Conn, settings models.RequestSettings) ([]models.Trace, error) {
 	traces := []models.Trace{}
 	ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
@@ -375,7 +242,7 @@ func queryTracesRouted(req models.TracesRequest, settings models.RequestSettings
 }
 
 func enrichTraces(traces []models.Trace, idxs []int, includeActions bool, supportedActionTypes []string,
-	conn *pgxpool.Conn, settings models.RequestSettings, store *KvrocksStore) ([]models.AccountAddress, error) {
+	conn *pgxpool.Conn, settings models.RequestSettings, fc *fedConns) ([]models.AccountAddress, error) {
 
 	traces_map := map[models.HashType]int{}
 	trace_id_list := []models.HashType{}
@@ -426,26 +293,15 @@ func enrichTraces(traces []models.Trace, idxs []int, includeActions bool, suppor
 			}
 		}
 		{
-			query := `select T.account, T.hash, T.lt, T.block_workchain, T.block_shard, T.block_seqno, T.mc_block_seqno, T.trace_id, 
-				T.prev_trans_hash, T.prev_trans_lt, T.now, T.orig_status, T.end_status, T.total_fees, T.total_fees_extra_currencies, 
-				T.account_state_hash_before, T.account_state_hash_after, T.descr, T.aborted, T.destroyed, T.credit_first, T.is_tock, 
-				T.installed, T.storage_fees_collected, T.storage_fees_due, T.storage_status_change, T.credit_due_fees_collected, T.credit, 
-				T.credit_extra_currencies, T.compute_skipped, T.skipped_reason, T.compute_success, T.compute_msg_state_used, T.compute_account_activated, 
-				T.compute_gas_fees, T.compute_gas_used, T.compute_gas_limit, T.compute_gas_credit, T.compute_mode, T.compute_exit_code, T.compute_exit_arg, 
-				T.compute_vm_steps, T.compute_vm_init_state_hash, T.compute_vm_final_state_hash, T.action_success, T.action_valid, T.action_no_funds, 
-				T.action_status_change, T.action_total_fwd_fees, T.action_total_action_fees, T.action_result_code, T.action_result_arg, 
-				T.action_tot_actions, T.action_spec_actions, T.action_skipped_actions, T.action_msgs_created, T.action_action_list_hash, 
-				T.action_tot_msg_size_cells, T.action_tot_msg_size_bits, T.bounce, T.bounce_msg_size_cells, T.bounce_msg_size_bits, 
-				T.bounce_req_fwd_fees, T.bounce_msg_fees, T.bounce_fwd_fees, T.split_info_cur_shard_pfx_len, T.split_info_acc_split_depth, 
-				T.split_info_this_addr, T.split_info_sibling_addr, false as emulated, 2 as finality from transactions as T where ` + filterByArray("T.trace_id", trace_id_list) + ` order by T.trace_id, T.lt, T.account`
-			txs, err := queryTransactionsImpl(query, conn, settings, store)
+			query := visibleTransactions + " and " + filterByArray("T.trace_id", trace_id_list) + ` order by T.trace_id, T.lt, T.account`
+			txs, err := fc.transactions(conn, settings, query)
 			if err != nil {
 				return nil, models.IndexError{Code: 500, Message: fmt.Sprintf("failed query transactions: %s", err.Error())}
 			}
 			for idx := range txs {
 				tx := &txs[idx]
 
-				collectAddressesFromTransactions(&addr_map, tx)
+				collectAddressesFromTransactions(addr_map, tx)
 				if v := tx.TraceId; v != nil {
 					trace := &traces[traces_map[*v]]
 					trace.TransactionsOrder = append(trace.TransactionsOrder, tx.Hash)
@@ -575,7 +431,7 @@ func (db *DbClient) QueryTraces(
 		if len(idxs) == 0 {
 			return nil
 		}
-		al, err := enrichTraces(traces, idxs, req.IncludeActions, req.SupportedActionTypes, conn, settings, db.Kvrocks)
+		al, err := enrichTraces(traces, idxs, req.IncludeActions, req.SupportedActionTypes, conn, settings, fc)
 		if err != nil {
 			return models.IndexError{Code: 500, Message: err.Error()}
 		}
@@ -603,13 +459,6 @@ func (db *DbClient) QueryTraces(
 			return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 		}
 	}
-	if db.Kvrocks != nil {
-		release()
-		if err := finalizeTraceTransactionsFromKvrocks(traces, db.Kvrocks, settings); err != nil {
-			return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-	}
-
 	addr_list := make([]models.AccountAddress, 0, len(addr_set))
 	for a := range addr_set {
 		addr_list = append(addr_list, a)

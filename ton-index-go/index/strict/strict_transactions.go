@@ -4,11 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/toncenter/ton-indexer/ton-index-go/index/rowdata"
 	"sort"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
+	"github.com/toncenter/ton-indexer/ton-index-go/index/rowdata"
 )
 
 // SQLQueryer allows the shared scanners to run inside a caller-owned snapshot.
@@ -40,7 +41,8 @@ func StrictTransactions(ctx context.Context, db SQLQueryer, keys []TransactionKe
 		return nil, err
 	}
 	args := make([]any, 0, len(keys)*3)
-	clauses := make([]string, 0, len(keys))
+	txClauses := make([]string, 0, len(keys))
+	msgClauses := make([]string, 0, len(keys))
 	maxMC := int32(0)
 	for _, key := range keys {
 		if key.MCSeqno < 0 || key.LT < 0 {
@@ -48,11 +50,13 @@ func StrictTransactions(ctx context.Context, db SQLQueryer, keys []TransactionKe
 		}
 		maxMC = max(maxMC, key.MCSeqno)
 		i := len(args) + 1
-		clauses = append(clauses, fmt.Sprintf("(T.mc_block_seqno=$%d and T.lt=$%d and T.hash=$%d::text::tonhash)", i, i+1, i+2))
+		txClauses = append(txClauses, fmt.Sprintf("(T.mc_block_seqno=$%d and T.lt=$%d and T.hash=$%d::text::tonhash)", i, i+1, i+2))
+		msgClauses = append(msgClauses, fmt.Sprintf("(M.mc_seqno=$%d and M.tx_lt=$%d and M.tx_hash=$%d::text::tonhash)", i, i+1, i+2))
 		args = append(args, key.MCSeqno, key.LT, string(key.Hash))
 	}
-	where := strings.Join(clauses, " or ")
-	txs, err := rowdata.ScanTransactions(ctx, db, "select "+rowdata.TransactionsColumns+" from transactions T where "+where+" order by T.mc_block_seqno,T.lt,T.hash", args...)
+	txQuery := "select " + rowdata.TransactionsColumns + " from transactions T where (" + strings.Join(txClauses, " or ") +
+		") and T.mc_block_seqno <= " + rowdata.FinalizedMC + " order by T.mc_block_seqno,T.lt,T.hash"
+	txs, err := rowdata.ScanTransactions(ctx, db, txQuery, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -64,47 +68,22 @@ func StrictTransactions(ctx context.Context, db SQLQueryer, keys []TransactionKe
 		lt   int64
 	}
 	indices := make(map[messageOwner]int, len(txs))
-	stateHashes := make([]models.HashType, 0, len(txs)*2)
-	stateIDs := make([]string, 0, len(txs)*2)
 	for i := range txs {
 		t := &txs[i]
 		indices[messageOwner{t.Hash, t.Lt}] = i
-		stateHashes = append(stateHashes, t.AccountStateHashBefore, t.AccountStateHashAfter)
-		stateIDs = append(stateIDs, string(t.AccountStateHashBefore), string(t.AccountStateHashAfter))
 	}
-	states := map[models.HashType]*models.AccountState{}
+	messageWhere := strings.Join(msgClauses, " or ")
+	query := `SELECT ` + rowdata.MessageColumns + `, NULL, NULL, NULL::tonhash, NULL::text, NULL::tonhash, NULL::text FROM messages M`
 	if kv == nil {
-		rows, e := rowdata.QueryAccountStates(ctx, db, `select S.hash,S.account,S.balance,S.balance_extra_currencies,S.account_status,S.frozen_hash,S.data_hash,S.code_hash from account_states S where S.hash=any($1::text[]::tonhash[])`, stateIDs)
-		if e != nil {
-			return nil, e
-		}
-		for i := range rows {
-			states[rows[i].Hash] = &rows[i]
-		}
-	} else {
-		states, err = kv.accountStates(ctx, stateHashes)
+		rows, err := db.Query(ctx, "SELECT role = 'hot' FROM ton_db_version WHERE id=1")
 		if err != nil {
 			return nil, err
 		}
-	}
-	for i := range txs {
-		t := &txs[i]
-		if s := states[t.AccountStateHashBefore]; s != nil {
-			t.AccountStateBefore = s
+		hot, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[bool])
+		if err != nil {
+			return nil, err
 		}
-		if s := states[t.AccountStateHashAfter]; s != nil {
-			t.AccountStateAfter = s
-		}
-	}
-	messageWhere := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(where, "T.mc_block_seqno", "M.mc_seqno"), "T.lt", "M.tx_lt"), "T.hash", "M.tx_hash")
-	query := `select M.tx_hash,M.tx_lt,M.msg_hash,M.direction,M.trace_id,M.source,M.destination,M.value,
-	M.value_extra_currencies,M.fwd_fee,M.ihr_fee,M.extra_flags,M.created_lt,M.created_at,M.opcode,M.ihr_disabled,M.bounce,
-	M.bounced,M.import_fee,M.body_hash,M.init_state_hash,M.msg_hash_norm,NULL,NULL,`
-	if kv == nil {
-		query += `B.hash,B.body,I.hash,I.body from messages M
-		left join message_contents B on M.body_hash=B.hash left join message_contents I on M.init_state_hash=I.hash`
-	} else {
-		query += `NULL::tonhash,NULL::text,NULL::tonhash,NULL::text from messages M`
+		query = rowdata.TransactionMessages(hot)
 	}
 	msgs, err := rowdata.QueryMessages(ctx, db, query+" where "+messageWhere+" order by M.tx_lt,M.msg_hash", args...)
 	if err != nil {

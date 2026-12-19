@@ -9,6 +9,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
+	"github.com/toncenter/ton-indexer/ton-index-go/index/parse"
+	"github.com/toncenter/ton-indexer/ton-index-go/index/rowdata"
 	"github.com/xssnick/tonutils-go/tvm/cell"
 )
 
@@ -356,15 +358,14 @@ func computeBalanceChanges(
 	return bc, true
 }
 
-func CalculateBalanceChanges(
+func (fc *fedConns) calculateBalanceChanges(
 	traceId models.HashType,
 	bounds traceBounds,
 	actionTxHashes []models.HashType,
 	conn *pgxpool.Conn,
-	store *KvrocksStore,
 	settings models.RequestSettings,
 ) (*BalanceChanges, error) {
-	txs, err := fetchTrace(traceId, bounds, conn, store, settings)
+	txs, err := fetchTrace(traceId, bounds, conn, fc.hotContents(conn), settings)
 	if err != nil {
 		return nil, err
 	}
@@ -383,7 +384,11 @@ func CalculateBalanceChanges(
 		candidates = append(candidates, addr)
 	}
 
-	wallets, err := checkJettonWallets(candidates, conn, store, settings)
+	var state SQLQueryer = conn
+	if fc.db.StatePool != fc.db.Pool {
+		state = fc.db.StatePool
+	}
+	wallets, err := checkJettonWallets(candidates, state, fc.db.Kvrocks, settings)
 	if err != nil {
 		return nil, err
 	}
@@ -399,7 +404,7 @@ func fetchTraceBounds(ctx context.Context, conn *pgxpool.Conn, traceId models.Ha
 	var b traceBounds
 	err := conn.QueryRow(
 		ctx,
-		`SELECT mc_seqno_start, mc_seqno_end FROM traces WHERE trace_id = $1 ORDER BY mc_seqno_end DESC LIMIT 1`,
+		`SELECT mc_seqno_start, mc_seqno_end FROM traces WHERE trace_id = $1 AND mc_seqno_end <= `+rowdata.FinalizedMC+` ORDER BY mc_seqno_end DESC LIMIT 1`,
 		traceId,
 	).Scan(&b.mcSeqnoStart, &b.mcSeqnoEnd)
 	if err != nil {
@@ -413,7 +418,7 @@ func fetchTraceBounds(ctx context.Context, conn *pgxpool.Conn, traceId models.Ha
 
 func checkJettonWallets(
 	candidates []models.AccountAddress,
-	conn *pgxpool.Conn,
+	conn SQLQueryer,
 	store *KvrocksStore,
 	settings models.RequestSettings,
 ) (map[models.AccountAddress]walletInfo, error) {
@@ -468,42 +473,22 @@ func fetchTrace(
 	traceId models.HashType,
 	bounds traceBounds,
 	conn *pgxpool.Conn,
-	store *KvrocksStore,
+	hot bool,
 	settings models.RequestSettings,
 ) (map[models.HashType]*ShortTransaction, error) {
-	var query string
-	args := []any{traceId}
-	hasBounds := bounds.mcSeqnoStart != nil && *bounds.mcSeqnoStart > 0 && *bounds.mcSeqnoStart <= bounds.mcSeqnoEnd
-
-	msgJoin := `LEFT JOIN messages M ON M.tx_hash = Tx.hash AND M.tx_lt = Tx.lt AND M.mc_seqno = Tx.mc_block_seqno`
-	if hasBounds {
-		msgJoin += ` AND M.mc_seqno BETWEEN $2 AND $3`
-	}
-
-	if store != nil {
-		query = `
-		SELECT Tx.hash, Tx.account, Tx.lt, Tx.total_fees, Tx.credit, Tx.credit_due_fees_collected, Tx.aborted,
-		M.msg_hash, M.source, M.destination, M.opcode, M.value, M.direction, M.fwd_fee, M.ihr_fee, M.bounced, M.body_hash
+	query := `SELECT Tx.hash, Tx.account, Tx.lt, Tx.total_fees, Tx.credit, Tx.credit_due_fees_collected, Tx.aborted,
+		M.msg_hash, M.source, M.destination, M.opcode, M.value, M.direction, M.fwd_fee, M.ihr_fee, M.bounced, M.body_hash, B.body
 		FROM transactions Tx
-		` + msgJoin + `
-		WHERE Tx.trace_id = $1`
-	} else {
-		query = `
-		SELECT Tx.hash, Tx.account, Tx.lt, Tx.total_fees, Tx.credit, Tx.credit_due_fees_collected, Tx.aborted,
-		M.msg_hash, M.source, M.destination, M.opcode, M.value, M.direction, M.fwd_fee, M.ihr_fee, M.bounced, MC.body
-		FROM transactions Tx
-		` + msgJoin + `
-		LEFT JOIN message_contents MC ON M.body_hash = MC.hash
-		WHERE Tx.trace_id = $1`
+		LEFT JOIN messages M ON M.tx_hash = Tx.hash AND M.tx_lt = Tx.lt AND M.mc_seqno = Tx.mc_block_seqno
+			AND M.mc_seqno BETWEEN $2 AND $3` + rowdata.BodyJoin(hot) + `
+		WHERE Tx.trace_id = $1 AND Tx.mc_block_seqno BETWEEN $2 AND $3`
+	start := int32(0)
+	if bounds.mcSeqnoStart != nil && *bounds.mcSeqnoStart > 0 && *bounds.mcSeqnoStart <= bounds.mcSeqnoEnd {
+		start = int32(*bounds.mcSeqnoStart)
 	}
-	if hasBounds {
-		query += ` AND Tx.mc_block_seqno BETWEEN $2 AND $3`
-		args = append(args, *bounds.mcSeqnoStart, bounds.mcSeqnoEnd)
-	}
-
 	ctx, cancel := requestContext(settings)
 	defer cancel()
-	rows, err := conn.Query(ctx, query, args...)
+	rows, err := conn.Query(ctx, query, traceId, start, bounds.mcSeqnoEnd)
 	if err != nil {
 		return nil, err
 	}
@@ -515,16 +500,12 @@ func fetchTrace(
 			t = ShortTransaction{}
 			m = ShortMessage{}
 		)
-		if store != nil {
-			if err := rows.Scan(&t.Hash, &t.Account, &t.Lt, &t.TotalFees, &t.Credit, &t.CreditDueFeesCollected, &t.Aborted,
-				&m.Hash, &m.Source, &m.Destination, &m.Opcode, &m.Value, &m.Direction, &m.FwdFee, &m.IhrFee, &m.Bounced, &m.BodyHash); err != nil {
-				return nil, err
-			}
-		} else {
-			if err := rows.Scan(&t.Hash, &t.Account, &t.Lt, &t.TotalFees, &t.Credit, &t.CreditDueFeesCollected, &t.Aborted,
-				&m.Hash, &m.Source, &m.Destination, &m.Opcode, &m.Value, &m.Direction, &m.FwdFee, &m.IhrFee, &m.Bounced, &m.Body); err != nil {
-				return nil, err
-			}
+		if err := rows.Scan(&t.Hash, &t.Account, &t.Lt, &t.TotalFees, &t.Credit, &t.CreditDueFeesCollected, &t.Aborted,
+			&m.Hash, &m.Source, &m.Destination, &m.Opcode, &m.Value, &m.Direction, &m.FwdFee, &m.IhrFee, &m.Bounced, &m.BodyHash, &m.Body); err != nil {
+			return nil, err
+		}
+		if m.BodyHash != nil && *m.BodyHash == parse.EmptyCellHash {
+			m.Body = new(parse.EmptyCellBOC)
 		}
 		tx, ok := txs[t.Hash]
 		if !ok {
@@ -545,28 +526,5 @@ func fetchTrace(
 		return nil, err
 	}
 
-	if store != nil {
-		hashes := make([]models.HashType, 0)
-		candidateMsgs := make([]*ShortMessage, 0)
-		for _, tx := range txs {
-			if isJettonCandidateTx(tx) && tx.InMsg.BodyHash != nil {
-				hashes = append(hashes, *tx.InMsg.BodyHash)
-				candidateMsgs = append(candidateMsgs, tx.InMsg)
-			}
-		}
-		if len(hashes) > 0 {
-			bodyCtx, bodyCancel := requestContext(settings)
-			defer bodyCancel()
-			contents, err := store.GetMessageContents(bodyCtx, hashes)
-			if err != nil {
-				return nil, err
-			}
-			for _, msg := range candidateMsgs {
-				if content, ok := contents[*msg.BodyHash]; ok {
-					msg.Body = content.Body
-				}
-			}
-		}
-	}
 	return txs, nil
 }

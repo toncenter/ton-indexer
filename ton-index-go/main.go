@@ -34,6 +34,7 @@ import (
 type Settings struct {
 	PgDsn             string
 	PgHotDsn          string
+	PgStateDsn        string
 	PgMasterDsn       string
 	TaskChannelSize   int
 	MaxConns          int
@@ -2739,7 +2740,8 @@ func main() {
 
 	flag.StringVar(&settings.PgDsn, "pg", "postgresql://localhost:5432", "PostgreSQL connection string")
 	flag.StringVar(&settings.PgHotDsn, "pg-hot", "",
-		"PostgreSQL hot cluster connection string (optional; empty = standalone, serve everything from -pg)")
+		"Hot history DSN when -pg is the cold archive")
+	flag.StringVar(&settings.PgStateDsn, "pg-state", "", "State DSN for hot or cold history (omit for standalone)")
 	flag.StringVar(&settings.PgMasterDsn, "pg-master", "", "PostgreSQL connection string with write access")
 	flag.StringVar(&settings.Request.V2Endpoint, "v2", "", "TON HTTP API endpoint for proxied methods")
 	flag.StringVar(&settings.Request.V2ApiKey, "v2-apikey", "", "API key for TON HTTP API endpoint")
@@ -2813,20 +2815,15 @@ func main() {
 		log.Println("Kvrocks point-state reads enabled")
 	}
 
-	pool, err = crud.NewDbClient(settings.PgDsn, settings.MaxConns, settings.MinConns, kvrocks_store)
+	pool, err = crud.NewAPIClient(crud.DatabaseConfig{
+		PG: settings.PgDsn, Hot: settings.PgHotDsn, State: settings.PgStateDsn,
+		MaxConns: settings.MaxConns, MinConns: settings.MinConns,
+		SplitTTL: time.Millisecond * time.Duration(hotcold_split_ttl_ms),
+	}, kvrocks_store)
 	if err != nil {
 		log.Fatal(err)
-		os.Exit(63)
 	}
-
-	if len(settings.PgHotDsn) > 0 {
-		err := pool.AttachHotPool(settings.PgHotDsn, settings.MaxConns, settings.MinConns,
-			time.Millisecond*time.Duration(hotcold_split_ttl_ms))
-		if err != nil {
-			log.Fatal(err)
-			os.Exit(63)
-		}
-	}
+	defer pool.Close()
 
 	routerUtimeMargin := settings.RouterUtimeMargin
 	if routerUtimeMargin < 0 {
@@ -2838,7 +2835,7 @@ func main() {
 	service_version := crud.LoadVersion(pool.Pool)
 
 	// Load marketplace cache on startup
-	if err = parse.LoadMarketplaceCache(pool.Pool); err != nil {
+	if err = parse.LoadMarketplaceCache(pool.StatePool); err != nil {
 		log.Printf("Warning: Failed to load marketplace cache: %v", err)
 	}
 	emulatedTracesRepository, err = emulated.NewRepository(redis_dsn)
@@ -2988,7 +2985,11 @@ func main() {
 	app.Get("/api/v3/*", swagger.New(swagger_config))
 	app.Static("/", "./static")
 
-	backgroundTaskManager, err := services.NewBackgroundTaskManager(settings.PgDsn, settings.TaskChannelSize,
+	stateDsn := settings.PgStateDsn
+	if stateDsn == "" {
+		stateDsn = settings.PgDsn
+	}
+	backgroundTaskManager, err := services.NewBackgroundTaskManager(stateDsn, settings.TaskChannelSize,
 		0, settings.MasterMaxConns)
 	if err != nil {
 		if len(settings.PgMasterDsn) == 0 {

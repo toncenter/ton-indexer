@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
@@ -27,7 +28,12 @@ const TransactionsColumns = `T.account, T.hash, T.lt, T.block_workchain, T.block
 	T.action_tot_actions, T.action_spec_actions, T.action_skipped_actions, T.action_msgs_created, T.action_action_list_hash,
 	T.action_tot_msg_size_cells, T.action_tot_msg_size_bits, T.bounce, T.bounce_msg_size_cells, T.bounce_msg_size_bits,
 	T.bounce_req_fwd_fees, T.bounce_msg_fees, T.bounce_fwd_fees, T.split_info_cur_shard_pfx_len, T.split_info_acc_split_depth,
-	T.split_info_this_addr, T.split_info_sibling_addr, false as emulated, 2 as finality`
+	T.split_info_this_addr, T.split_info_sibling_addr, false as emulated, 2 as finality,
+	T.account_state_balance_before, T.account_state_balance_extra_currencies_before, T.account_state_status_before,
+	T.account_state_frozen_hash_before, T.account_state_data_hash_before, T.account_state_code_hash_before,
+	T.account_state_balance_after, T.account_state_balance_extra_currencies_after, T.account_state_status_after,
+	T.account_state_frozen_hash_after, T.account_state_data_hash_after, T.account_state_code_hash_after`
+
 const JettonTransfersColumns = `T.tx_hash, T.tx_lt, T.tx_now, T.tx_aborted, T.query_id,
 		T.amount, coalesce(T.source::text, '') as source, coalesce(T.destination::text, '') as destination, coalesce(T.jetton_wallet_address::text, '') as jetton_wallet_address, coalesce(T.jetton_master_address::text, '') as jetton_master_address, T.response_destination, T.custom_payload,
 		T.forward_ton_amount, T.forward_payload, T.trace_id`
@@ -81,29 +87,6 @@ func ScanTransactions(ctx context.Context, conn SQLQueryer, query string, args .
 		return nil, models.IndexError{Code: 500, Message: rows.Err().Error()}
 	}
 	return txs, nil
-}
-
-func QueryAccountStates(ctx context.Context, conn SQLQueryer, query string, args ...any) ([]models.AccountState, error) {
-	acsts := []models.AccountState{}
-	{
-		rows, err := conn.Query(ctx, query, args...)
-		if err != nil {
-			return nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-		defer rows.Close()
-
-		for rows.Next() {
-			if acst, err := parse.ScanAccountState(rows); err == nil {
-				acsts = append(acsts, *acst)
-			} else {
-				return nil, models.IndexError{Code: 500, Message: err.Error()}
-			}
-		}
-		if rows.Err() != nil {
-			return nil, models.IndexError{Code: 500, Message: rows.Err().Error()}
-		}
-	}
-	return acsts, nil
 }
 
 func QueryMessages(ctx context.Context, conn SQLQueryer, query string, args ...any) ([]models.Message, error) {

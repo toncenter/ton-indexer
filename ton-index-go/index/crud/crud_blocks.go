@@ -2,13 +2,16 @@ package crud
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/parse"
+	"github.com/toncenter/ton-indexer/ton-index-go/index/rowdata"
 )
 
 // blocksQueryParts holds the shared pieces of a blocks listing query
@@ -20,7 +23,7 @@ type blocksQueryParts struct {
 func buildBlocksParts(req models.BlocksRequest, sortOrder string) blocksQueryParts {
 	utime_req := req.GetUtimeParams()
 	lt_req := req.GetLtParams()
-	filter_list := []string{}
+	filter_list := []string{"mc_block_seqno <= " + rowdata.FinalizedMC}
 
 	if v := req.Workchain; v != nil {
 		filter_list = append(filter_list, fmt.Sprintf("workchain = %d", *v))
@@ -95,6 +98,9 @@ func queryBlocksImpl(query string, conn *pgxpool.Conn, settings models.RequestSe
 				return nil, models.IndexError{Code: 500, Message: err.Error()}
 			}
 		}
+		if err := rows.Err(); err != nil {
+			return nil, models.IndexError{Code: 500, Message: err.Error()}
+		}
 	}
 	return blks, nil
 }
@@ -106,7 +112,7 @@ func queryBlockExists(seqno int32, conn *pgxpool.Conn, settings models.RequestSe
 		select 1 from blocks
 		where workchain = -1
 		  and shard = -9223372036854775808
-		  and seqno = $1
+		  and seqno = $1 and mc_block_seqno <= ` + rowdata.FinalizedMC + `
 	)`
 	var exists bool
 	if err := conn.QueryRow(ctx, query, seqno).Scan(&exists); err != nil {
@@ -162,7 +168,7 @@ func queryBlocksRouted(
 
 // Exported methods
 func (db *DbClient) QueryMasterchainInfo(settings models.RequestSettings) (*models.MasterchainInfo, error) {
-	fc, release, err := db.acquireFedForRequest(settings)
+	fc, release, err := db.historySnapshot(settings)
 	if err != nil {
 		return nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
@@ -171,8 +177,9 @@ func (db *DbClient) QueryMasterchainInfo(settings models.RequestSettings) (*mode
 	ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
 	defer cancel_ctx()
 
-	lastQuery := "select " + parse.BlockColumns("blocks") + " from blocks where workchain = -1 order by seqno desc limit 1"
-	firstQuery := "select " + parse.BlockColumns("blocks") + " from blocks where workchain = -1 order by seqno asc limit 1"
+	masterchain := "select " + parse.BlockColumns("blocks") + " from blocks where workchain = -1 and seqno = mc_block_seqno"
+	lastQuery := masterchain + " and mc_block_seqno = " + rowdata.FinalizedMC
+	firstQuery := masterchain + " and mc_block_seqno <= " + rowdata.FinalizedMC + " order by seqno asc limit 1"
 
 	// newest masterchain block lives on hot, oldest on cold (standalone: same pool)
 	hotConn, err := fc.hot()
@@ -180,6 +187,9 @@ func (db *DbClient) QueryMasterchainInfo(settings models.RequestSettings) (*mode
 		return nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
 	last, err := parse.ScanBlock(hotConn.QueryRow(ctx, lastQuery))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, models.IndexError{Code: 404, Message: "no finalized masterchain block"}
+	}
 	if err != nil {
 		return nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
@@ -189,6 +199,9 @@ func (db *DbClient) QueryMasterchainInfo(settings models.RequestSettings) (*mode
 		return nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
 	first, err := parse.ScanBlock(coldConn.QueryRow(ctx, firstQuery))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, models.IndexError{Code: 404, Message: "no finalized masterchain block"}
+	}
 	if err != nil {
 		return nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
@@ -259,7 +272,7 @@ func (db *DbClient) QueryShards(
 ) ([]models.Block, error) {
 	query := fmt.Sprintf(`select %s from shard_state as S join blocks as B
 		on S.workchain = B.workchain and S.shard = B.shard and S.seqno = B.seqno
-		where mc_seqno = %d
+		where S.mc_seqno = %d and S.mc_seqno <= `+rowdata.FinalizedMC+` and B.mc_block_seqno <= S.mc_seqno
 		order by S.mc_seqno, S.workchain, S.shard, S.seqno`, parse.BlockColumns("B"), req.Seqno)
 
 	// a masterchain round and its shards live wholly in one partition

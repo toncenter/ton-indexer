@@ -1,10 +1,11 @@
 package parse
 
 import (
-	"github.com/jackc/pgx/v5"
-	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
 	"strconv"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
 )
 
 // Parsing
@@ -24,7 +25,7 @@ func ParseBlockId(str string) (*models.BlockId, error) {
 	if seqno, err = strconv.ParseInt(parts[2], 10, 32); err != nil {
 		return nil, err
 	}
-	return &models.BlockId{int32(workchain), models.ShardId(shard), int32(seqno)}, nil
+	return &models.BlockId{Workchain: int32(workchain), Shard: models.ShardId(shard), Seqno: int32(seqno)}, nil
 }
 
 func ParseBlockIdList(str string) ([]models.BlockId, error) {
@@ -97,6 +98,19 @@ func ScanBlock(row pgx.Row) (*models.Block, error) {
 	return &blk, nil
 }
 
+const EmptyCellHash models.HashType = "lqKW0iTyhcZ77pPDD4owkVfw2qNdxbh+QQt4YwoJz8c="
+const EmptyCellBOC models.BytesType = "te6cckEBAQEAAgAAAEysuc0="
+
+func messageContent(hash *models.HashType, content models.MessageContent) *models.MessageContent {
+	if hash != nil && *hash == EmptyCellHash {
+		return &models.MessageContent{Hash: hash, Body: new(EmptyCellBOC)}
+	}
+	if content.Hash == nil {
+		return nil
+	}
+	return &content
+}
+
 func ScanMessageWithContent(row pgx.Row) (*models.Message, error) {
 	var m models.Message
 	var body models.MessageContent
@@ -106,15 +120,11 @@ func ScanMessageWithContent(row pgx.Row) (*models.Message, error) {
 		&m.Value, &m.ValueExtraCurrencies, &m.FwdFee, &m.IhrFee, &m.ExtraFlags, &m.CreatedLt, &m.CreatedAt, &m.Opcode,
 		&m.IhrDisabled, &m.Bounce, &m.Bounced, &m.ImportFee, &m.BodyHash, &m.InitStateHash, &m.MsgHashNorm,
 		&m.InMsgTxHash, &m.OutMsgTxHash, &body.Hash, &body.Body, &init_state.Hash, &init_state.Body)
-	if body.Hash != nil {
-		m.MessageContent = &body
-	}
-	if init_state.Hash != nil {
-		m.InitState = &init_state
-	}
 	if err != nil {
 		return nil, err
 	}
+	m.MessageContent = messageContent(m.BodyHash, body)
+	m.InitState = messageContent(m.InitStateHash, init_state)
 	return &m, nil
 }
 
@@ -141,6 +151,7 @@ func ScanTrace(row pgx.Row) (*models.Trace, error) {
 }
 func ScanTransaction(row pgx.Row) (*models.Transaction, error) {
 	var t models.Transaction
+	var before, after models.AccountState
 	t.OutMsgs = []*models.Message{}
 
 	var st models.StoragePhase
@@ -169,7 +180,9 @@ func ScanTransaction(row pgx.Row) (*models.Transaction, error) {
 		&ms1.Cells, &ms1.Bits,
 		&bo.Type, &ms2.Cells, &ms2.Bits,
 		&bo.ReqFwdFees, &bo.MsgFees, &bo.FwdFees,
-		&sp.CurShardPfxLen, &sp.AccSplitDepth, &sp.ThisAddr, &sp.SiblingAddr, &t.Emulated, &t.Finality)
+		&sp.CurShardPfxLen, &sp.AccSplitDepth, &sp.ThisAddr, &sp.SiblingAddr, &t.Emulated, &t.Finality,
+		&before.Balance, &before.BalanceExtraCurrencies, &before.AccountStatus, &before.FrozenHash, &before.DataHash, &before.CodeHash,
+		&after.Balance, &after.BalanceExtraCurrencies, &after.AccountStatus, &after.FrozenHash, &after.DataHash, &after.CodeHash)
 
 	if err != nil {
 		return nil, err
@@ -180,9 +193,15 @@ func ScanTransaction(row pgx.Row) (*models.Transaction, error) {
 		co.GasFees, co.GasUsed = co.GasUsed, co.GasFees
 	}
 
-	t.BlockRef = models.BlockId{t.Workchain, t.Shard, t.Seqno}
-	t.AccountStateAfter = &models.AccountState{Hash: t.AccountStateHashAfter}
-	t.AccountStateBefore = &models.AccountState{Hash: t.AccountStateHashBefore}
+	t.BlockRef = models.BlockId{Workchain: t.Workchain, Shard: t.Shard, Seqno: t.Seqno}
+	before.Hash, after.Hash = t.AccountStateHashBefore, t.AccountStateHashAfter
+	if before.AccountStatus != nil {
+		before.Account = &t.Account
+	}
+	if after.AccountStatus != nil {
+		after.Account = &t.Account
+	}
+	t.AccountStateBefore, t.AccountStateAfter = &before, &after
 
 	if ms1.Cells != nil {
 		ac.TotMsgSize = &ms1

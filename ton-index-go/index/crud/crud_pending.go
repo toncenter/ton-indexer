@@ -367,7 +367,7 @@ func queryPendingTracesImpl(emulatedContext *EmulatedTracesContext, conn *pgxpoo
 		}
 		for idx := range txs {
 			tx := &txs[idx]
-			collectAddressesFromTransactions(&addr_map, tx)
+			collectAddressesFromTransactions(addr_map, tx)
 			if v := tx.TraceExternalHash; v != nil {
 				trace := &traces[events_map[*v]]
 				trace.TransactionsOrder = append(trace.TransactionsOrder, tx.Hash)

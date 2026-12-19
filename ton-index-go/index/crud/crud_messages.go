@@ -1,28 +1,24 @@
 package crud
 
 import (
-	"context"
 	"fmt"
-	"github.com/toncenter/ton-indexer/ton-index-go/index/rowdata"
 	"log"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/detect"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
+	"github.com/toncenter/ton-indexer/ton-index-go/index/rowdata"
 )
 
 const messageOrderLtExpr = "COALESCE(M.created_lt, M.tx_lt)"
 
-const messagesRestColumns = `M.trace_id, M.source, M.destination, M.value,
-	M.value_extra_currencies, M.fwd_fee, M.ihr_fee, M.extra_flags, M.created_lt, M.created_at, M.opcode, M.ihr_disabled, M.bounce,
-	M.bounced, M.import_fee, M.body_hash, M.init_state_hash, M.msg_hash_norm`
-
-const messagesClmnQuery = `'', ` + messageOrderLtExpr + ` as message_order_key, M.msg_hash, '', ` + messagesRestColumns + `,
+const messagesClmnQuery = `'' as tx_hash, ` + messageOrderLtExpr + ` as tx_lt, M.msg_hash, '' as direction, ` + rowdata.MessageFields + `,
 	(array_agg(M.tx_hash ORDER BY M.tx_lt) FILTER (WHERE M.direction='in'))[1] as in_tx_hash,
-	(array_agg(M.tx_hash ORDER BY M.tx_lt) FILTER (WHERE M.direction='out'))[1] as out_tx_hash`
+	(array_agg(M.tx_hash ORDER BY M.tx_lt) FILTER (WHERE M.direction='out'))[1] as out_tx_hash,
+	min(M.mc_seqno) as mc_seqno`
 
-const messagesGroupBy = ` group by M.msg_hash, ` + messageOrderLtExpr + `, ` + messagesRestColumns
+const messagesGroupBy = ` group by M.msg_hash, ` + messageOrderLtExpr + `, ` + rowdata.MessageFields
 
 // msgQueryParts holds the shared pieces of a messages listing query.
 type msgQueryParts struct {
@@ -31,14 +27,13 @@ type msgQueryParts struct {
 	orderBy    string
 	outerOrder string
 	orderByNow bool
-	useKvrocks bool
 }
 
-func messagesQueryParts(req models.MessageRequest, sortOrder string, useKvrocks bool) msgQueryParts {
+func messagesQueryParts(req models.MessageRequest, sortOrder string) msgQueryParts {
 	utime_req := req.GetUtimeParams()
 	lt_req := req.GetLtParams()
 
-	filter_list := []string{}
+	filter_list := []string{"M.mc_seqno <= " + rowdata.FinalizedMC}
 	args := []any{}
 
 	if v := req.Direction; v != nil {
@@ -122,11 +117,11 @@ func messagesQueryParts(req models.MessageRequest, sortOrder string, useKvrocks 
 		orderCols[i] += " " + sortOrder
 	}
 
-	outerOrderCol := "MM.message_order_key"
+	outerOrderCol := "M.tx_lt"
 	if orderByNow {
-		outerOrderCol = "MM.created_at"
+		outerOrderCol = "M.created_at"
 	}
-	outerOrder := fmt.Sprintf(" order by %s %s, MM.msg_hash %s", outerOrderCol, sortOrder, sortOrder)
+	outerOrder := fmt.Sprintf(" order by %s %s, M.msg_hash %s", outerOrderCol, sortOrder, sortOrder)
 
 	return msgQueryParts{
 		filterList: filter_list,
@@ -134,116 +129,24 @@ func messagesQueryParts(req models.MessageRequest, sortOrder string, useKvrocks 
 		orderBy:    " order by " + strings.Join(orderCols, ", "),
 		outerOrder: outerOrder,
 		orderByNow: orderByNow,
-		useKvrocks: useKvrocks,
 	}
 }
 
-// messagesPageInner builds one grouped page without hot/cold seam bounds.
-func messagesPageInner(p msgQueryParts, orderLimit string) string {
-	filter_query := ``
-	if len(p.filterList) > 0 {
-		filter_query = ` where ` + strings.Join(p.filterList, " and ")
-	}
-	return `select ` + messagesClmnQuery + ` from messages as M` + filter_query + messagesGroupBy + orderLimit
+func buildMessagesOffsetQuery(p msgQueryParts, offset, limit int, hot bool) string {
+	page := `select ` + messagesClmnQuery + ` from messages M where ` + strings.Join(p.filterList, " and ") +
+		messagesGroupBy + p.orderBy + fmt.Sprintf(" limit %d offset %d", max(1, limit), max(0, offset))
+	return `select ` + rowdata.MessageColumns + `, M.in_tx_hash, M.out_tx_hash, ` + rowdata.ContentColumns +
+		` from (` + page + `) M` + rowdata.ContentJoins(hot) + p.outerOrder
 }
 
-func buildMessagesOffsetQuery(p msgQueryParts, offset, limit int) string {
-	limit_query := fmt.Sprintf(" limit %d offset %d", max(1, limit), max(0, offset))
-	inner_query := messagesPageInner(p, p.orderBy+limit_query)
-	if p.useKvrocks {
-		return `select MM.*, NULL::tonhash, NULL::text, NULL::tonhash, NULL::text from (` + inner_query + `) as MM` + p.outerOrder + `;`
-	}
-	return `select MM.*, B.*, I.* from (` + inner_query + `) as MM
-	left join message_contents as B on MM.body_hash = B.hash
-	left join message_contents as I on MM.init_state_hash = I.hash` + p.outerOrder + `;`
-}
-
-func messagePtrs(msgs []models.Message) []*models.Message {
-	ptrs := make([]*models.Message, 0, len(msgs))
-	for i := range msgs {
-		ptrs = append(ptrs, &msgs[i])
-	}
-	return ptrs
-}
-
-func attachMessageContentsFromKvrocks(parentCtx context.Context, msgs []*models.Message, store *KvrocksStore, settings models.RequestSettings) error {
-	if store == nil || len(msgs) == 0 {
-		return nil
-	}
-
-	hashes := make([]models.HashType, 0, len(msgs)*2)
-	for _, msg := range msgs {
-		if msg == nil {
-			continue
-		}
-		if msg.BodyHash != nil {
-			hashes = append(hashes, *msg.BodyHash)
-		}
-		if msg.InitStateHash != nil {
-			hashes = append(hashes, *msg.InitStateHash)
-		}
-	}
-	if len(hashes) == 0 {
-		return nil
-	}
-
-	ctx, cancel_ctx := context.WithTimeout(parentCtx, settings.Timeout)
-	defer cancel_ctx()
-	contents, err := store.GetMessageContents(ctx, hashes)
-	if err != nil {
-		return err
-	}
-
-	for idx := range msgs {
-		msg := msgs[idx]
-		if msg == nil {
-			continue
-		}
-		if msg.BodyHash != nil {
-			if content, ok := contents[*msg.BodyHash]; ok {
-				loc := *content
-				msg.MessageContent = &loc
-			}
-		}
-		if msg.InitStateHash != nil {
-			if content, ok := contents[*msg.InitStateHash]; ok {
-				loc := *content
-				msg.InitState = &loc
-			}
-		}
-	}
-	return nil
-}
-
-func finalizeMessagePtrs(parentCtx context.Context, msgs []*models.Message, store *KvrocksStore, settings models.RequestSettings) error {
-	if err := attachMessageContentsFromKvrocks(parentCtx, msgs, store, settings); err != nil {
-		return models.IndexError{Code: 500, Message: err.Error()}
-	}
-
-	if err := detect.MarkMessagesByPtr(msgs); err != nil {
-		hashes := make([]string, 0, len(msgs))
-		for _, msg := range msgs {
-			if msg != nil {
-				hashes = append(hashes, msg.MsgHash.String())
-			}
+func markMessages(messages []models.Message) {
+	if err := detect.MarkMessages(messages); err != nil {
+		hashes := make([]string, 0, len(messages))
+		for i := range messages {
+			hashes = append(hashes, messages[i].MsgHash.String())
 		}
 		log.Printf("Error marking messages with hashes %v: %v", hashes, err)
 	}
-	return nil
-}
-
-func finalizeMessages(msgs []models.Message, store *KvrocksStore, settings models.RequestSettings) error {
-	return finalizeMessagePtrs(store.pinReadSnapshot(context.Background()), messagePtrs(msgs), store, settings)
-}
-
-func queryMessagesImpl(query string, conn *pgxpool.Conn, settings models.RequestSettings, args ...any) ([]models.Message, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), settings.Timeout)
-	defer cancel()
-	return queryMessagesContext(ctx, conn, query, args...)
-}
-
-func queryMessagesContext(ctx context.Context, conn SQLQueryer, query string, args ...any) ([]models.Message, error) {
-	return rowdata.QueryMessages(ctx, conn, query, args...)
 }
 
 // messageOrderKey returns the actual page-order key selected into the hidden
@@ -298,22 +201,37 @@ func queryMessagesRouted(
 	parts msgQueryParts,
 	sortOrder string,
 	offset, limit int,
-	fetch func(query string, conn *pgxpool.Conn) ([]models.Message, error),
+	settings models.RequestSettings,
 ) ([]models.Message, error) {
-	// Legacy hash filters are normalized into MessageHash by the handler.
-	if fc.federated && len(req.MessageHash) > 0 && offset+limit <= idMergeMaxRows {
-		w := messageRouteWindow(req, parts, sortOrder)
-		if dec, ok := idSingleLeg(w, fc.split, fc.utimeMargin); ok {
-			query := buildMessagesOffsetQuery(parts, offset, limit)
-			msgs, _, err := routedPage(fc, dec,
-				func(conn *pgxpool.Conn) ([]models.Message, error) { return fetch(query, conn) },
+	w := messageRouteWindow(req, parts, sortOrder)
+	idRoute, singleLeg := idSingleLeg(w, fc.split, fc.utimeMargin)
+	byHash := fc.federated && len(req.MessageHash) > 0 && offset+limit <= idMergeMaxRows
+	fetch := func(conn *pgxpool.Conn, offset, limit int) ([]models.Message, error) {
+		page := parts
+		if byHash && !singleLeg && conn == fc.hotConn {
+			// Below the split hot may have kept only the receiving transaction.
+			page.filterList = append(page.filterList, fmt.Sprintf("%s >= %d", messageOrderLtExpr, fc.split.Lt))
+		}
+		query := buildMessagesOffsetQuery(page, offset, limit, fc.hotContents(conn))
+		if settings.DebugRequest {
+			log.Println("Debug query:", query)
+		}
+		ctx, cancel := requestContext(settings)
+		defer cancel()
+		return rowdata.QueryMessages(ctx, conn, query, parts.args...)
+	}
+
+	if byHash {
+		if singleLeg {
+			msgs, _, err := routedPage(fc, idRoute,
+				func(conn *pgxpool.Conn) ([]models.Message, error) { return fetch(conn, offset, limit) },
 				messageOrderKey(parts.orderByNow), limit, 0)
 			return msgs, err
 		}
-		query := buildMessagesOffsetQuery(parts, 0, offset+limit)
+
 		desc := sortOrder == "desc"
 		msgs, err := hotThenCold(fc, -1,
-			func(conn *pgxpool.Conn) ([]models.Message, error) { return fetch(query, conn) },
+			func(conn *pgxpool.Conn) ([]models.Message, error) { return fetch(conn, 0, offset+limit) },
 			messageMergeKey, &desc)
 		if err != nil {
 			return nil, err
@@ -321,13 +239,10 @@ func queryMessagesRouted(
 		return slicePage(msgs, offset, limit), nil
 	}
 
-	query := buildMessagesOffsetQuery(parts, offset, limit)
-
 	// Single pool: read cold directly, no classification.
 	dec := routeCold
 	var floor uint64
 	if fc.federated {
-		w := messageRouteWindow(req, parts, sortOrder)
 		dec = classifyRoute(w, fc.split, fc.utimeMargin)
 
 		// message_order_key >= split.Lt keeps the whole grouped message above the floor.
@@ -338,7 +253,7 @@ func queryMessagesRouted(
 	}
 
 	msgs, _, err := routedPage(fc, dec,
-		func(conn *pgxpool.Conn) ([]models.Message, error) { return fetch(query, conn) },
+		func(conn *pgxpool.Conn) ([]models.Message, error) { return fetch(conn, offset, limit) },
 		messageOrderKey(parts.orderByNow), limit, floor)
 	return msgs, err
 }
@@ -372,7 +287,7 @@ func (db *DbClient) QueryMessages(
 		}
 	}
 
-	parts := messagesQueryParts(req, sortOrder, db.Kvrocks != nil)
+	parts := messagesQueryParts(req, sortOrder)
 
 	fc, release, err := db.acquireFedForRequest(settings)
 	if err != nil {
@@ -380,23 +295,12 @@ func (db *DbClient) QueryMessages(
 	}
 	defer release()
 
-	fetch := func(query string, conn *pgxpool.Conn) ([]models.Message, error) {
-		if settings.DebugRequest {
-			log.Println("Debug query:", query)
-		}
-		return queryMessagesImpl(query, conn, settings, parts.args...)
-	}
-
-	msgs, err := queryMessagesRouted(fc, req, parts, sortOrder, offset, int(limit), fetch)
+	msgs, err := queryMessagesRouted(fc, req, parts, sortOrder, offset, int(limit), settings)
 	if err != nil {
 		return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
-	if db.Kvrocks != nil {
-		release()
-	}
-	if err := finalizeMessages(msgs, db.Kvrocks, settings); err != nil {
-		return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-	}
+	release()
+	markMessages(msgs)
 
 	book := models.AddressBook{}
 	metadata := models.Metadata{}
@@ -409,32 +313,15 @@ func (db *DbClient) QueryMessages(
 			addr_list = append(addr_list, *m.Destination)
 		}
 	}
-	if len(addr_list) > 0 {
-		if db.Kvrocks != nil {
-			release()
-			book, metadata, err = db.queryKvrocksEnrichment(addr_list, settings)
-			if err != nil {
-				return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-			}
-		} else if needsPostgresMessageEnrichment(settings) {
-			coldConn, cerr := fc.cold()
-			if cerr != nil {
-				return nil, nil, nil, models.IndexError{Code: 500, Message: cerr.Error()}
-			}
-			if !settings.NoAddressBook {
-				book, err = QueryAddressBookImpl(addr_list, coldConn, settings)
-				if err != nil {
-					return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-				}
-			}
-			if !settings.NoMetadata {
-				metadata, err = QueryMetadataImpl(addr_list, coldConn, settings)
-				if err != nil {
-					return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-				}
-			}
+	if len(addr_list) > 0 && needsPostgresMessageEnrichment(settings) {
+		book, err = db.QueryAddressBookByAddresses(addr_list, settings)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		metadata, err = db.QueryMetadataByAddresses(addr_list, settings)
+		if err != nil {
+			return nil, nil, nil, err
 		}
 	}
-
 	return msgs, book, metadata, nil
 }

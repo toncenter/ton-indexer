@@ -3,7 +3,6 @@ package crud
 import (
 	"context"
 	"fmt"
-	"github.com/toncenter/ton-indexer/ton-index-go/index/rowdata"
 	"log"
 	"strings"
 
@@ -50,16 +49,6 @@ func buildAccountStatesQuery(account_req models.AccountRequest, settings models.
 	query += ` limit 1000`
 	// log.Println(query)
 	return query, nil
-}
-
-func queryAccountStatesImpl(query string, conn *pgxpool.Conn, settings models.RequestSettings) ([]models.AccountState, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), settings.Timeout)
-	defer cancel()
-	return queryAccountStatesContext(ctx, conn, query)
-}
-
-func queryAccountStatesContext(ctx context.Context, conn SQLQueryer, query string, args ...any) ([]models.AccountState, error) {
-	return rowdata.QueryAccountStates(ctx, conn, query, args...)
 }
 
 func queryAccountStateFullImpl(query string, conn *pgxpool.Conn, settings models.RequestSettings) ([]models.AccountStateFull, error) {

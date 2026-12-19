@@ -121,7 +121,7 @@ type Message struct {
 	IhrDisabled          *bool             `json:"ihr_disabled"`
 	Bounce               *bool             `json:"bounce"`
 	Bounced              *bool             `json:"bounced"`
-	ImportFee            *uint64           `json:"import_fee,string"`
+	ImportFee            *string           `json:"import_fee"`
 	BodyHash             *HashType         `json:"-"`
 	InitStateHash        *HashType         `json:"-"`
 	InMsgTxHash          *HashType         `json:"in_msg_tx_hash,omitempty"`
@@ -217,7 +217,7 @@ type Transaction struct {
 	Account                  AccountAddress    `json:"account"`
 	Hash                     HashType          `json:"hash"`
 	Lt                       int64             `json:"lt,string"`
-	Now                      int32             `json:"now"`
+	Now                      uint32            `json:"now"`
 	Workchain                int32             `json:"-"`
 	Shard                    ShardId           `json:"-"`
 	Seqno                    int32             `json:"-"`

@@ -657,7 +657,7 @@ func (n *TraceNode) ToTransaction() (*models.Transaction, error) {
 		Account:                  models.AccountAddress(normAddr(n.Transaction.Account)),
 		Hash:                     models.HashType(*n.Transaction.Hash.Base64Ptr()),
 		Lt:                       int64(n.Transaction.Lt),
-		Now:                      int32(n.Transaction.Now),
+		Now:                      uint32(n.Transaction.Now),
 		Workchain:                n.BlockId.Workchain,
 		Shard:                    models.ShardId(int64(n.BlockId.Shard)),
 		Seqno:                    int32(n.BlockId.Seqno),
@@ -853,11 +853,13 @@ func (m *trMessage) toMessage(traceId string, direction string, txLt uint64, txH
 		IhrDisabled:          m.IhrDisabled,
 		Bounce:               m.Bounce,
 		Bounced:              m.Bounced,
-		ImportFee:            m.ImportFee,
 		BodyHash:             &bodyHashType,
 		MessageContent:       &models.MessageContent{Hash: &bodyHashType, Body: new(models.BytesType(m.BodyBoc))},
 		InitStateHash:        initStateHash,
 		MsgHashNorm:          hashNorm,
+	}
+	if m.ImportFee != nil {
+		msg.ImportFee = new(fmt.Sprint(*m.ImportFee))
 	}
 	if initStateBoc != nil {
 		msg.InitState = &models.MessageContent{Hash: initStateHash, Body: new(models.BytesType(*initStateBoc))}

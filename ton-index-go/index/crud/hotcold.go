@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -15,6 +16,8 @@ type fedConns struct {
 	federated      bool
 	utimeMargin    uint64
 
+	snapshot          bool
+	txs               []pgx.Tx
 	hotConn, coldConn *pgxpool.Conn // nil until first use
 }
 
@@ -32,7 +35,21 @@ func (fc *fedConns) acquireContext() (context.Context, context.CancelFunc) {
 func (fc *fedConns) acquire(pool *pgxpool.Pool) (*pgxpool.Conn, error) {
 	ctx, cancel := fc.acquireContext()
 	defer cancel()
-	return pool.Acquire(ctx)
+	conn, err := pool.Acquire(ctx)
+	if err != nil || !fc.snapshot {
+		return conn, err
+	}
+	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		conn.Release()
+		return nil, err
+	}
+	fc.txs = append(fc.txs, tx)
+	return conn, nil
+}
+
+func (fc *fedConns) hotContents(conn *pgxpool.Conn) bool {
+	return fc.db.singleHot || conn == fc.hotConn
 }
 
 // cold returns the default-pool connection, acquiring it on first use.
@@ -88,6 +105,12 @@ func (db *DbClient) acquireFed(ctx context.Context) (*fedConns, func(), error) {
 	}
 	fc.utimeMargin = db.RouterUtimeMargin
 	release := func() {
+		for _, tx := range fc.txs {
+			ctx, cancel := fc.acquireContext()
+			_ = tx.Rollback(ctx)
+			cancel()
+		}
+		fc.txs = nil
 		coldConn := fc.coldConn
 		hotConn := fc.hotConn
 		fc.coldConn = nil

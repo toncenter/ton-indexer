@@ -168,7 +168,7 @@ func (db *DbClient) QueryActionsV2(
 		}
 	}
 	if req.IncludeTransactions != nil && *req.IncludeTransactions {
-		actions, err = queryActionsTransactionsImpl(fc, release, actions, settings, db.Kvrocks)
+		actions, err = queryActionsTransactionsImpl(fc, actions, settings)
 		if err != nil {
 			return nil, nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 		}
@@ -540,7 +540,7 @@ func queryRawActionsImplV2(query string, args []any, conn *pgxpool.Conn, setting
 	return res, nil
 }
 
-func queryActionsTransactionsImpl(fc *fedConns, release func(), actions []models.Action, settings models.RequestSettings, store *KvrocksStore) ([]models.Action, error) {
+func queryActionsTransactionsImpl(fc *fedConns, actions []models.Action, settings models.RequestSettings) ([]models.Action, error) {
 	if len(actions) == 0 {
 		return actions, nil
 	}
@@ -563,31 +563,18 @@ func queryActionsTransactionsImpl(fc *fedConns, release func(), actions []models
 		txHashes = append(txHashes, hash)
 	}
 
-	// Build query using buildTransactionsQuery with multiple hashes
-	// Only Hash is relevant here; the rest of TransactionRequest stays zero.
-	tx_req := models.TransactionsRequest{Hash: txHashes}
-	query, queryArgs, err := buildTransactionsQuery(tx_req, settings)
-	if err != nil {
-		return nil, models.IndexError{Code: 500, Message: err.Error()}
-	}
+	query := visibleTransactions + " and " + filterByArray("T.hash", txHashes)
 
 	// tx hashes across a page of actions can be hot- or cold-only -> consult both
 	txs, err := hotThenCold(fc, len(txHashes),
 		func(conn *pgxpool.Conn) ([]models.Transaction, error) {
-			return queryTransactionsImpl(query, conn, settings, store, queryArgs...)
+			return fc.transactions(conn, settings, query)
 		},
 		func(t *models.Transaction) models.HashType { return t.Hash },
 		nil)
 	if err != nil {
 		return nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
-	if store != nil {
-		release()
-		if err := finalizeTransactionSliceFromKvrocks(txs, nil, store, settings); err != nil {
-			return nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-	}
-
 	// Create a map of transactions by hash
 	txMap := make(map[models.HashType]*models.Transaction)
 	for i := range txs {

@@ -3,19 +3,22 @@ package crud
 import (
 	"context"
 	"fmt"
-	"github.com/toncenter/ton-indexer/ton-index-go/index/rowdata"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/toncenter/ton-indexer/ton-index-go/index/rowdata"
 )
 
 type DbClient struct {
-	Pool    *pgxpool.Pool
-	HotPool *pgxpool.Pool
-	Split   *SplitProvider
-	Kvrocks *KvrocksStore
+	Pool      *pgxpool.Pool
+	HotPool   *pgxpool.Pool
+	StatePool *pgxpool.Pool
+	singleHot bool
+	Split     *SplitProvider
+	Kvrocks   *KvrocksStore
 
 	RouterUtimeMargin uint64
 }
@@ -101,17 +104,79 @@ func NewDbClient(dsn string, maxconns int, minconns int, kvrocks *KvrocksStore) 
 		return nil, fmt.Errorf("failed to create connection pool: %v", err)
 	}
 	if err = pool.Ping(context.Background()); err != nil {
+		pool.Close()
 		return nil, fmt.Errorf("failed to ping database: %v", err)
 	}
-	return &DbClient{Pool: pool, Kvrocks: kvrocks}, nil
+	return &DbClient{Pool: pool, StatePool: pool, Kvrocks: kvrocks}, nil
 }
 
-func (d *DbClient) AttachHotPool(dsn string, maxconns int, minconns int, splitTtl time.Duration) error {
-	pool, err := makePool(dsn, maxconns, minconns)
+type DatabaseConfig struct {
+	PG, Hot, State     string
+	MaxConns, MinConns int
+	SplitTTL           time.Duration
+}
+
+func (cfg DatabaseConfig) open(dsn string, roles ...string) (*pgxpool.Pool, string, error) {
+	pool, err := makePool(dsn, cfg.MaxConns, cfg.MinConns)
 	if err != nil {
-		return err
+		return nil, "", err
 	}
-	d.HotPool = pool
-	d.Split = newSplitProvider(d.HotPool, splitTtl)
-	return nil
+	var major, minor int
+	var role string
+	err = pool.QueryRow(context.Background(), "SELECT major, minor, role FROM ton_db_version WHERE id=1").Scan(&major, &minor, &role)
+	if err != nil {
+		pool.Close()
+		return nil, "", err
+	}
+	if major != 1 || minor != 4 || !slices.Contains(roles, role) {
+		pool.Close()
+		return nil, "", fmt.Errorf("expected schema 1.4 with role in %v, got %d.%d %s", roles, major, minor, role)
+	}
+	return pool, role, nil
+}
+
+func NewAPIClient(cfg DatabaseConfig, kvrocks *KvrocksStore) (*DbClient, error) {
+	roles := []string{"standalone"}
+	if cfg.Hot != "" {
+		if cfg.State == "" {
+			return nil, fmt.Errorf("-pg-hot requires -pg-state")
+		}
+		roles = []string{"cold"}
+	} else if cfg.State != "" {
+		roles = []string{"hot", "cold"}
+	}
+
+	pool, role, err := cfg.open(cfg.PG, roles...)
+	if err != nil {
+		return nil, fmt.Errorf("-pg: %w", err)
+	}
+	db := &DbClient{Pool: pool, StatePool: pool, singleHot: role == "hot", Kvrocks: kvrocks}
+	if cfg.State != "" {
+		db.StatePool, _, err = cfg.open(cfg.State, "state")
+		if err != nil {
+			db.Close()
+			return nil, fmt.Errorf("-pg-state: %w", err)
+		}
+	}
+	if cfg.Hot != "" {
+		db.HotPool, _, err = cfg.open(cfg.Hot, "hot")
+		if err != nil {
+			db.Close()
+			return nil, fmt.Errorf("-pg-hot: %w", err)
+		}
+		db.Split = newSplitProvider(db.HotPool, cfg.SplitTTL)
+	}
+	return db, nil
+}
+
+func (db *DbClient) Close() {
+	if db.StatePool != nil && db.StatePool != db.Pool {
+		db.StatePool.Close()
+	}
+	if db.HotPool != nil {
+		db.HotPool.Close()
+	}
+	if db.Pool != nil {
+		db.Pool.Close()
+	}
 }
