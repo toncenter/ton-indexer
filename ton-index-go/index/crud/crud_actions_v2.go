@@ -167,8 +167,9 @@ func (db *DbClient) QueryActionsV2(
 			return nil, nil, nil, nil, models.IndexError{Code: 500, Message: eerr.Error()}
 		}
 	}
+	var txs []models.Transaction
 	if req.IncludeTransactions != nil && *req.IncludeTransactions {
-		actions, err = queryActionsTransactionsImpl(fc, actions, settings)
+		txs, err = attachActionTransactions(fc, actions, settings)
 		if err != nil {
 			return nil, nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 		}
@@ -203,6 +204,8 @@ func (db *DbClient) QueryActionsV2(
 			}
 		}
 	}
+	release()
+	markTransactionMessages(txs)
 	return actions, book, metadata, nextCursor, nil
 }
 
@@ -540,9 +543,9 @@ func queryRawActionsImplV2(query string, args []any, conn *pgxpool.Conn, setting
 	return res, nil
 }
 
-func queryActionsTransactionsImpl(fc *fedConns, actions []models.Action, settings models.RequestSettings) ([]models.Action, error) {
+func attachActionTransactions(fc *fedConns, actions []models.Action, settings models.RequestSettings) ([]models.Transaction, error) {
 	if len(actions) == 0 {
-		return actions, nil
+		return nil, nil
 	}
 
 	// Collect all unique transaction hashes from all actions
@@ -554,7 +557,7 @@ func queryActionsTransactionsImpl(fc *fedConns, actions []models.Action, setting
 	}
 
 	if len(txHashSet) == 0 {
-		return actions, nil
+		return nil, nil
 	}
 
 	// Convert set to slice
@@ -591,5 +594,5 @@ func queryActionsTransactionsImpl(fc *fedConns, actions []models.Action, setting
 		}
 	}
 
-	return actions, nil
+	return txs, nil
 }

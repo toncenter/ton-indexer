@@ -139,6 +139,28 @@ func buildMessagesOffsetQuery(p msgQueryParts, offset, limit int, hot bool) stri
 		` from (` + page + `) M` + rowdata.ContentJoins(hot) + p.outerOrder
 }
 
+type messageBatch []*models.Message
+
+func (msgs *messageBatch) addTransaction(tx *models.Transaction) {
+	if tx.InMsg != nil {
+		*msgs = append(*msgs, tx.InMsg)
+	}
+	*msgs = append(*msgs, tx.OutMsgs...)
+}
+
+func (msgs messageBatch) mark() {
+	if len(msgs) == 0 {
+		return
+	}
+	if err := detect.MarkMessagesByPtr(msgs); err != nil {
+		hashes := make([]string, len(msgs))
+		for i, msg := range msgs {
+			hashes[i] = msg.MsgHash.String()
+		}
+		log.Printf("Error marking messages with hashes %v: %v", hashes, err)
+	}
+}
+
 func markMessages(messages []models.Message) {
 	if err := detect.MarkMessages(messages); err != nil {
 		hashes := make([]string, 0, len(messages))

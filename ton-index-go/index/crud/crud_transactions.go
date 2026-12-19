@@ -75,7 +75,6 @@ func (fc *fedConns) transactions(conn *pgxpool.Conn, settings models.RequestSett
 	if err != nil {
 		return nil, err
 	}
-	markMessages(msgs)
 	for i := range msgs {
 		m := &msgs[i]
 		tx := owners[txKey{m.TxHash, m.TxLt}]
@@ -89,6 +88,14 @@ func (fc *fedConns) transactions(conn *pgxpool.Conn, settings models.RequestSett
 		}
 	}
 	return txs, nil
+}
+
+func markTransactionMessages(txs []models.Transaction) {
+	msgs := make(messageBatch, 0, len(txs))
+	for i := range txs {
+		msgs.addTransaction(&txs[i])
+	}
+	msgs.mark()
 }
 
 func queryAdjacentTransactionsImpl(req models.AdjacentTransactionRequest, conn *pgxpool.Conn, settings models.RequestSettings) ([]models.HashType, error) {
@@ -377,6 +384,7 @@ func (db *DbClient) QueryTransactions(
 	if err != nil {
 		return nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
+	markTransactionMessages(txs)
 	book, err := db.transactionBook(txs, settings)
 	return txs, book, err
 }
@@ -408,6 +416,7 @@ func (db *DbClient) QueryAdjacentTransactions(
 		return nil, nil, models.IndexError{Code: 404, Message: "adjacent transactions not found"}
 	}
 	sort.Slice(txs, func(i, j int) bool { return txs[i].Lt < txs[j].Lt })
+	markTransactionMessages(txs)
 	book, err := db.transactionBook(txs, settings)
 	return txs, book, err
 }

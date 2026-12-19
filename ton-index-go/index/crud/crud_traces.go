@@ -494,6 +494,13 @@ func (db *DbClient) QueryTraces(
 		}
 	}
 
+	release()
+	var msgs messageBatch
+	for i := range traces {
+		for _, tx := range traces[i].Transactions {
+			msgs.addTransaction(tx)
+		}
+	}
+	msgs.mark()
 	return traces, book, metadata, nil
-
 }

@@ -3,11 +3,9 @@ package crud
 import (
 	"context"
 	"fmt"
-	"log"
 	"sort"
 	"strings"
 
-	"github.com/toncenter/ton-indexer/ton-index-go/index/detect"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/parse"
 
@@ -302,26 +300,16 @@ func QueryPendingTransactionsImpl(emulatedContext *EmulatedTracesContext, conn *
 	if len(txs) == 0 {
 		return txs, nil
 	}
-	msgPtrs := []*models.Message{}
-	if len(hash_list) > 0 {
-		emulatedMsgs := emulatedContext.GetMessages(hash_list)
-		for _, msg := range emulatedMsgs {
-			msgPtrs = append(msgPtrs, msg)
-			if msg.Direction == "in" {
-				txs[txs_map[msg.TxHash]].InMsg = msg
-			} else {
-				txs[txs_map[msg.TxHash]].OutMsgs = append(txs[txs_map[msg.TxHash]].OutMsgs, msg)
-			}
+	msgs := messageBatch(emulatedContext.GetMessages(hash_list))
+	for _, msg := range msgs {
+		tx := &txs[txs_map[msg.TxHash]]
+		if msg.Direction == "in" {
+			tx.InMsg = msg
+		} else {
+			tx.OutMsgs = append(tx.OutMsgs, msg)
 		}
 	}
-	// mark msg bodies and opcodes
-	if err := detect.MarkMessagesByPtr(msgPtrs); err != nil {
-		hashes := make([]string, len(msgPtrs))
-		for i, msg := range msgPtrs {
-			hashes[i] = msg.MsgHash.String()
-		}
-		log.Printf("Error marking messages with hashes %v: %v", hashes, err)
-	}
+	msgs.mark()
 	// sort messages
 	for idx := range txs {
 		sort.SliceStable(txs[idx].OutMsgs, func(i, j int) bool {

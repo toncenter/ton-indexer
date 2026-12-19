@@ -104,8 +104,14 @@ def block(db, height, hot):
         (h, height, height, key(height + 1000), "out" if height == 103 else "in", ACCOUNT, ts, FEES[height - 100], EMPTY, BODY))
     if height in (101, 103):
         db.execute("""INSERT INTO messages(tx_hash,tx_lt,mc_seqno,msg_hash,direction,created_lt,
-            source,destination,body_hash,init_state_hash) VALUES (%s,%s,%s,%s,%s,101,%s,%s,%s,%s)""",
+            source,destination,body_hash,init_state_hash,opcode) VALUES (%s,%s,%s,%s,%s,101,%s,%s,%s,%s,0)""",
             (h, height, height, key(900), "out" if height == 101 else "in", ACCOUNT, ACCOUNT, BODY, EMPTY))
+    if height == 103:
+        for action_id in (key(901), key(902)):
+            db.execute("""INSERT INTO actions(trace_id,action_id,start_lt,end_lt,start_utime,end_utime,
+                trace_end_lt,trace_end_utime,trace_mc_seqno_end,tx_hashes,type,payload)
+                VALUES (%s,%s,103,103,%s,%s,103,%s,103,ARRAY[%s]::tonhash[],'ton_transfer',decode('0180','hex'))""",
+                (h, action_id, ts, ts, ts, h))
     if hot:
         db.execute("INSERT INTO message_contents_hot VALUES (%s,%s,%s)", (height, BODY, BOC))
     if height == 104:
@@ -139,6 +145,11 @@ def check_gap(get):
     assert pair["message_content"]["body"] == BOC and pair["init_state"]["body"] == EMPTY_BOC
 
 
+def check_comment(msg):
+    assert msg["decoded_opcode"] == "text_comment"
+    assert msg["message_content"]["decoded"] == {"@type": "text_comment", "type": "text_comment", "comment": ""}
+
+
 def check_complete(get):
     assert get("masterchainInfo")["last"]["seqno"] == 104
     assert get("blocks", root_hash=key(103))["blocks"][0]["seqno"] == 103
@@ -148,6 +159,11 @@ def check_complete(get):
     page = get("transactions", sort="asc", limit=5)
     assert ACCOUNT in page["address_book"]
     assert [t["mc_block_seqno"] for t in page["transactions"]] == list(range(100, 105))
+    check_comment(page["transactions"][1]["out_msgs"][0])
+    check_comment(page["transactions"][3]["in_msg"])
+    tx, = get("transactions", hash=[key(101), key(103), key(104)], sort="asc", offset=1, limit=1)["transactions"]
+    assert tx["hash"] == key(103)
+    check_comment(tx["in_msg"])
     for tx in page["transactions"]:
         n = tx["mc_block_seqno"]
         assert tx["now"] == 2**31 + n
@@ -165,6 +181,13 @@ def check_complete(get):
     assert len(get("transactionsByMessage", msg_hash=key(900))["transactions"]) == 2
     adjacent, = get("adjacentTransactions", hash=key(101))["transactions"]
     assert adjacent["hash"] == key(103)
+    check_comment(adjacent["in_msg"])
+    actions = get("actions", trace_id=key(103), include_transactions=True)["actions"]
+    assert len(actions) == 2
+    for action in actions:
+        tx, = action["transactions_full"]
+        assert tx["hash"] == key(103)
+        check_comment(tx["in_msg"])
     get("balanceChanges", trace_id=key(104))
 
 
@@ -225,7 +248,9 @@ def main():
             assert (info["first"]["seqno"], info["last"]["seqno"]) == (100, 104)
             assert get("transactions", limit=1)["transactions"][0]["hash"] == key(104)
             # A short hot page retries the whole query at the archive frontier.
-            assert [t["hash"] for t in get("transactions", limit=5)["transactions"]] == [key(101), key(100)]
+            page = get("transactions", limit=5)["transactions"]
+            assert [t["hash"] for t in page] == [key(101), key(100)]
+            check_comment(page[0]["out_msgs"][0])
             older, = get("messages", msg_hash=key(1100))["messages"]
             assert older["init_state"]["body"] == BOC
             track(cold, 104)

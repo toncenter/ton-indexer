@@ -167,7 +167,25 @@ func MarkMessagesByPtr(messages []*models.Message) error {
 	for i := range messages {
 		collectSingleMessageRefs(messages[i], refs)
 	}
-	return markWithRefs(refs)
+
+	// A merged page can exceed one native batch even after deduplication.
+	opcodes, bodies := refs.inputs()
+	for len(opcodes) > 0 || len(bodies) > 0 {
+		opCount := min(len(opcodes), maxMarkerOpcodeRequests)
+		bodyCount, size := 0, 0
+		for bodyCount < min(len(bodies), maxMarkerBOCRequests) {
+			if bodyCount > 0 && len(bodies[bodyCount]) > maxMarkerBatchBOCSize-size {
+				break
+			}
+			size += len(bodies[bodyCount])
+			bodyCount++
+		}
+		if err := markBatch(refs, opcodes[:opCount], bodies[:bodyCount]); err != nil {
+			return err
+		}
+		opcodes, bodies = opcodes[opCount:], bodies[bodyCount:]
+	}
+	return nil
 }
 
 func MarkMessages(messages []models.Message) error {
@@ -268,7 +286,7 @@ func collectSingleMessageRefs(msg *models.Message, refs *messagesRefs) {
 	}
 }
 
-func markWithRefs(refs *messagesRefs) error {
+func (refs *messagesRefs) inputs() ([]uint32, []string) {
 	opcodes := make([]uint32, 0, len(refs.opcodeRefs))
 	for opcode := range refs.opcodeRefs {
 		opcodes = append(opcodes, opcode)
@@ -279,10 +297,18 @@ func markWithRefs(refs *messagesRefs) error {
 		bodies = append(bodies, body)
 	}
 
+	return opcodes, bodies
+}
+
+func markWithRefs(refs *messagesRefs) error {
+	opcodes, bodies := refs.inputs()
 	if len(opcodes) == 0 && len(bodies) == 0 {
 		return nil
 	}
+	return markBatch(refs, opcodes, bodies)
+}
 
+func markBatch(refs *messagesRefs, opcodes []uint32, bodies []string) error {
 	decodedOpcodes, decodedBodies, err := MarkerRequest(opcodes, bodies)
 	if err != nil {
 		return err
