@@ -55,94 +55,23 @@ func (db *DbClient) QueryValidatorEvents(
 	utimeReq models.UtimeParams,
 	settings models.RequestSettings,
 ) ([]models.ValidatorEvent, error) {
-	ctx, cancelCtx := context.WithTimeout(context.Background(), settings.Timeout)
-	defer cancelCtx()
-
-	conn, err := db.Pool.Acquire(ctx)
-	if err != nil {
-		return nil, models.IndexError{Code: 500, Message: err.Error()}
-	}
-	defer conn.Release()
-
-	query := `
-		SELECT tx_hash, tx_lt, tx_now, event_type,
-		       stake_holder_address, validator_pubkey, adnl_addr, election_id, query_id::text,
-		       amount::text, reason
-		FROM validator_events
-		WHERE true
-	`
-	args := []interface{}{}
-	argIdx := 1
-
+	q := newEventQuery(`SELECT tx_hash, tx_lt, tx_now AS utime, event_type AS type, stake_holder_address,
+		validator_pubkey, adnl_addr, election_id, query_id::text, amount::text, reason FROM validator_events`)
 	if req.StakeHolderAddress != nil {
-		query += fmt.Sprintf(" AND stake_holder_address = $%d", argIdx)
-		args = append(args, string(*req.StakeHolderAddress))
-		argIdx++
+		q.filter("stake_holder_address", string(*req.StakeHolderAddress))
 	}
 	if req.ValidatorPubkey != nil {
-		query += fmt.Sprintf(" AND validator_pubkey = $%d", argIdx)
-		args = append(args, strings.ToUpper(*req.ValidatorPubkey))
-		argIdx++
+		q.filter("validator_pubkey", strings.ToUpper(*req.ValidatorPubkey))
 	}
 	if req.AdnlAddress != nil {
-		query += fmt.Sprintf(" AND adnl_addr = $%d", argIdx)
-		args = append(args, strings.ToUpper(*req.AdnlAddress))
-		argIdx++
+		q.filter("adnl_addr", strings.ToUpper(*req.AdnlAddress))
 	}
 	if req.EventType != nil {
-		query += fmt.Sprintf(" AND event_type = $%d", argIdx)
-		args = append(args, *req.EventType)
-		argIdx++
+		q.filter("event_type", *req.EventType)
 	}
-
-	query, args, _, err = appendStakingUtimeFilters(query, args, argIdx, "tx_now", utimeReq)
-	if err != nil {
-		return nil, err
-	}
-	sortOrder := "desc"
-	if req.Sort != nil {
-		sortOrder, err = getSortOrder(*req.Sort)
-		if err != nil {
-			return nil, err
-		}
-	}
-	query += fmt.Sprintf(" ORDER BY tx_now %s, tx_lt %s", sortOrder, sortOrder)
-	limit, err := limitOffsetQueryWithDefault(req.GetLimitParams(), validatorsDefaultLimit, settings)
-	if err != nil {
-		return nil, err
-	}
-	query += limit
-
-	rows, err := conn.Query(ctx, query, args...)
-	if err != nil {
-		return nil, models.IndexError{Code: 500, Message: err.Error()}
-	}
-	defer rows.Close()
-
-	events := []models.ValidatorEvent{}
-	for rows.Next() {
-		var event models.ValidatorEvent
-		if err := rows.Scan(
-			&event.TxHash,
-			&event.TxLt,
-			&event.Utime,
-			&event.Type,
-			&event.StakeHolderAddress,
-			&event.ValidatorPubkey,
-			&event.AdnlAddr,
-			&event.ElectionId,
-			&event.QueryId,
-			&event.Amount,
-			&event.Reason,
-		); err != nil {
-			return nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-		events = append(events, event)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, models.IndexError{Code: 500, Message: err.Error()}
-	}
-	return events, nil
+	settings.DefaultLimit = validatorsDefaultLimit
+	return queryEventPage(db, settings, utimeReq, req.GetLimitParams(), q,
+		func(e *models.ValidatorEvent) *uint64 { return &e.Utime })
 }
 
 func (db *DbClient) QueryValidatorElections(

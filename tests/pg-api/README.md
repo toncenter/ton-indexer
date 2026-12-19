@@ -67,6 +67,12 @@ It also checks grouped messages spanning two heights, empty cells, nullable
 states, large fees, hot partition removal, archive fallback at a different
 frontier, and rejection of incompatible database roles.
 
+The four staking event and reward endpoints and `validators/events` apply
+the selected database's finalized height before pagination. The test checks
+that a gap hides later events and that `total_on_page` sums only the returned
+rewards. With both history databases it also exercises a full hot page,
+a page crossing the split margin and a short page retried in cold.
+
 The trace starting in block 101 finishes in 103. Its actions and account
 links become visible together at the trace's end height, even when an action
 ended earlier. The test covers a block with no actions, a trace above the

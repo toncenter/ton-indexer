@@ -7,7 +7,9 @@ import (
 	"math/big"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
+	"github.com/toncenter/ton-indexer/ton-index-go/index/rowdata"
 )
 
 func addNumericString(total *big.Int, amount string) {
@@ -35,6 +37,73 @@ func appendStakingUtimeFilters(query string, args []interface{}, argIdx int, col
 	return query, args, argIdx, nil
 }
 
+type eventQuery struct {
+	sql          string
+	args         []any
+	byEventIndex bool
+}
+
+func newEventQuery(selectFrom string) eventQuery {
+	return eventQuery{sql: selectFrom + " WHERE mc_seqno <= " + rowdata.FinalizedMC}
+}
+
+func (q *eventQuery) filter(column string, value any) {
+	q.args = append(q.args, value)
+	q.sql += fmt.Sprintf(" AND %s = $%d", column, len(q.args))
+}
+
+func queryEventPage[T any](db *DbClient, settings models.RequestSettings, times models.UtimeParams,
+	page models.LimitParams, q eventQuery, utime func(*T) *uint64) ([]T, error) {
+	query, args, _, err := appendStakingUtimeFilters(q.sql, q.args, len(q.args)+1, "tx_now", times)
+	if err != nil {
+		return nil, err
+	}
+	order := "desc"
+	if page.Sort != nil {
+		order, err = getSortOrder(*page.Sort)
+		if err != nil {
+			return nil, err
+		}
+	}
+	query += " ORDER BY tx_now " + order + ", tx_lt " + order
+	if q.byEventIndex {
+		query += ", event_index " + order
+	}
+	pagination, err := limitQuery(page, settings)
+	if err != nil {
+		return nil, err
+	}
+	query += ", tx_hash " + order + pagination
+
+	fc, release, err := db.acquireFedForRequest(settings)
+	if err != nil {
+		return nil, models.IndexError{Code: 500, Message: err.Error()}
+	}
+	defer release()
+	route := routeCold
+	if fc.federated {
+		window := routeWindow{
+			startUtime: (*uint64)(times.StartUtime), endUtime: (*uint64)(times.EndUtime),
+			orderByNow: true, sortDesc: order == "desc",
+		}
+		route = classifyRoute(window, fc.split, fc.utimeMargin)
+	}
+	fetch := func(conn *pgxpool.Conn) ([]T, error) {
+		ctx, cancel := requestContext(settings)
+		defer cancel()
+		rows, err := conn.Query(ctx, query, args...)
+		if err != nil {
+			return nil, err
+		}
+		return pgx.CollectRows(rows, pgx.RowToStructByName[T])
+	}
+	events, _, err := routedPage(fc, route, fetch, utime, pageLimit(page, settings), fc.split.Utime+fc.utimeMargin)
+	if err != nil {
+		return nil, models.IndexError{Code: 500, Message: err.Error()}
+	}
+	return events, nil
+}
+
 func (db *DbClient) GetNominatorPoolEvents(
 	poolAddr string,
 	nominatorAddr *string,
@@ -42,81 +111,17 @@ func (db *DbClient) GetNominatorPoolEvents(
 	limit *int32,
 	settings models.RequestSettings,
 ) ([]models.NominatorPoolEvent, error) {
-	ctx, cancelCtx := context.WithTimeout(context.Background(), settings.Timeout)
-	defer cancelCtx()
-
-	conn, err := db.Pool.Acquire(ctx)
-	if err != nil {
-		return nil, models.IndexError{Code: 500, Message: err.Error()}
-	}
-	defer conn.Release()
-
-	events := []models.NominatorPoolEvent{}
-
-	eventQuery := `
-		SELECT tx_hash, tx_lt, tx_now, pool_address, nominator_address,
-		       event_type, amount::text, balance_delta::text, pending_balance_delta::text, balance_before::text,
-		       balance_after::text, pending_balance_before::text, pending_balance_after::text,
-		       withdraw_request_before, withdraw_request_after
-		FROM nominator_pool_events
-		WHERE pool_address = $1
-	`
-	eventArgs := []interface{}{poolAddr}
-	argIdx := 2
-
+	q := newEventQuery(`SELECT tx_hash, tx_lt, tx_now AS utime, pool_address, nominator_address,
+		event_type AS type, amount::text, balance_delta::text, pending_balance_delta::text,
+		balance_before::text, balance_after::text, pending_balance_before::text, pending_balance_after::text,
+		withdraw_request_before, withdraw_request_after FROM nominator_pool_events`)
+	q.byEventIndex = true
+	q.filter("pool_address", poolAddr)
 	if nominatorAddr != nil {
-		eventQuery += fmt.Sprintf(" AND nominator_address = $%d", argIdx)
-		eventArgs = append(eventArgs, *nominatorAddr)
-		argIdx++
+		q.filter("nominator_address", *nominatorAddr)
 	}
-
-	eventQuery, eventArgs, _, err = appendStakingUtimeFilters(eventQuery, eventArgs, argIdx, "tx_now", utimeReq)
-	if err != nil {
-		return nil, err
-	}
-
-	eventQuery += " ORDER BY tx_now DESC, tx_lt DESC, event_index DESC"
-	limitQuery, err := limitOnlyQuery(limit, settings)
-	if err != nil {
-		return nil, err
-	}
-	eventQuery += limitQuery
-
-	eventRows, err := conn.Query(ctx, eventQuery, eventArgs...)
-	if err != nil {
-		return nil, models.IndexError{Code: 500, Message: err.Error()}
-	}
-	for eventRows.Next() {
-		var event models.NominatorPoolEvent
-		if err := eventRows.Scan(
-			&event.TxHash,
-			&event.TxLt,
-			&event.Utime,
-			&event.PoolAddress,
-			&event.NominatorAddress,
-			&event.Type,
-			&event.Amount,
-			&event.BalanceDelta,
-			&event.PendingBalanceDelta,
-			&event.BalanceBefore,
-			&event.BalanceAfter,
-			&event.PendingBalanceBefore,
-			&event.PendingBalanceAfter,
-			&event.WithdrawRequestBefore,
-			&event.WithdrawRequestAfter,
-		); err != nil {
-			eventRows.Close()
-			return nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-		events = append(events, event)
-	}
-	if err := eventRows.Err(); err != nil {
-		eventRows.Close()
-		return nil, models.IndexError{Code: 500, Message: err.Error()}
-	}
-	eventRows.Close()
-
-	return events, nil
+	return queryEventPage(db, settings, utimeReq, models.LimitParams{Limit: limit}, q,
+		func(e *models.NominatorPoolEvent) *uint64 { return &e.Utime })
 }
 
 func (db *DbClient) GetNominatorRewards(
@@ -126,69 +131,27 @@ func (db *DbClient) GetNominatorRewards(
 	limit *int32,
 	settings models.RequestSettings,
 ) (*models.NominatorRewardsResponse, error) {
-	ctx, cancelCtx := context.WithTimeout(context.Background(), settings.Timeout)
-	defer cancelCtx()
-
-	conn, err := db.Pool.Acquire(ctx)
-	if err != nil {
-		return nil, models.IndexError{Code: 500, Message: err.Error()}
-	}
-	defer conn.Release()
-
-	rewardQuery := `
-		SELECT tx_hash, tx_lt, tx_now, amount::text, balance_before::text
-		FROM nominator_pool_events
-		WHERE nominator_address = $1 AND pool_address = $2 AND event_type = 'reward'
-	`
-	rewardArgs := []interface{}{nominatorAddr, poolAddr}
-	argIdx := 3
-
-	rewardQuery, rewardArgs, _, err = appendStakingUtimeFilters(rewardQuery, rewardArgs, argIdx, "tx_now", utimeReq)
+	q := newEventQuery(`SELECT tx_hash, tx_lt, tx_now AS utime, amount::text AS reward,
+		balance_before::text AS stake_before FROM nominator_pool_events`)
+	q.byEventIndex = true
+	q.filter("nominator_address", nominatorAddr)
+	q.filter("pool_address", poolAddr)
+	q.filter("event_type", "reward")
+	rewards, err := queryEventPage(db, settings, utimeReq, models.LimitParams{Limit: limit}, q,
+		func(r *models.NominatorReward) *uint64 { return &r.Utime })
 	if err != nil {
 		return nil, err
 	}
-
-	rewardQuery += " ORDER BY tx_now DESC, tx_lt DESC, event_index DESC"
-	limitQuery, err := limitOnlyQuery(limit, settings)
-	if err != nil {
-		return nil, err
-	}
-	rewardQuery += limitQuery
-
-	rewardRows, err := conn.Query(ctx, rewardQuery, rewardArgs...)
-	if err != nil {
-		return nil, models.IndexError{Code: 500, Message: err.Error()}
-	}
-	defer rewardRows.Close()
-
-	rewards := []models.NominatorReward{}
-	totalOnPage := big.NewInt(0)
-
-	for rewardRows.Next() {
-		var reward models.NominatorReward
-		if err := rewardRows.Scan(
-			&reward.TxHash,
-			&reward.TxLt,
-			&reward.Utime,
-			&reward.Reward,
-			&reward.StakeBefore,
-		); err != nil {
-			return nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-		rewards = append(rewards, reward)
+	totalOnPage := new(big.Int)
+	for _, reward := range rewards {
 		addNumericString(totalOnPage, reward.Reward)
 	}
-	if err := rewardRows.Err(); err != nil {
-		return nil, models.IndexError{Code: 500, Message: err.Error()}
-	}
-
-	response := &models.NominatorRewardsResponse{
+	return &models.NominatorRewardsResponse{
 		TotalOnPage: totalOnPage.String(),
 		Rewards:     rewards,
 		StartUtime:  utimeReq.StartUtime,
 		EndUtime:    utimeReq.EndUtime,
-	}
-	return response, nil
+	}, nil
 }
 
 func (db *DbClient) GetNominatorPoolValidatorEvents(
@@ -199,85 +162,20 @@ func (db *DbClient) GetNominatorPoolValidatorEvents(
 	limit *int32,
 	settings models.RequestSettings,
 ) ([]models.NominatorPoolValidatorEvent, error) {
-	ctx, cancelCtx := context.WithTimeout(context.Background(), settings.Timeout)
-	defer cancelCtx()
-
-	conn, err := db.Pool.Acquire(ctx)
-	if err != nil {
-		return nil, models.IndexError{Code: 500, Message: err.Error()}
-	}
-	defer conn.Release()
-
-	query := `
-		SELECT tx_hash, tx_lt, tx_now, pool_address, validator_address, event_type,
-		       amount::text, balance_delta::text, balance_before::text, balance_after::text,
-		       query_id::text, cycle_start, validator_reward_share
-		FROM nominator_pool_validator_events
-		WHERE true
-	`
-	args := []interface{}{}
-	argIdx := 1
-
+	q := newEventQuery(`SELECT tx_hash, tx_lt, tx_now AS utime, pool_address, validator_address,
+		event_type AS type, amount::text, balance_delta::text, balance_before::text, balance_after::text,
+		query_id::text, cycle_start, validator_reward_share FROM nominator_pool_validator_events`)
 	if validatorAddr != nil {
-		query += fmt.Sprintf(" AND validator_address = $%d", argIdx)
-		args = append(args, *validatorAddr)
-		argIdx++
+		q.filter("validator_address", *validatorAddr)
 	}
 	if poolAddr != nil {
-		query += fmt.Sprintf(" AND pool_address = $%d", argIdx)
-		args = append(args, *poolAddr)
-		argIdx++
+		q.filter("pool_address", *poolAddr)
 	}
 	if eventType != nil {
-		query += fmt.Sprintf(" AND event_type = $%d", argIdx)
-		args = append(args, *eventType)
-		argIdx++
+		q.filter("event_type", *eventType)
 	}
-
-	query, args, _, err = appendStakingUtimeFilters(query, args, argIdx, "tx_now", utimeReq)
-	if err != nil {
-		return nil, err
-	}
-
-	query += " ORDER BY tx_now DESC, tx_lt DESC"
-	limitQuery, err := limitOnlyQuery(limit, settings)
-	if err != nil {
-		return nil, err
-	}
-	query += limitQuery
-
-	rows, err := conn.Query(ctx, query, args...)
-	if err != nil {
-		return nil, models.IndexError{Code: 500, Message: err.Error()}
-	}
-	defer rows.Close()
-
-	events := []models.NominatorPoolValidatorEvent{}
-	for rows.Next() {
-		var event models.NominatorPoolValidatorEvent
-		if err := rows.Scan(
-			&event.TxHash,
-			&event.TxLt,
-			&event.Utime,
-			&event.PoolAddress,
-			&event.ValidatorAddress,
-			&event.Type,
-			&event.Amount,
-			&event.BalanceDelta,
-			&event.BalanceBefore,
-			&event.BalanceAfter,
-			&event.QueryId,
-			&event.CycleStart,
-			&event.ValidatorRewardShare,
-		); err != nil {
-			return nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-		events = append(events, event)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, models.IndexError{Code: 500, Message: err.Error()}
-	}
-	return events, nil
+	return queryEventPage(db, settings, utimeReq, models.LimitParams{Limit: limit}, q,
+		func(e *models.NominatorPoolValidatorEvent) *uint64 { return &e.Utime })
 }
 
 func (db *DbClient) GetNominatorPoolValidatorRewards(
@@ -287,63 +185,20 @@ func (db *DbClient) GetNominatorPoolValidatorRewards(
 	limit *int32,
 	settings models.RequestSettings,
 ) (*models.NominatorPoolValidatorRewardsResponse, error) {
-	ctx, cancelCtx := context.WithTimeout(context.Background(), settings.Timeout)
-	defer cancelCtx()
-
-	conn, err := db.Pool.Acquire(ctx)
-	if err != nil {
-		return nil, models.IndexError{Code: 500, Message: err.Error()}
-	}
-	defer conn.Release()
-
-	query := `
-		SELECT tx_hash, tx_lt, tx_now, amount::text, balance_before::text, cycle_start, query_id::text
-		FROM nominator_pool_validator_events
-		WHERE validator_address = $1 AND pool_address = $2 AND event_type = 'reward'
-	`
-	args := []interface{}{validatorAddr, poolAddr}
-	argIdx := 3
-
-	query, args, _, err = appendStakingUtimeFilters(query, args, argIdx, "tx_now", utimeReq)
+	q := newEventQuery(`SELECT tx_hash, tx_lt, tx_now AS utime, amount::text AS reward,
+		balance_before::text, cycle_start, query_id::text FROM nominator_pool_validator_events`)
+	q.filter("validator_address", validatorAddr)
+	q.filter("pool_address", poolAddr)
+	q.filter("event_type", "reward")
+	rewards, err := queryEventPage(db, settings, utimeReq, models.LimitParams{Limit: limit}, q,
+		func(r *models.NominatorPoolValidatorReward) *uint64 { return &r.Utime })
 	if err != nil {
 		return nil, err
 	}
-
-	query += " ORDER BY tx_now DESC, tx_lt DESC"
-	limitQuery, err := limitOnlyQuery(limit, settings)
-	if err != nil {
-		return nil, err
-	}
-	query += limitQuery
-
-	rows, err := conn.Query(ctx, query, args...)
-	if err != nil {
-		return nil, models.IndexError{Code: 500, Message: err.Error()}
-	}
-	defer rows.Close()
-
-	rewards := []models.NominatorPoolValidatorReward{}
-	totalOnPage := big.NewInt(0)
-	for rows.Next() {
-		var reward models.NominatorPoolValidatorReward
-		if err := rows.Scan(
-			&reward.TxHash,
-			&reward.TxLt,
-			&reward.Utime,
-			&reward.Reward,
-			&reward.BalanceBefore,
-			&reward.CycleStart,
-			&reward.QueryId,
-		); err != nil {
-			return nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-		rewards = append(rewards, reward)
+	totalOnPage := new(big.Int)
+	for _, reward := range rewards {
 		addNumericString(totalOnPage, reward.Reward)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, models.IndexError{Code: 500, Message: err.Error()}
-	}
-
 	return &models.NominatorPoolValidatorRewardsResponse{
 		StartUtime:  utimeReq.StartUtime,
 		EndUtime:    utimeReq.EndUtime,

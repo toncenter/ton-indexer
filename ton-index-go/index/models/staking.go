@@ -3,7 +3,7 @@ package models
 type NominatorPoolEvent struct {
 	TxHash                HashType       `json:"tx_hash"`
 	TxLt                  int64          `json:"tx_lt,string"`
-	Utime                 int32          `json:"utime"`
+	Utime                 uint64         `json:"utime"`
 	PoolAddress           AccountAddress `json:"pool_address"`
 	NominatorAddress      AccountAddress `json:"nominator_address"`
 	Type                  string         `json:"type" enums:"reward,deposit,withdrawal,pending_deposit_activation,withdrawal_request"` // "reward", "deposit", "withdrawal", "pending_deposit_activation", "withdrawal_request"
@@ -57,7 +57,7 @@ type NominatorPoolsResponse struct {
 } // @name NominatorPoolsResponse
 
 type NominatorReward struct {
-	Utime       int32    `json:"utime"`
+	Utime       uint64   `json:"utime"`
 	Reward      string   `json:"reward"`
 	StakeBefore string   `json:"stake_before"`
 	TxHash      HashType `json:"tx_hash"`
@@ -75,7 +75,7 @@ type NominatorRewardsResponse struct {
 type NominatorPoolValidatorEvent struct {
 	TxHash               HashType       `json:"tx_hash"`
 	TxLt                 int64          `json:"tx_lt,string"`
-	Utime                int32          `json:"utime"`
+	Utime                uint64         `json:"utime"`
 	PoolAddress          AccountAddress `json:"pool_address"`
 	ValidatorAddress     AccountAddress `json:"validator_address"`
 	Type                 string         `json:"type" enums:"reward,penalty,deposit,withdrawal"` // "reward", "penalty", "deposit", "withdrawal"
@@ -84,7 +84,7 @@ type NominatorPoolValidatorEvent struct {
 	BalanceBefore        string         `json:"balance_before"`
 	BalanceAfter         string         `json:"balance_after"`
 	QueryId              *string        `json:"query_id,omitempty"`
-	CycleStart           *int32         `json:"cycle_start,omitempty"`
+	CycleStart           *int64         `json:"cycle_start,omitempty"`
 	ValidatorRewardShare int32          `json:"validator_reward_share"`
 } // @name NominatorPoolValidatorEvent
 
@@ -96,12 +96,12 @@ type NominatorPoolValidatorEventsResponse struct {
 } // @name NominatorPoolValidatorEventsResponse
 
 type NominatorPoolValidatorReward struct {
-	Utime         int32    `json:"utime"`
+	Utime         uint64   `json:"utime"`
 	Reward        string   `json:"reward"`
 	BalanceBefore string   `json:"balance_before"`
 	TxHash        HashType `json:"tx_hash"`
 	TxLt          int64    `json:"tx_lt,string"`
-	CycleStart    *int32   `json:"cycle_start,omitempty"`
+	CycleStart    *int64   `json:"cycle_start,omitempty"`
 	QueryId       *string  `json:"query_id,omitempty"`
 } // @name NominatorPoolValidatorReward
 
@@ -116,12 +116,12 @@ type NominatorPoolValidatorRewardsResponse struct {
 type ValidatorEvent struct {
 	TxHash             HashType       `json:"tx_hash"`
 	TxLt               int64          `json:"tx_lt,string"`
-	Utime              int32          `json:"utime"`
+	Utime              uint64         `json:"utime"`
 	Type               string         `json:"type" enums:"stake_accepted,stake_rejected,stake_recovered"` // "stake_accepted", "stake_rejected", "stake_recovered"
 	StakeHolderAddress AccountAddress `json:"stake_holder_address"`
 	ValidatorPubkey    *string        `json:"validator_pubkey,omitempty"`
 	AdnlAddr           *string        `json:"adnl_addr,omitempty"`
-	ElectionId         *int32         `json:"election_id,omitempty"`
+	ElectionId         *int64         `json:"election_id,omitempty"`
 	QueryId            *string        `json:"query_id,omitempty"`
 	Amount             string         `json:"amount"`
 	Reason             *int32         `json:"reason,omitempty"`

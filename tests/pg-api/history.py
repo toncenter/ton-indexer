@@ -17,6 +17,8 @@ API = os.getenv("INDEX_API", BUILD / "ton-index-go/ton-index-go")
 MIGRATE = os.getenv("INDEX_MIGRATE", BUILD / "ton-index-worker/ton-index-postgres/ton-index-postgres-migrate")
 TRACKER = os.getenv("INDEX_TRACKER", BUILD / "ton-index-worker/ton-index-postgres/test-archive-history")
 ACCOUNT = "0:" + "1" * 64
+POOL = "0:" + "2" * 64
+EVENT_TABLES = ("nominator_pool_events", "nominator_pool_validator_events", "validator_events")
 EMPTY = b64encode(sha256(bytes(2)).digest()).decode()
 EMPTY_BOC = "te6cckEBAQEAAgAAAEysuc0="
 BODY = "P+k4lxWGmOTUc7dEFNdJNxaw/DpwMQk0hz8AGdqsyrQ="
@@ -83,6 +85,52 @@ def state_fixture(db):
                (ACCOUNT, key(104)))
 
 
+def staking_events(db, height):
+    ts = 2**31 + height
+    common = (key(height), height, ts, height)
+    reward = 2**80 + height
+    db.execute("""INSERT INTO nominator_pool_events(tx_hash,tx_lt,tx_now,mc_seqno,pool_address,nominator_address,
+        event_index,event_type,amount,balance_delta,pending_balance_delta,balance_before,balance_after,
+        pending_balance_before,pending_balance_after,withdraw_request_before,withdraw_request_after)
+        VALUES (%s,%s,%s,%s,%s,%s,0,'reward',%s,%s,0,9,%s,0,0,false,false)""",
+               (*common, POOL, ACCOUNT, reward, reward, reward + 9))
+    db.execute("""INSERT INTO nominator_pool_validator_events(tx_hash,tx_lt,tx_now,mc_seqno,pool_address,
+        validator_address,event_type,amount,balance_delta,balance_before,balance_after,query_id,cycle_start,
+        validator_reward_share) VALUES (%s,%s,%s,%s,%s,%s,'reward',%s,%s,9,%s,7,%s,10)""",
+               (*common, POOL, ACCOUNT, reward, reward, reward + 9, ts - 1))
+    db.execute("""INSERT INTO validator_events(tx_hash,tx_lt,tx_now,mc_seqno,event_type,stake_holder_address,
+        validator_pubkey,adnl_addr,election_id,query_id,amount)
+        VALUES (%s,%s,%s,%s,'stake_accepted',%s,%s,%s,%s,7,%s)""",
+               (*common, ACCOUNT, "A" * 64, "B" * 64, ts - 1, reward))
+
+
+def check_staking(get, heights, **params):
+    nominator = dict(pool=POOL, nominator=ACCOUNT)
+    validator = dict(pool=POOL, validator=ACCOUNT)
+    for path, filters in [
+        ("staking/nominatorPools/nominatorEvents", nominator),
+        ("staking/nominatorPools/nominatorRewards", nominator),
+        ("staking/nominatorPools/validatorEvents", dict(**validator, type="reward")),
+        ("staking/nominatorPools/validatorRewards", validator),
+        ("validators/events", dict(stake_holder_address=ACCOUNT, validator_pubkey="a" * 64, type="stake_accepted")),
+    ]:
+        page = get(path, **filters, **params)
+        rewards = path.endswith("Rewards")
+        rows = page["rewards" if rewards else "events"]
+        assert [r["tx_lt"] for r in rows] == list(map(str, heights)), (path, page)
+        assert [r["tx_hash"] for r in rows] == [key(n) for n in heights]
+        assert [r["utime"] for r in rows] == [2**31 + n for n in heights]
+        assert [r["reward" if rewards else "amount"] for r in rows] == [str(2**80 + n) for n in heights]
+        if rewards:
+            assert page["total_on_page"] == str(sum(2**80 + n for n in heights))
+        for r in rows:
+            if path == "validators/events":
+                assert r["election_id"] == r["utime"] - 1
+            elif "/validator" in path:
+                assert r["cycle_start"] == r["utime"] - 1
+        assert ACCOUNT in page["address_book"]
+
+
 def block(db, height, hot):
     h = key(height)
     start = 101 if height == 103 else height
@@ -116,6 +164,7 @@ def block(db, height, hot):
     db.execute("UPDATE messages SET trace_id=%s WHERE mc_seqno=%s", (trace, height))
     if hot:
         db.execute("INSERT INTO message_contents_hot VALUES (%s,%s,%s)", (height, BODY, BOC))
+    staking_events(db, height)
     if height == 101:
         return  # The trace starting in 101 completes in 103.
     db.execute("""INSERT INTO traces(trace_id,mc_seqno_start,mc_seqno_end,start_lt,start_utime,
@@ -144,6 +193,10 @@ def track(db, expected):
 
 
 def check_gap(get):
+    check_staking(get, [101, 100], limit=2)
+    check_staking(get, [], start_utime=2**31 + 102)
+    assert get("validators/events", offset=1, limit=1)["events"][0]["tx_lt"] == "100"
+    assert not get("validators/events", offset=2)["events"]
     assert get("masterchainInfo")["last"]["seqno"] == 101
     assert [b["seqno"] for b in get("blocks", sort="desc", limit=2)["blocks"]] == [101, 100]
     assert not get("blocks", root_hash=key(103))["blocks"]
@@ -256,7 +309,7 @@ def check_traces_and_actions(get):
 def exercise(role, db, dsn, state):
     hot = role == "hot"
     partitions = ("blocks", "shard_state", "transactions", "messages", "message_contents_hot",
-                  "traces", "actions", "action_accounts")
+                  "traces", "actions", "action_accounts", *EVENT_TABLES)
     if hot:
         for table in partitions:
             db.execute(f"CREATE TABLE {table}_old PARTITION OF {table} FOR VALUES FROM (100) TO (102)")
@@ -269,6 +322,7 @@ def exercise(role, db, dsn, state):
         block(db, n, hot)
     with api(dsn, state) as get:
         get("masterchainInfo", status=404)
+        check_staking(get, [])
         for endpoint in ("transactions", "traces", "actions"):
             assert get(endpoint)[endpoint] == []
         db.execute("INSERT INTO _ton_indexer_progress(id,finalized_mc_seqno) VALUES (1,99)")
@@ -280,11 +334,20 @@ def exercise(role, db, dsn, state):
             for table, col in (("traces", "mc_seqno_end"), ("actions", "trace_mc_seqno_end"),
                                ("action_accounts", "trace_mc_seqno_end")):
                 assert db.execute(f"SELECT count(*) FROM {table} WHERE {col}=103").fetchone()[0]
+            for table in EVENT_TABLES:
+                assert db.execute(f"SELECT count(*) FROM {table} WHERE mc_seqno>102").fetchone() == (2,)
             track(db, 101)
             check_gap(get)
         # Publication by ProgressTracker is asynchronous after the missing COMMIT.
         check_gap(get)
         track(db, 104)
+        check_staking(get, [104, 103, 102, 101, 100])
+        check_staking(get, [103, 102], start_utime=2**31 + 102, end_utime=2**31 + 103)
+        check_staking(get, [104], limit=1)
+        assert get("validators/events", sort="asc", limit=1, offset=1)["events"][0]["tx_lt"] == "101"
+        assert get("validators/events", adnl_address="c" * 64)["events"] == []
+        get("validators/events", limit=1001, status=422)
+        get("staking/nominatorPools/nominatorEvents", pool=POOL, start_utime=5, end_utime=1, status=422)
         check_complete(get)
         if role == "standalone":
             with api(dsn, max_trace_txs=1) as capped:
@@ -301,6 +364,8 @@ def exercise(role, db, dsn, state):
             db.execute("INSERT INTO _ton_hot_cold_split VALUES (1,102,102,%s)", (2**31 + 102,))
             for table in partitions:
                 db.execute(f"DROP TABLE {table}_old")
+            check_staking(get, [104, 103, 102])
+            check_staking(get, [], end_utime=2**31 + 101)
             assert get("masterchainInfo")["first"]["seqno"] == 102
             assert not get("transactions", hash=key(100))["transactions"]
             pair, = get("messages", msg_hash=key(900))["messages"]
@@ -328,6 +393,13 @@ def main():
         exercise("hot", hot, recent, state_dsn)
 
         cold.execute("UPDATE _ton_indexer_progress SET finalized_mc_seqno=101")
+        with api(archive, state_dsn, recent, extra_args=["-hotcold-router-utime-margin", "1"]) as get:
+            check_staking(get, [104, 103], limit=2)
+            check_staking(get, [104, 103], start_utime=2**31 + 103)
+            check_staking(get, [101, 100], limit=5)
+            check_staking(get, [101, 100], limit=3)  # Full hot page crosses the timestamp margin.
+            check_staking(get, [101, 100], end_utime=2**31 + 101)
+            assert get("validators/events", sort="asc", limit=1)["events"][0]["tx_lt"] == "100"
         with api(archive, state_dsn, recent) as get:
             info = get("masterchainInfo")
             assert (info["first"]["seqno"], info["last"]["seqno"]) == (100, 104)
@@ -348,6 +420,7 @@ def main():
             for a in mixed["actions"]:
                 assert a["accounts"] == [ACCOUNT] and len(a["transactions_full"]) == 1
             track(cold, 104)
+            check_staking(get, [104, 103, 102, 101, 100], limit=5)
             check_complete(get)
             # Cold can also be ahead. An explicit block stays on its assigned
             # source, while mixed ID pages retain the order of the SQL cursor.

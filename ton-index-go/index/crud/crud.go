@@ -28,30 +28,24 @@ func getSortOrder(order models.SortType) (string, error) {
 	return "", models.IndexError{Code: 422, Message: "wrong value for sort parameter"}
 }
 
-// query builders
-func limitQuery(lim models.LimitParams, settings models.RequestSettings) (string, error) {
-	query := ``
+func pageLimit(lim models.LimitParams, settings models.RequestSettings) int {
 	if lim.Limit == nil {
-		// set default value
-		lim.Limit = new(int32)
-		*lim.Limit = int32(settings.DefaultLimit)
+		return max(1, settings.DefaultLimit)
 	}
-	if lim.Limit != nil {
-		limit := max(1, *lim.Limit)
-		if limit > int32(settings.MaxLimit) {
-			return "", models.IndexError{Code: 422, Message: fmt.Sprintf("limit is not allowed: %d > %d", limit, settings.MaxLimit)}
-		}
-		query += fmt.Sprintf(" limit %d", limit)
+	return max(1, int(*lim.Limit))
+}
+
+func limitQuery(lim models.LimitParams, settings models.RequestSettings) (string, error) {
+	limit := pageLimit(lim, settings)
+	if limit > settings.MaxLimit {
+		return "", models.IndexError{Code: 422, Message: fmt.Sprintf("limit is not allowed: %d > %d", limit, settings.MaxLimit)}
 	}
+	query := fmt.Sprintf(" limit %d", limit)
 	if lim.Offset != nil {
 		offset := max(0, *lim.Offset)
 		query += fmt.Sprintf(" offset %d", offset)
 	}
 	return query, nil
-}
-
-func limitOnlyQuery(limit *int32, settings models.RequestSettings) (string, error) {
-	return limitQuery(models.LimitParams{Limit: limit}, settings)
 }
 
 // limitOffsetQueryWithDefault is limitQuery with a per-endpoint default limit instead of the global one.
