@@ -20,7 +20,7 @@ type tracer struct {
 }
 
 func (m *Metrics) Tracer(pool string) pgx.QueryTracer {
-	return tracer{m, bounded(pool, "service", "source")}
+	return tracer{m, bounded(pool, "service", "source", "state")}
 }
 func (t tracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
 	return context.WithValue(ctx, queryKey{}, queryStart{time.Now(), sqlOperation(d.SQL)})

@@ -21,7 +21,7 @@ import (
 type JettonTransfersReader struct {
 	Pool             *pgxpool.Pool
 	Network          domain.Network
-	KVPool           *strict.StrictKVPool
+	StatePool        *pgxpool.Pool
 	unrecognized     atomic.Uint64
 	ObserveExclusion func(string)
 }
@@ -168,7 +168,7 @@ func (r *JettonTransfersReader) Open(ctx context.Context, network domain.Network
 	if (network != domain.Mainnet && network != domain.Testnet) || network != r.Network || eventType != domain.JettonTransfers {
 		return nil, domain.ErrCursorScope
 	}
-	s, err := openSnapshot(ctx, r.Pool, network, eventType, r.KVPool, limits)
+	s, err := openSnapshot(ctx, r.Pool, r.StatePool, network, eventType, limits)
 	if err != nil {
 		return nil, err
 	}
@@ -318,7 +318,7 @@ func (s *jettonSession) Discover(parent context.Context, after domain.Cursor) (*
 			}
 		}
 	}
-	if err = s.checkReady(ctx, scan.through.MCSeqno); err != nil {
+	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
 	// The sender transaction may already be outside hot. Current verified wallet
@@ -330,7 +330,7 @@ func (s *jettonSession) Discover(parent context.Context, after domain.Cursor) (*
 			routingWallets = append(routingWallets, r.sourceWallet, r.receiverWallet)
 		}
 	}
-	wallets, err := strict.StrictJettonOwnership(ctx, s.tx, routingWallets, s.kv)
+	wallets, err := strict.StrictJettonOwnership(ctx, s.state, routingWallets)
 	if err != nil {
 		return nil, err
 	}
@@ -409,7 +409,7 @@ func (s *jettonSession) Materialize(parent context.Context, selection JettonSele
 		selected = append(selected, i)
 		walletAddresses = append(walletAddresses, r.sourceWallet, r.receiverWallet)
 	}
-	wallets, err := strict.StrictJettonOwnership(ctx, s.tx, walletAddresses, s.kv)
+	wallets, err := strict.StrictJettonOwnership(ctx, s.state, walletAddresses)
 	if err != nil {
 		return sourceFailure(page, err)
 	}
@@ -421,9 +421,7 @@ func (s *jettonSession) Materialize(parent context.Context, selection JettonSele
 		sw, sok := wallets[r.sourceWallet]
 		rw, rok := wallets[r.receiverWallet]
 		if !sok || !rok {
-			// Ownership is committed before the finalized watermark. A missing
-			// wallet at a ready source is an unrecognized contract, not a delayed
-			// receiver. finishPage still validates KV readiness before advancing.
+			// The snapshot already covers this block. Missing wallets are unrecognized contracts.
 			if s.reader.ObserveExclusion != nil {
 				s.reader.ObserveExclusion("unrecognized_wallet")
 			}

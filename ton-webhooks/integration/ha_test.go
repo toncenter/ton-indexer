@@ -10,8 +10,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/redis/go-redis/v9"
-	"github.com/toncenter/ton-indexer/ton-index-go/index/strict"
 	"github.com/toncenter/ton-indexer/ton-webhooks/internal/database"
 )
 
@@ -33,96 +31,6 @@ func haEventually(t *testing.T, ctx context.Context, fn func() bool) {
 			t.Fatal("HA fixture did not converge", ctx.Err())
 		case <-time.After(100 * time.Millisecond):
 		}
-	}
-}
-
-func TestHASentinelKeepsSnapshotsPinnedAcrossFailover(t *testing.T) {
-	ctx := haContext(t)
-	master := redis.NewClient(&redis.Options{Addr: "kv-ha-primary:6666"})
-	replica := redis.NewClient(&redis.Options{Addr: "kv-ha-replica:6666"})
-	defer master.Close()
-	defer replica.Close()
-	storeOK(t, replica.SlaveOf(ctx, "kv-ha-primary", "6666").Err())
-	storeOK(t, master.Set(ctx, strict.FinalizedWatermarkKey, 103, 0).Err())
-	unavailable, err := strict.NewStrictKVPoolWithSentinel("redis://kv-ha-primary:6666/0", 1, []string{"127.0.0.1:1"}, "kvrocks-ha")
-	storeOK(t, err)
-	if s, err := unavailable.Open(ctx); err == nil {
-		s.Close()
-		t.Fatal("silently fell back to the configured data host without Sentinel")
-	}
-	unavailable.Close()
-	haEventually(t, ctx, func() bool {
-		v, err := replica.Get(ctx, strict.FinalizedWatermarkKey).Int()
-		return err == nil && v == 103
-	})
-	sentinel := redis.NewSentinelClient(&redis.Options{Addr: "sentinel-1:26379"})
-	defer sentinel.Close()
-	haEventually(t, ctx, func() bool {
-		rows, err := sentinel.Replicas(ctx, "kvrocks-ha").Result()
-		return err == nil && len(rows) == 1 && !strings.Contains(rows[0]["flags"], "down")
-	})
-	pool, err := strict.NewStrictKVPoolWithSentinel("redis://unused-address:1/0", 2,
-		[]string{"127.0.0.1:1", "sentinel-1:26379", "sentinel-2:26379", "sentinel-3:26379"}, "kvrocks-ha")
-	storeOK(t, err)
-	defer pool.Close()
-	active, err := pool.Open(ctx)
-	storeOK(t, err)
-	defer active.Close()
-	idle, err := pool.Open(ctx)
-	storeOK(t, err)
-	storeOK(t, idle.Close())
-	old, err := sentinel.GetMasterAddrByName(ctx, "kvrocks-ha").Result()
-	storeOK(t, err)
-	haEventually(t, ctx, func() bool {
-		err := sentinel.Failover(ctx, "kvrocks-ha").Err()
-		if err != nil && !strings.HasPrefix(err.Error(), "NOGOODSLAVE") {
-			t.Fatal(err)
-		}
-		return err == nil
-	})
-	haEventually(t, ctx, func() bool {
-		addr, err := sentinel.GetMasterAddrByName(ctx, "kvrocks-ha").Result()
-		return err == nil && len(addr) == 2 && addr[0] != old[0]
-	})
-	if active.Check(ctx, 103) == nil {
-		t.Fatal("old snapshot survived a master change")
-	}
-	storeOK(t, active.Close())
-	storeOK(t, replica.Set(ctx, strict.FinalizedWatermarkKey, 104, 0).Err())
-	var next *strict.StrictKVSession
-	haEventually(t, ctx, func() bool {
-		next, err = pool.Open(ctx)
-		return err == nil
-	})
-	defer next.Close()
-	if next.Head() != 104 {
-		t.Fatal("reused an old-master idle connection", next.Head())
-	}
-	storeOK(t, next.Check(ctx, 104))
-	// Destroy the pinned socket: even with a healthy Sentinel/new master, the
-	// same snapshot must fail and only a fresh checkout may reconnect.
-	storeOK(t, replica.Do(ctx, "CLIENT", "KILL", "TYPE", "normal", "SKIPME", "yes").Err())
-	if next.Check(ctx, 104) == nil {
-		t.Fatal("snapshot transparently reconnected")
-	}
-	storeOK(t, next.Close())
-	var fresh *strict.StrictKVSession
-	haEventually(t, ctx, func() bool {
-		fresh, err = pool.Open(ctx)
-		if err != nil {
-			return false
-		}
-		if err = fresh.Check(ctx, 104); err != nil {
-			fresh.Close()
-			return false
-		}
-		return true
-	})
-	defer fresh.Close()
-	// A regressed watermark still cannot satisfy an already committed cursor.
-	storeOK(t, replica.Set(ctx, strict.FinalizedWatermarkKey, 102, 0).Err())
-	if fresh.Check(ctx, 104) == nil {
-		t.Fatal("accepted a regressed watermark")
 	}
 }
 

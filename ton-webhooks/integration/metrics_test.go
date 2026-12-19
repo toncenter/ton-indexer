@@ -108,6 +108,7 @@ func TestStateMetricsEligibilityAndPendingEnd(t *testing.T) {
 func TestDisabledWorkerDoesNotBlockMaintenanceLeadership(t *testing.T) {
 	f := newServiceFixture(t)
 	rf := newReaderFixture(t)
+	rf.useHot(t)
 	c := f.create(t, "metrics-disabled")
 	rf.exec(t, "update _ton_hot_cold_split set seqno=102")
 	reader := newAvailableReader(rf)

@@ -67,24 +67,26 @@
           - groups[stack_name ~ '__webhooks_migrations'] | length == 1
           - webhooks_bind_ip in ansible_facts.all_ipv4_addresses
           - webhooks_bind_ip is match('^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)')
-          - webhooks_service_pg_hosts != webhooks_source_pg_hosts or webhooks_service_pg.database != webhooks_source_pg.database
-          - webhooks_service_pg_hosts is sequence and webhooks_service_pg_hosts is not string and webhooks_service_pg_hosts | length > 0
-          - webhooks_source_pg_hosts is sequence and webhooks_source_pg_hosts is not string and webhooks_source_pg_hosts | length > 0
-          - webhooks_service_pg_hosts | select('match', '^[A-Za-z0-9_.-]+$') | list | length == webhooks_service_pg_hosts | length
-          - webhooks_source_pg_hosts | select('match', '^[A-Za-z0-9_.-]+$') | list | length == webhooks_source_pg_hosts | length
-          - (webhooks_kv.sentinels | default([]) | length > 0) == (webhooks_kv.sentinel_master | default('') | length > 0)
-          - webhooks_service_pg.sslmode | default('verify-full') in ['require', 'verify-ca', 'verify-full']
-          - webhooks_source_pg.sslmode | default('verify-full') in ['require', 'verify-ca', 'verify-full']
-          - webhooks_service_pg.sslmode | default('verify-full') == 'require' or webhooks_service_pg.certificate | default('') is search('BEGIN CERTIFICATE')
-          - webhooks_source_pg.sslmode | default('verify-full') == 'require' or webhooks_source_pg.certificate | default('') is search('BEGIN CERTIFICATE')
           - webhooks_migration.mode in ['peer', 'dsn']
           - webhooks_egress_proxy_url is match('^http://[^/ ]+:[0-9]+$')
+    - name: Validate PostgreSQL sources and service database
+      vars:
+        pg: "{{ services.webhooks[item ~ '_postgres'] }}"
+        pg_hosts: "{{ pg.hosts | default([pg.host | default('')]) }}"
+      ansible.builtin.assert:
+        that:
+          - pg_hosts is sequence and pg_hosts is not string and pg_hosts | length > 0
+          - pg_hosts | select('match', '^[A-Za-z0-9_.-]+$') | list | length == pg_hosts | length
+          - pg.sslmode | default('verify-full') in ['require', 'verify-ca', 'verify-full']
+          - pg.sslmode | default('verify-full') == 'require' or pg.certificate | default('') is search('BEGIN CERTIFICATE')
+          - item == 'service' or pg_hosts != webhooks_service_pg_hosts or pg.database != webhooks_service_pg.database
+      loop: "{{ webhooks_pg_roles }}"
     - name: Require all prepared secrets
       ansible.builtin.assert:
         that:
           - webhooks_service_password | length > 0
           - webhooks_source_password | length > 0
-          - webhooks_kvrocks_password | length > 0
+          - "'state' not in webhooks_pg_roles or webhooks_state_password | default('') | length > 0"
           - webhooks_encryption_key is match('^[A-Za-z0-9+/]{43}=$')
           - webhooks_migration.mode != 'dsn' or webhooks_migration_dsn | default('') | length > 0
       no_log: true
@@ -125,33 +127,39 @@
         group: root
     - name: Install trusted PostgreSQL certificates
       ansible.builtin.copy:
-        content: "{{ item.postgres.certificate }}"
-        dest: "{{ webhooks_config }}/{{ item.name }}-postgres-root.crt"
+        content: "{{ pg.certificate }}"
+        dest: "{{ webhooks_config }}/{{ item }}-postgres-root.crt"
         mode: '0644'
-      loop:
-        - name: service
-          postgres: "{{ webhooks_service_pg }}"
-        - name: source
-          postgres: "{{ webhooks_source_pg }}"
-      loop_control:
-        label: "{{ item.name }}"
-      when: item.postgres.sslmode | default('verify-full') != 'require'
-    - name: Install runtime credentials
+      vars:
+        pg: "{{ services.webhooks[item ~ '_postgres'] }}"
+      loop: "{{ webhooks_pg_roles }}"
+      when: pg.sslmode | default('verify-full') != 'require'
+    - name: Install PostgreSQL credentials
+      vars:
+        pg: "{{ services.webhooks[item ~ '_postgres'] }}"
+        pg_hosts: "{{ pg.hosts | default([pg.host | default('')]) }}"
+        password: "{{ lookup('ansible.builtin.vars', 'webhooks_' ~ item ~ '_password') }}"
+        root_ca: "{{ webhooks_config }}/{{ item }}-postgres-root.crt"
       ansible.builtin.copy:
-        content: "{{ item.value }}\n"
-        dest: "{{ webhooks_config }}/credentials/{{ item.key }}"
+        content: >-
+          postgres://{{ pg.user | urlencode }}:{{ password | urlencode | replace('/', '%2F') }}@
+          {{- pg_hosts | map('regex_replace', '$', ':' ~ (pg.port | default(5432))) | join(',') }}/{{ pg.database | urlencode }}
+          {{- '?sslmode=' ~ (pg.sslmode | default('verify-full')) }}&target_session_attrs=primary&connect_timeout=5
+          {{- ('&sslrootcert=' ~ (root_ca | urlencode | replace('/', '%2F'))) if pg.sslmode | default('verify-full') != 'require' else '' }}
+        dest: "{{ webhooks_config }}/credentials/{{ item }}-dsn"
         mode: '0600'
         owner: root
         group: root
-      loop:
-        - key: service-dsn
-          value: "postgres://{{ webhooks_service_pg.user | urlencode }}:{{ webhooks_service_password | urlencode | replace('/', '%2F') }}@{{ webhooks_service_pg_hosts | map('regex_replace', '$', ':' ~ (webhooks_service_pg.port | default(5432))) | join(',') }}/{{ webhooks_service_pg.database | urlencode }}?sslmode={{ webhooks_service_pg.sslmode | default('verify-full') }}&target_session_attrs=primary&connect_timeout=5{{ ('&sslrootcert=' ~ ((webhooks_config ~ '/service-postgres-root.crt') | urlencode | replace('/', '%2F'))) if webhooks_service_pg.sslmode | default('verify-full') != 'require' else '' }}"
-        - key: source-dsn
-          value: "postgres://{{ webhooks_source_pg.user | urlencode }}:{{ webhooks_source_password | urlencode | replace('/', '%2F') }}@{{ webhooks_source_pg_hosts | map('regex_replace', '$', ':' ~ (webhooks_source_pg.port | default(5432))) | join(',') }}/{{ webhooks_source_pg.database | urlencode }}?sslmode={{ webhooks_source_pg.sslmode | default('verify-full') }}&target_session_attrs=primary&connect_timeout=5{{ ('&sslrootcert=' ~ ((webhooks_config ~ '/source-postgres-root.crt') | urlencode | replace('/', '%2F'))) if webhooks_source_pg.sslmode | default('verify-full') != 'require' else '' }}"
-        - key: kvrocks-url
-          value: "redis://:{{ webhooks_kvrocks_password | urlencode | replace('/', '%2F') }}@{{ webhooks_kv.host }}:{{ webhooks_kv.port | default(6668) }}/{{ webhooks_kv.database | default(0) }}"
-        - key: encryption-key
-          value: "{{ webhooks_encryption_key }}"
+      loop: "{{ webhooks_pg_roles }}"
+      no_log: true
+      diff: false
+    - name: Install encryption key
+      ansible.builtin.copy:
+        content: "{{ webhooks_encryption_key }}\n"
+        dest: "{{ webhooks_config }}/credentials/encryption-key"
+        mode: '0600'
+        owner: root
+        group: root
       no_log: true
       diff: false
     - name: Install versioned service binary
@@ -263,13 +271,9 @@
       loop: ["{{ webhooks_api_metrics_port }}", "{{ webhooks_worker_metrics_port }}"]
     - name: Remove unused PostgreSQL trust files after successful startup
       ansible.builtin.file:
-        path: "{{ webhooks_config }}/{{ item.name }}-postgres-root.crt"
+        path: "{{ webhooks_config }}/{{ item }}-postgres-root.crt"
         state: absent
-      loop:
-        - name: service
-          postgres: "{{ webhooks_service_pg }}"
-        - name: source
-          postgres: "{{ webhooks_source_pg }}"
-      loop_control:
-        label: "{{ item.name }}"
-      when: item.postgres.sslmode | default('verify-full') == 'require'
+      vars:
+        pg: "{{ services.webhooks[item ~ '_postgres'] }}"
+      loop: "{{ webhooks_pg_roles }}"
+      when: pg.sslmode | default('verify-full') == 'require'

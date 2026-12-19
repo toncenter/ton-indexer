@@ -170,12 +170,12 @@ func TestWorkloadMeasurement(t *testing.T) {
 		t.Skip("set WEBHOOKS_BENCHMARK_LABEL for the opt-in workload")
 	}
 	profiles := []struct {
-		name                    string
-		subs, addresses         int
-		kv, heavy, slow, shared bool
+		name                     string
+		subs, addresses          int
+		hot, heavy, slow, shared bool
 	}{
 		{"overlap_pg", 32, 32, false, false, false, false},
-		{"overlap_kv", 32, 32, true, false, false, false},
+		{"overlap_hot", 32, 32, true, false, false, false},
 		{"million_sparse", 64, 1000000, false, false, false, false},
 		{"heavy_payload", 16, 16, false, true, false, false},
 		{"slow_endpoints", 32, 32, false, false, true, false},
@@ -203,12 +203,8 @@ func TestWorkloadMeasurement(t *testing.T) {
 				rf.exec(t, `insert into message_contents(hash,body) values($1::text::tonhash,$2::text::tonbytes)`, hash, boc)
 				rf.exec(t, `insert into messages(tx_hash,tx_lt,mc_seqno,msg_hash,direction,body_hash) select hash,lt,mc_block_seqno,hash,'out',$1::text::tonhash from transactions`, hash)
 			}
-			kvURL := ""
-			var kvBefore int64
-			if profile.kv {
-				rf.kv = kvClient(t, "KV", "18666")
-				seedKV(t, rf.kv, 103)
-				kvURL = "redis://" + testAddress("KV", "18666") + "/0"
+			if profile.hot {
+				rf.useHot(t)
 			}
 			// Each subscription receives three batches (blocks 100,101,103). Empty block
 			// 102 is crossed under the same cursor guard. Sparse subscriptions have no matches.
@@ -294,7 +290,7 @@ func TestWorkloadMeasurement(t *testing.T) {
 				rf.exec(t, `update transactions set mc_block_seqno=10000`)
 				rf.exec(t, `insert into blocks(workchain,shard,seqno,mc_block_seqno) select -1,-9223372036854775808,n,n from generate_series(104,1099)n`)
 				rf.exec(t, `insert into transactions select (jsonb_populate_record(null::transactions,to_jsonb(t)||jsonb_build_object('mc_block_seqno',n,'hash',encode(decode(md5('e7a'||n)||md5('e7b'||n),'hex'),'base64'),'lt',n*1000))).* from (select * from transactions limit 1)t cross join generate_series(100,1099)n`)
-				rf.exec(t, `update _ton_indexer_progress set finalized_mc_seqno=1099`)
+				rf.exec(t, `update _ton_indexer_progress set finalized_mc_seqno=1099; update _ton_state_watermark set value=1099`)
 			}
 			var publishedHead int32
 			storeOK(t, rf.admin.QueryRow(ctx, `select finalized_mc_seqno from _ton_indexer_progress where id=1`).Scan(&publishedHead))
@@ -342,11 +338,6 @@ func TestWorkloadMeasurement(t *testing.T) {
 			} else {
 				close(writerDone)
 			}
-			if profile.kv {
-				info, e := rf.kv.Info(ctx, "stats").Result()
-				storeOK(t, e)
-				kvBefore = infoValue(info, "total_commands_processed")
-			}
 			_, err = rf.admin.Exec(ctx, `select pg_stat_force_next_flush()`)
 			storeOK(t, err)
 			_, err = f.pool.Exec(ctx, `select pg_stat_force_next_flush()`)
@@ -387,7 +378,7 @@ func TestWorkloadMeasurement(t *testing.T) {
 				}
 			}()
 			completed := false
-			stop := runWorker(t, &worker.Worker{Store: state, Reader: &source.TransactionsReader{Pool: sourcePool, Network: domain.Mainnet, KVPool: kvPool(t, kvURL)}, Sender: proxySender(t), Network: domain.Mainnet, ID: "measured", Enabled: func() bool { return true }})
+			stop := runWorker(t, &worker.Worker{Store: state, Reader: &source.TransactionsReader{Pool: sourcePool, Network: domain.Mainnet, StatePool: rf.statePool()}, Sender: proxySender(t), Network: domain.Mainnet, ID: "measured", Enabled: func() bool { return true }})
 			deadline := start.Add(180 * time.Second)
 			for time.Now().Before(deadline) {
 				if received.Load() >= int64(fast*3) {
@@ -425,12 +416,6 @@ func TestWorkloadMeasurement(t *testing.T) {
 			if !completed || received.Load() < int64(fast*3) {
 				t.Fatalf("incomplete measured workload: %d/%d", received.Load(), fast*3)
 			}
-			kvCommands := int64(0)
-			if profile.kv {
-				info, e := rf.kv.Info(ctx, "stats").Result()
-				storeOK(t, e)
-				kvCommands = infoValue(info, "total_commands_processed") - kvBefore
-			}
 			var pendingBytes int64
 			storeOK(t, f.pool.QueryRow(ctx, `select coalesce(sum(body_bytes),0) from pending_batches`).Scan(&pendingBytes))
 			cpuUsed := cpuSeconds() - cpuBefore
@@ -441,18 +426,9 @@ func TestWorkloadMeasurement(t *testing.T) {
 			// Let the idle sessions publish pg_stat counters; not part of the measured interval.
 			time.Sleep(time.Second)
 			sourceIO, serviceIO := ioDelta(benchIO(t, rf.pool), sourceBefore), ioDelta(benchIO(t, f.pool), serviceBefore)
-			result := map[string]any{"label": label, "profile": profile.name, "published_head": publishedHead, "separate_origins": separateOrigins, "subscriptions": profile.subs, "addresses": profile.addresses, "seconds": elapsed.Seconds(), "delivered_batches": received.Load(), "http_bytes": wire.Load(), "backfill_batches": backfillDelivered.Load(), "source_queries": sourceQueries, "service_queries": serviceQueries, "kv_commands": kvCommands, "cpu_seconds": cpuUsed, "source_io": sourceIO, "service_io": serviceIO, "source_qps": float64(sourceQueries) / elapsed.Seconds(), "service_qps": float64(serviceQueries) / elapsed.Seconds(), "service_pool": servicePool.Config().MaxConns, "source_pool": sourcePool.Config().MaxConns, "peak_heap_bytes": peakHeap.Load(), "peak_rss_bytes": peakRSS.Load(), "pending_bytes": pendingBytes, "wal_bytes": benchWAL(t, f.pool) - walBefore, "indexer_write_bytes": writerBytes.Load(), "latency_ms": quantiles(latencies), "commit_ms": quantiles(serviceTrace.commits), "go": runtime.Version(), "cpus": runtime.NumCPU()}
+			result := map[string]any{"label": label, "profile": profile.name, "published_head": publishedHead, "separate_origins": separateOrigins, "subscriptions": profile.subs, "addresses": profile.addresses, "seconds": elapsed.Seconds(), "delivered_batches": received.Load(), "http_bytes": wire.Load(), "backfill_batches": backfillDelivered.Load(), "source_queries": sourceQueries, "service_queries": serviceQueries, "cpu_seconds": cpuUsed, "source_io": sourceIO, "service_io": serviceIO, "source_qps": float64(sourceQueries) / elapsed.Seconds(), "service_qps": float64(serviceQueries) / elapsed.Seconds(), "service_pool": servicePool.Config().MaxConns, "source_pool": sourcePool.Config().MaxConns, "peak_heap_bytes": peakHeap.Load(), "peak_rss_bytes": peakRSS.Load(), "pending_bytes": pendingBytes, "wal_bytes": benchWAL(t, f.pool) - walBefore, "indexer_write_bytes": writerBytes.Load(), "latency_ms": quantiles(latencies), "commit_ms": quantiles(serviceTrace.commits), "go": runtime.Version(), "cpus": runtime.NumCPU()}
 			raw, _ := json.Marshal(result)
 			t.Logf("WORKLOAD_MEASUREMENT %s", raw)
 		})
 	}
-}
-func infoValue(info, key string) int64 {
-	for _, line := range strings.Split(info, "\n") {
-		if strings.HasPrefix(line, key+":") {
-			n, _ := strconv.ParseInt(strings.TrimSpace(strings.TrimPrefix(line, key+":")), 10, 64)
-			return n
-		}
-	}
-	return 0
 }

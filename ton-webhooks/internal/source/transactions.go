@@ -15,14 +15,15 @@ import (
 )
 
 type TransactionsReader struct {
-	Pool    *pgxpool.Pool
-	Network domain.Network
-	KVPool  *strict.StrictKVPool // shared by API and both stream readers; nil for PostgreSQL-only payloads
+	Pool      *pgxpool.Pool
+	Network   domain.Network
+	StatePool *pgxpool.Pool
 }
 
 type transactionSession struct {
 	tx        pgx.Tx
-	kv        *strict.StrictKVSession
+	state     pgx.Tx // Shares tx in standalone.
+	hot       bool
 	bounds    Bounds
 	network   domain.Network
 	eventType domain.EventType
@@ -38,14 +39,14 @@ func (r *TransactionsReader) Open(ctx context.Context, network domain.Network, e
 	if (network != domain.Mainnet && network != domain.Testnet) || network != r.Network || eventType != domain.Transactions {
 		return nil, domain.ErrCursorScope
 	}
-	s, err := openSnapshot(ctx, r.Pool, network, eventType, r.KVPool, limits)
+	s, err := openSnapshot(ctx, r.Pool, r.StatePool, network, eventType, limits)
 	if err != nil {
 		return nil, err
 	}
 	return s, nil
 }
 
-func openSnapshot(ctx context.Context, pool *pgxpool.Pool, network domain.Network, eventType domain.EventType, kvPool *strict.StrictKVPool, limits Limits) (*transactionSession, error) {
+func openSnapshot(ctx context.Context, pool, statePool *pgxpool.Pool, network domain.Network, eventType domain.EventType, limits Limits) (*transactionSession, error) {
 	if pool == nil {
 		return nil, errors.New("missing source pool")
 	}
@@ -54,47 +55,62 @@ func openSnapshot(ctx context.Context, pool *pgxpool.Pool, network domain.Networ
 	}
 	ctx, cancel := context.WithTimeout(ctx, limits.MaxDuration)
 	s := &transactionSession{network: network, eventType: eventType, limit: limits.MaxRows, ctx: ctx, cancel: cancel}
-	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+	tx, err := pool.BeginTx(ctx, opts)
 	if err != nil {
 		cancel()
 		return nil, err
 	}
 	s.tx = tx
-	fail := func(err error) (*transactionSession, error) { _ = s.Close(context.Background()); return nil, err }
-	// Indexers without partition retention may never publish a split.
-	// In that case, start at the oldest finalized masterchain block in this snapshot.
-	err = tx.QueryRow(ctx, `
-		select coalesce(s.seqno, (
-			select b.seqno from blocks b
-			where b.workchain = -1 and b.shard = -9223372036854775808
-			  and b.mc_block_seqno = b.seqno and b.mc_block_seqno <= p.finalized_mc_seqno
-			order by b.seqno limit 1
-		)), p.finalized_mc_seqno
-		from _ton_indexer_progress p
-		left join _ton_hot_cold_split s on s.id = p.id
-		where p.id = 1`).Scan(&s.bounds.MinAvailableMCSeqno, &s.bounds.HeadMCSeqno)
-	if err != nil {
-		return fail(fmt.Errorf("%w: source bounds unavailable: %v", strict.ErrSourceNotReady, err))
-	}
-	if s.bounds.MinAvailableMCSeqno < 0 || s.bounds.HeadMCSeqno < 0 {
-		return fail(fmt.Errorf("%w: invalid source bounds", strict.ErrSourceNotReady))
-	}
-	s.bounds.PostgresHeadMCSeqno = s.bounds.HeadMCSeqno
-	if kvPool != nil {
-		s.kv, err = kvPool.Open(ctx)
-		if err != nil {
-			return fail(err)
-		}
-		head := s.kv.Head()
-		s.bounds.KvrocksHeadMCSeqno = &head
-		s.bounds.HeadMCSeqno = min(s.bounds.HeadMCSeqno, head)
-	}
-	// Kvrocks restored from a backup or filled again can be behind the hot
-	// boundary. Nothing of the hot range is readable until it catches up.
-	if s.bounds.HeadMCSeqno < s.bounds.MinAvailableMCSeqno {
-		return fail(fmt.Errorf("%w: head %d is behind the hot boundary %d", strict.ErrSourceNotReady, s.bounds.HeadMCSeqno, s.bounds.MinAvailableMCSeqno))
+	if err = s.readBounds(ctx, statePool, opts); err != nil {
+		_ = s.Close(context.Background())
+		return nil, fmt.Errorf("%w: source bounds unavailable: %w", strict.ErrSourceNotReady, err)
 	}
 	return s, nil
+}
+
+func (s *transactionSession) readBounds(ctx context.Context, statePool *pgxpool.Pool, opts pgx.TxOptions) error {
+	b := &s.bounds
+	const oldest = `(SELECT seqno FROM blocks
+		WHERE workchain=-1 AND shard=-9223372036854775808
+		  AND mc_block_seqno=seqno AND mc_block_seqno <= p.finalized_mc_seqno
+		ORDER BY seqno LIMIT 1)`
+	if statePool == nil {
+		s.state = s.tx
+		err := s.tx.QueryRow(ctx, `SELECT `+oldest+`, p.finalized_mc_seqno, w.value
+			FROM ton_db_version v JOIN _ton_indexer_progress p USING (id)
+			JOIN _ton_state_watermark w USING (id)
+			WHERE v.id=1 AND v.major=1 AND v.minor=4 AND v.role='standalone'`).
+			Scan(&b.MinAvailableMCSeqno, &b.PostgresHeadMCSeqno, &b.StateHeadMCSeqno)
+		if err != nil {
+			return err
+		}
+	} else {
+		// Before the first split, hot starts at the oldest finalized MC block.
+		err := s.tx.QueryRow(ctx, `SELECT coalesce(s.seqno, `+oldest+`), p.finalized_mc_seqno
+			FROM ton_db_version v JOIN _ton_indexer_progress p USING (id)
+			LEFT JOIN _ton_hot_cold_split s USING (id)
+			WHERE v.id=1 AND v.major=1 AND v.minor=4 AND v.role='hot'`).
+			Scan(&b.MinAvailableMCSeqno, &b.PostgresHeadMCSeqno)
+		if err != nil {
+			return err
+		}
+		state, err := statePool.BeginTx(ctx, opts)
+		if err != nil {
+			return err
+		}
+		s.state, s.hot = state, true
+		err = state.QueryRow(ctx, `SELECT w.value FROM ton_db_version v JOIN _ton_state_watermark w USING (id)
+			WHERE v.id=1 AND v.major=1 AND v.minor=4 AND v.role='state'`).Scan(&b.StateHeadMCSeqno)
+		if err != nil {
+			return err
+		}
+	}
+	b.HeadMCSeqno = min(b.PostgresHeadMCSeqno, b.StateHeadMCSeqno)
+	if b.MinAvailableMCSeqno < 0 || b.HeadMCSeqno < b.MinAvailableMCSeqno {
+		return fmt.Errorf("invalid source range %d..%d", b.MinAvailableMCSeqno, b.HeadMCSeqno)
+	}
+	return nil
 }
 
 func (s *transactionSession) Bounds() Bounds { return s.bounds }
@@ -119,12 +135,16 @@ func (s *transactionSession) Close(ctx context.Context) error {
 	}
 	s.closed = true
 	s.cancel()
-	if s.kv != nil {
-		_ = s.kv.Close()
-	}
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	err := s.tx.Rollback(ctx)
+	if s.hot {
+		return errors.Join(rollback(ctx, s.state), rollback(ctx, s.tx))
+	}
+	return rollback(ctx, s.tx)
+}
+
+func rollback(ctx context.Context, tx pgx.Tx) error {
+	err := tx.Rollback(ctx)
 	if errors.Is(err, pgx.ErrTxClosed) {
 		return nil
 	}

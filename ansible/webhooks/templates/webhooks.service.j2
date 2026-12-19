@@ -8,13 +8,13 @@ User={{ webhooks_user }}
 Group={{ webhooks_user }}
 # systemd 249 supports CREDENTIALS_DIRECTORY but not the newer %d specifier.
 ExecStart=/usr/bin/env \
-    WEBHOOKS_SERVICE_DSN_FILE=${CREDENTIALS_DIRECTORY}/service-dsn \
-    WEBHOOKS_SOURCE_DSN_FILE=${CREDENTIALS_DIRECTORY}/source-dsn \
-    WEBHOOKS_KVROCKS_URL_FILE=${CREDENTIALS_DIRECTORY}/kvrocks-url \
+{% for role in webhooks_pg_roles %}
+    WEBHOOKS_{{ role | upper }}_DSN_FILE=${CREDENTIALS_DIRECTORY}/{{ role }}-dsn \
+{% endfor %}
     WEBHOOKS_ENCRYPTION_KEY_FILE=${CREDENTIALS_DIRECTORY}/encryption-key \
     {{ webhooks_root }}/current/ton-webhooks {{ item }}
 EnvironmentFile={{ webhooks_config }}/{{ item }}.env
-{% for credential in ['service-dsn', 'source-dsn', 'kvrocks-url', 'encryption-key'] %}
+{% for credential in webhooks_pg_roles | map('regex_replace', '$', '-dsn') | list + ['encryption-key'] %}
 LoadCredential={{ credential }}:{{ webhooks_config }}/credentials/{{ credential }}
 {% endfor %}
 Restart=on-failure

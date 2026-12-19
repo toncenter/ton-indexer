@@ -79,7 +79,7 @@ func (w *Worker) monitor(ctx context.Context) {
 			err = s.Close(closeCtx)
 			done()
 		}
-		w.Metrics.SourceSample(observability.Source{Head: b.HeadMCSeqno, PostgresHead: b.PostgresHeadMCSeqno, Earliest: b.MinAvailableMCSeqno, KVHead: b.KvrocksHeadMCSeqno}, err)
+		w.Metrics.SourceSample(observability.Source{Head: b.HeadMCSeqno, PostgresHead: b.PostgresHeadMCSeqno, Earliest: b.MinAvailableMCSeqno, StateHead: b.StateHeadMCSeqno}, err)
 		if err == nil {
 			w.head.Store(int64(b.HeadMCSeqno))
 			var next string

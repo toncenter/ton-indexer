@@ -20,10 +20,8 @@ webhooks_network: "{{ services.webhooks.network }}"
 webhooks_bind_ip: "{{ services.webhooks.bind_ip }}"
 webhooks_egress_proxy_url: "{{ services.webhooks.egress_proxy_url }}"
 webhooks_service_pg: "{{ services.webhooks.service_postgres }}"
-webhooks_source_pg: "{{ services.webhooks.source_postgres }}"
 webhooks_service_pg_hosts: "{{ webhooks_service_pg.hosts | default([webhooks_service_pg.host | default('')]) }}"
-webhooks_source_pg_hosts: "{{ webhooks_source_pg.hosts | default([webhooks_source_pg.host | default('')]) }}"
-webhooks_kv: "{{ services.webhooks.kvrocks }}"
+webhooks_pg_roles: "{{ ['service', 'source'] + (['state'] if services.webhooks.state_postgres is defined else []) }}"
 webhooks_migration: "{{ services.webhooks.migration }}"
 # In direct mode the stored migration URI supplies only the encoded credential.
 # Use the same database and TLS route as the service pool, including after promotion.

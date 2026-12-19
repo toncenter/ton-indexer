@@ -52,13 +52,12 @@ func TestMetricsPrivacyAndOutcomes(t *testing.T) {
 func TestClusterSamplesFreshnessAndLeadership(t *testing.T) {
 	m := New("testnet", "worker", false)
 	next := int64(100)
-	kv := int32(105)
 	state := State{Groups: []Group{{Stream: "transactions", Status: "paused", Reason: "manual", Count: 2}}, Streams: []Stream{{Stream: "transactions", Pending: 1, Bytes: 42, PendingSince: float64(time.Now().Add(-time.Hour).Unix()), ActiveNext: &next, RetainedNext: &next}}, OutboxPending: 1}
 	m.Leader(true)
 	m.StateSample(state, nil)
-	m.SourceSample(Source{Head: 105, PostgresHead: 110, Earliest: 90, KVHead: &kv}, nil)
+	m.SourceSample(Source{Head: 105, PostgresHead: 110, Earliest: 90, StateHead: 105}, nil)
 	raw := scrape(t, m)
-	for _, want := range []string{`ton_webhooks_delivery_enabled{network="testnet",role="worker"} 0`, `delivery_lag_blocks{network="testnet",role="worker",stream="transactions"} 6`, `retention_headroom_blocks{network="testnet",role="worker",stream="transactions"} 10`, `delivery_due_oldest_age_seconds{network="testnet",role="worker",stream="transactions"} 0`} {
+	for _, want := range []string{`ton_webhooks_source_state_head_mc_seqno{network="testnet",role="worker"} 105`, `ton_webhooks_delivery_enabled{network="testnet",role="worker"} 0`, `delivery_lag_blocks{network="testnet",role="worker",stream="transactions"} 6`, `retention_headroom_blocks{network="testnet",role="worker",stream="transactions"} 10`, `delivery_due_oldest_age_seconds{network="testnet",role="worker",stream="transactions"} 0`} {
 		if !strings.Contains(raw, want) {
 			t.Fatal(want, raw)
 		}

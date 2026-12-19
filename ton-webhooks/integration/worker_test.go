@@ -46,7 +46,7 @@ func (r *availableReader) Open(ctx context.Context, n domain.Network, e domain.E
 	return r.Reader.Open(ctx, n, e, l)
 }
 func newAvailableReader(f *readerFixture) *availableReader {
-	return &availableReader{Reader: &source.TransactionsReader{Pool: f.pool, Network: domain.Mainnet}}
+	return &availableReader{Reader: f.reader()}
 }
 func apiCall(t *testing.T, h http.Handler, method, path, owner, key, body string) (int, []byte) {
 	t.Helper()

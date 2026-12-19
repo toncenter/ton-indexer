@@ -30,14 +30,14 @@ services:
       database: indexed_testnet
       user: webhooks_reader
       sslmode: require
-    kvrocks:
-      # Without sentinels, host is a direct node. In Sentinel mode the data URL
-      # provides authentication/DB options; its host is replaced by discovery.
-      host: kvrocks.example.net
-      port: 6668
-      database: 0
-      sentinels: [kv1.example.net:26379, kv2.example.net:26379, kv3.example.net:26379]
-      sentinel_master: kvrocks-main
+    # Omit state_postgres for standalone. With a separate state database,
+    # point source_postgres at hot even when a cold archive is available.
+    state_postgres:
+      hosts: [pg1.example.net, pg2.example.net, pg3.example.net]
+      port: 5432
+      database: state_testnet
+      user: webhooks_reader
+      sslmode: require
     migration:
       # peer: migration host is the service DB primary, using its Unix socket.
       # dsn: migration host can be any trusted Linux amd64 host with DB access;
@@ -51,6 +51,6 @@ services:
 # Separate secret variables (Ansible Vault or your secret store), never commit values:
 # webhooks_service_password
 # webhooks_source_password
-# webhooks_kvrocks_password
+# webhooks_state_password (only with state_postgres)
 # webhooks_encryption_key   # base64-encoded 32 bytes, preserve across redeploys
 # webhooks_migration_dsn    # required only for migration.mode=dsn

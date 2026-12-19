@@ -21,7 +21,7 @@ tests:
     values: 100+1x40
   - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
-  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+  - series: ton_webhooks_source_state_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
   - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 10000x40
@@ -66,7 +66,7 @@ tests:
     values: 100+1x40
   - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
-  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+  - series: ton_webhooks_source_state_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
   - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 10000x40
@@ -111,7 +111,7 @@ tests:
     values: 100+1x40
   - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
-  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+  - series: ton_webhooks_source_state_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
   - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 10000x40
@@ -152,7 +152,7 @@ tests:
     values: 100+1x40
   - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
-  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+  - series: ton_webhooks_source_state_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
   - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 10000x40
@@ -208,7 +208,7 @@ tests:
     values: 100+1x40
   - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
-  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+  - series: ton_webhooks_source_state_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
   - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 10000x40
@@ -246,7 +246,7 @@ tests:
     values: 100+1x40
   - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
-  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+  - series: ton_webhooks_source_state_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
   - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 10000x40
@@ -285,7 +285,7 @@ tests:
     values: 100+1x40
   - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
-  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+  - series: ton_webhooks_source_state_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
   - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 10000x40
@@ -324,7 +324,7 @@ tests:
     values: 100x40
   - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
-  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+  - series: ton_webhooks_source_state_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
   - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 10000x40
@@ -343,8 +343,8 @@ tests:
         network: mainnet
         severity: warning
       exp_annotations:
-        summary: Ready source head has stopped advancing; inspect indexer and selected Kvrocks watermark.
-- name: TonWebhooksKVBehind
+        summary: Check the indexer and state watermark for stalled source progress.
+- name: TonWebhooksStateBehind
   interval: 1m
   input_series:
   - series: ton_webhooks_delivery_enabled{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
@@ -363,7 +363,7 @@ tests:
     values: 100+1x40
   - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 1000+1x40
-  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+  - series: ton_webhooks_source_state_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
   - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 10000x40
@@ -374,7 +374,7 @@ tests:
   - series: ton_webhooks_outbox_oldest_age_seconds{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: '0x40'
   alert_rule_test:
-  - alertname: TonWebhooksKVBehind
+  - alertname: TonWebhooksStateBehind
     eval_time: 6m
     exp_alerts:
     - exp_labels:
@@ -382,7 +382,7 @@ tests:
         network: mainnet
         severity: warning
       exp_annotations:
-        summary: Selected Kvrocks node is more than 100 masterchain blocks behind PostgreSQL.
+        summary: The state watermark is more than 100 masterchain blocks behind finalized history.
 - name: TonWebhooksUnleasedBacklog
   interval: 1m
   input_series:
@@ -402,7 +402,7 @@ tests:
     values: 100+1x40
   - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
-  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+  - series: ton_webhooks_source_state_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
   - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 10000x40
@@ -441,7 +441,7 @@ tests:
     values: 100+1x40
   - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
-  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+  - series: ton_webhooks_source_state_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
   - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 500x40
@@ -480,7 +480,7 @@ tests:
     values: 100+1x40
   - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
-  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+  - series: ton_webhooks_source_state_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
   - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 10000x40
@@ -519,7 +519,7 @@ tests:
     values: 100+1x40
   - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
-  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+  - series: ton_webhooks_source_state_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
   - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 10000x40
@@ -562,7 +562,7 @@ tests:
     values: 100+1x40
   - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
-  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+  - series: ton_webhooks_source_state_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
   - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 500x40
@@ -595,7 +595,7 @@ tests:
     values: 100+1x40
   - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
-  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+  - series: ton_webhooks_source_state_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
   - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 10000x40
@@ -639,7 +639,7 @@ tests:
     values: 100+1x40
   - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
-  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+  - series: ton_webhooks_source_state_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
   - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 10000x40
@@ -682,7 +682,7 @@ tests:
     values: 100+1x40
   - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
-  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+  - series: ton_webhooks_source_state_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
   - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 10000x40
@@ -729,7 +729,7 @@ tests:
     values: 100+1x40
   - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
-  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+  - series: ton_webhooks_source_state_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
   - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 10000x40
@@ -770,7 +770,7 @@ tests:
     values: 100+1x40
   - series: ton_webhooks_source_postgres_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
-  - series: ton_webhooks_source_kvrocks_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
+  - series: ton_webhooks_source_state_head_mc_seqno{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 100+1x40
   - series: ton_webhooks_retention_headroom_blocks{environment="fixture",network="mainnet",role="worker",instance="worker-1"}
     values: 10000x40

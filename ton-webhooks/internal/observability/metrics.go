@@ -66,8 +66,7 @@ type State struct {
 	OutboxSince   float64  `json:"outbox_since"`
 }
 type Source struct {
-	Head, PostgresHead, Earliest int32
-	KVHead                       *int32
+	Head, PostgresHead, StateHead, Earliest int32
 }
 
 func New(network, role string, enabled bool) *Metrics {

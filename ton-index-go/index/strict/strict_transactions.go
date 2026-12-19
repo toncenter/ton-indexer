@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/rowdata"
 )
@@ -29,8 +28,7 @@ type TransactionKey struct {
 // Message BOCs are returned verbatim without ton-marker decoding. Transaction
 // and message rows share an atomic indexer commit; phase fields are not used
 // to reconstruct the expected number of messages.
-// A nil KV session selects PostgreSQL-only immutable payloads.
-func StrictTransactions(ctx context.Context, db SQLQueryer, keys []TransactionKey, kv *StrictKVSession) ([]models.Transaction, error) {
+func StrictTransactions(ctx context.Context, db SQLQueryer, keys []TransactionKey, hot bool) ([]models.Transaction, error) {
 	if len(keys) == 0 {
 		return []models.Transaction{}, nil
 	}
@@ -43,12 +41,10 @@ func StrictTransactions(ctx context.Context, db SQLQueryer, keys []TransactionKe
 	args := make([]any, 0, len(keys)*3)
 	txClauses := make([]string, 0, len(keys))
 	msgClauses := make([]string, 0, len(keys))
-	maxMC := int32(0)
 	for _, key := range keys {
 		if key.MCSeqno < 0 || key.LT < 0 {
 			return nil, errors.New("invalid transaction key")
 		}
-		maxMC = max(maxMC, key.MCSeqno)
 		i := len(args) + 1
 		txClauses = append(txClauses, fmt.Sprintf("(T.mc_block_seqno=$%d and T.lt=$%d and T.hash=$%d::text::tonhash)", i, i+1, i+2))
 		msgClauses = append(msgClauses, fmt.Sprintf("(M.mc_seqno=$%d and M.tx_lt=$%d and M.tx_hash=$%d::text::tonhash)", i, i+1, i+2))
@@ -73,47 +69,10 @@ func StrictTransactions(ctx context.Context, db SQLQueryer, keys []TransactionKe
 		indices[messageOwner{t.Hash, t.Lt}] = i
 	}
 	messageWhere := strings.Join(msgClauses, " or ")
-	query := `SELECT ` + rowdata.MessageColumns + `, NULL, NULL, NULL::tonhash, NULL::text, NULL::tonhash, NULL::text FROM messages M`
-	if kv == nil {
-		rows, err := db.Query(ctx, "SELECT role = 'hot' FROM ton_db_version WHERE id=1")
-		if err != nil {
-			return nil, err
-		}
-		hot, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[bool])
-		if err != nil {
-			return nil, err
-		}
-		query = rowdata.TransactionMessages(hot)
-	}
+	query := rowdata.TransactionMessages(hot)
 	msgs, err := rowdata.QueryMessages(ctx, db, query+" where "+messageWhere+" order by M.tx_lt,M.msg_hash", args...)
 	if err != nil {
 		return nil, err
-	}
-	if kv != nil {
-		hashes := make([]models.HashType, 0, len(msgs)*2)
-		for _, m := range msgs {
-			if m.BodyHash != nil {
-				hashes = append(hashes, *m.BodyHash)
-			}
-			if m.InitStateHash != nil {
-				hashes = append(hashes, *m.InitStateHash)
-			}
-		}
-		contents, e := kv.messageContents(ctx, hashes)
-		if e != nil {
-			return nil, e
-		}
-		for i := range msgs {
-			m := &msgs[i]
-			if m.BodyHash != nil && contents[*m.BodyHash] != nil {
-				c := *contents[*m.BodyHash]
-				m.MessageContent = &c
-			}
-			if m.InitStateHash != nil && contents[*m.InitStateHash] != nil {
-				c := *contents[*m.InitStateHash]
-				m.InitState = &c
-			}
-		}
 	}
 	// Missing immutable bodies are a readiness failure.
 	for _, m := range msgs {
@@ -159,11 +118,6 @@ func StrictTransactions(ctx context.Context, db SQLQueryer, keys []TransactionKe
 			}
 			return *t.OutMsgs[a].CreatedLt < *t.OutMsgs[b].CreatedLt
 		})
-	}
-	if kv != nil {
-		if err = kv.Check(ctx, maxMC); err != nil {
-			return nil, err
-		}
 	}
 	if err = ctx.Err(); err != nil {
 		return nil, err

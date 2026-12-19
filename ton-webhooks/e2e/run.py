@@ -39,7 +39,7 @@ def prepare(root):
 def isolated(root,keep=False):
     env={**os.environ,'CGO_ENABLED':'0','WEBHOOKS_E2E_BIN':str(root/'ton-webhooks')}
     held=[]
-    for name in ['SERVICE','SOURCE','KV','KV2','API','ADMIN','API_METRICS','WORKER','WORKER_METRICS','ENDPOINT','PROXY']:
+    for name in ['SERVICE','SOURCE','API','ADMIN','API_METRICS','WORKER','WORKER_METRICS','ENDPOINT','PROXY']:
         sock=socket.socket();sock.bind(('127.0.0.1',0));held.append(sock)
         env['WEBHOOKS_TEST_'+name+'_PORT']=str(sock.getsockname()[1])
     for sock in held:sock.close()
@@ -65,7 +65,7 @@ def isolated(root,keep=False):
     write_json(root/'isolated-stack.json',{'project':project,'ports':{k:v for k,v in env.items() if k.startswith('WEBHOOKS_TEST_')},'compose':compose})
     started=time.time()
     try:
-        command(compose+['up','-d','--no-build','--wait','api','worker','endpoint','kvrocks-second','smokescreen'],root/'compose-up.log',env)
+        command(compose+['up','-d','--no-build','--wait','api','worker','endpoint','smokescreen'],root/'compose-up.log',env)
         with (root/'go-tests.jsonl').open('wb') as output,(root/'go-tests.stderr').open('wb') as error:
             p=subprocess.Popen(['go','test','-tags','integration','./...','-count=1','-json'],cwd=MODULE,env=env,stdout=output,stderr=error)
             p.wait()

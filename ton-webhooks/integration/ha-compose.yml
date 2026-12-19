@@ -24,31 +24,3 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
-  kv-ha-primary:
-    image: apache/kvrocks:2.14.0
-    healthcheck:
-      test: [CMD, redis-cli, -p, "6666", ping]
-      interval: 2s
-      timeout: 3s
-      retries: 30
-  kv-ha-replica:
-    image: apache/kvrocks:2.14.0
-    healthcheck:
-      test: [CMD, redis-cli, -p, "6666", ping]
-      interval: 2s
-      timeout: 3s
-      retries: 30
-  sentinel-1: &sentinel
-    image: redis:8
-    entrypoint: [sh, -ec]
-    command: ["cp /fixtures/sentinel.conf /tmp/sentinel.conf; exec redis-server /tmp/sentinel.conf --sentinel"]
-    volumes: ["./ha-sentinel.conf:/fixtures/sentinel.conf:ro"]
-    depends_on:
-      kv-ha-primary: {condition: service_healthy}
-    healthcheck:
-      test: [CMD, redis-cli, -p, "26379", ping]
-      interval: 2s
-      timeout: 3s
-      retries: 30
-  sentinel-2: *sentinel
-  sentinel-3: *sentinel

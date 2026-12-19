@@ -158,7 +158,7 @@ func TestSharedTransactionsPartialCursorsAndFilters(t *testing.T) {
 
 func TestSharedJettonDirections(t *testing.T) {
 	f := newServiceFixture(t)
-	rf, c, jr, _ := fullJetton(t, "postgres")
+	rf, c, jr, _ := fullJetton(t, "standalone")
 	received := make(chan receivedDelivery, 8)
 	url := realEndpoint(t, func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
@@ -529,7 +529,7 @@ func TestSharedMissingPayloadOnlyBlocksAffectedFilter(t *testing.T) {
 	}
 }
 
-// Keep the real SQL/KV reader, but shorten the session's parent deadline and
+// Keep the real SQL reader, but shorten the session's parent deadline and
 // let a selected payload exhaust it. Every Materialize must use a new session.
 type expiringPayloadReader struct {
 	source.Reader
@@ -609,18 +609,16 @@ func (s *expiringPayloadSession) Close(ctx context.Context) error {
 }
 
 func TestExpiredGroupRetriesFreshIndividualSnapshots(t *testing.T) {
-	for _, kv := range []bool{false, true} {
-		t.Run(fmt.Sprintf("kv=%t", kv), func(t *testing.T) {
+	for _, hot := range []bool{false, true} {
+		t.Run(fmt.Sprintf("hot=%t", hot), func(t *testing.T) {
 			f := newServiceFixture(t)
 			rf := newReaderFixture(t)
 			broken := models.AccountAddress("0:1111111111111111111111111111111111111111111111111111111111111111")
 			rf.exec(t, `update transactions set account=$1::text::tonaddr where mc_block_seqno=100 and lt=1001`, broken)
-			base := &source.TransactionsReader{Pool: rf.pool, Network: domain.Mainnet}
-			if kv {
-				rf.kv = kvClient(t, "KV", "18666")
-				seedKV(t, rf.kv, 103)
-				base.KVPool = kvPool(t, "redis://"+testAddress("KV", "18666")+"/0")
+			if hot {
+				rf.useHot(t)
 			}
+			base := rf.reader()
 			r := &expiringPayloadReader{Reader: base, t: t, broken: broken, goodEntered: make(chan struct{}), goodRelease: make(chan struct{})}
 			badCmd := createCommand("alice", "heavy")
 			badCmd.Addresses = []string{string(broken)}
@@ -680,7 +678,7 @@ func TestMissingRoutingBehindCursorDoesNotBlockAdvancedSubscription(t *testing.T
 	rf := newReaderFixture(t)
 	// The earlier subscription lacks an ordinary transaction's incoming message.
 	// The other subscription already committed that prefix before the context loss.
-	session := rf.session(t, "", 8)
+	session := rf.session(t, 8)
 	discovery, err := session.Discover(rf.ctx, complete(99))
 	storeOK(t, err)
 	pos := discovery.Candidates()[3].Position

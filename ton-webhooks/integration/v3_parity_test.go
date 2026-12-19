@@ -20,32 +20,29 @@ import (
 	"time"
 )
 
-func TestReaderFullPayloadParity(t *testing.T) {
-	f := newReaderFixture(t)
-	hashes := f.seedE0(t)
-	var head int32
-	if err := f.admin.QueryRow(f.ctx, "select finalized_mc_seqno from _ton_indexer_progress").Scan(&head); err != nil {
-		t.Fatal(err)
+func (f *readerFixture) rest(t *testing.T) *crud.DbClient {
+	t.Helper()
+	cfg := crud.DatabaseConfig{PG: f.pool.Config().ConnString(), MaxConns: 1}
+	if f.state != nil {
+		cfg.State = f.state.pool.Config().ConnString()
 	}
-	kv := kvClient(t, "KV", "18666")
-	seedKV(t, kv, head)
+	db, err := crud.NewAPIClient(cfg, nil)
+	storeOK(t, err)
+	t.Cleanup(db.Close)
+	return db
+}
+
+func TestReaderFullPayloadParity(t *testing.T) {
 	settings := models.RequestSettings{Timeout: 5 * time.Second, DefaultLimit: 100, MaxLimit: 100, NoAddressBook: true, NoMetadata: true}
 	var pgJSON map[models.HashType][]byte
-	for _, mode := range []string{"postgres", "kvrocks"} {
+	for _, mode := range []string{"standalone", "hot"} {
 		t.Run(mode, func(t *testing.T) {
-			var url string
-			var restKV *crud.KvrocksStore
-			if mode == "kvrocks" {
-				url = "redis://" + testAddress("KV", "18666") + "/0"
-				var err error
-				restKV, err = crud.NewKvrocksStore(crud.KvrocksConfig{Addr: testAddress("KV", "18666")})
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer restKV.Close()
+			f := newReaderFixture(t)
+			if mode == "hot" {
+				f.useHot(t)
 			}
-			// Oracle is the EXISTING public v3 path, not the new strict loader.
-			db := crud.DbClient{Pool: f.pool, Kvrocks: restKV}
+			hashes := f.seedE0(t)
+			db := f.rest(t)
 			want, book, err := db.QueryTransactions(models.TransactionsRequest{Hash: hashes}, settings)
 			if err != nil || len(book) != 0 || len(want) != len(hashes) {
 				t.Fatal("v3 oracle", err, len(want), len(hashes))
@@ -83,7 +80,7 @@ func TestReaderFullPayloadParity(t *testing.T) {
 			byHash := map[models.HashType][]byte{}
 			var fullStates, hashStates, bodyCount, initCount int
 			for index, expected := range want {
-				s := f.session(t, url, 100)
+				s := f.session(t, 100)
 				p := readPage(t, s, complete(expected.McSeqno-1), source.TransactionFilter{Accounts: []models.AccountAddress{expected.Account}})
 				_ = s.Close(f.ctx)
 				if p.Status != source.Ready {
@@ -130,12 +127,12 @@ func TestReaderFullPayloadParity(t *testing.T) {
 			if fullStates == 0 || hashStates == 0 || bodyCount == 0 || initCount == 0 {
 				t.Fatal("fixture coverage missing", fullStates, hashStates, bodyCount, initCount)
 			}
-			if mode == "postgres" {
+			if mode == "standalone" {
 				pgJSON = byHash
 			} else {
 				for h, b := range byHash {
 					if !bytes.Equal(b, pgJSON[h]) {
-						t.Fatal("PG/KV JSON differs", h)
+						t.Fatal("standalone/hot JSON differs", h)
 					}
 				}
 			}
@@ -151,7 +148,7 @@ func TestJettonFixtures(t *testing.T) {
 		names = append(names, n)
 	}
 	slices.Sort(names)
-	for _, mode := range []string{"postgres", "kvrocks"} {
+	for _, mode := range []string{"standalone", "hot"} {
 		for _, name := range names {
 			t.Run(mode+"/"+name, func(t *testing.T) {
 				f, c, r, _ := fullJetton(t, mode, name)
@@ -210,15 +207,7 @@ func TestJettonFixtures(t *testing.T) {
 				// Compare complete sender/receiver JSON to the independently tested v3
 				// transaction path. Transfer columns match REST except for the
 				// classifier amount and omitted decoded enrichment.
-				db := crud.DbClient{Pool: f.pool}
-				if mode == "kvrocks" {
-					var err error
-					db.Kvrocks, err = crud.NewKvrocksStore(crud.KvrocksConfig{Addr: testAddress("KV", "18666")})
-					if err != nil {
-						t.Fatal(err)
-					}
-					defer db.Kvrocks.Close()
-				}
+				db := f.rest(t)
 				settings := models.RequestSettings{Timeout: 5 * time.Second, DefaultLimit: 100, MaxLimit: 100, NoAddressBook: true, NoMetadata: true}
 				want, _, err := db.QueryTransactions(models.TransactionsRequest{Hash: []models.HashType{c.Sender.Hash, c.Receiver.Hash}}, settings)
 				if err != nil {
@@ -275,7 +264,7 @@ func TestFullFixturePayloadAtEndpoint(t *testing.T) {
 	hashes := rf.seedE0(t)
 	// The oracle is the existing ton-index-go v3 model, serialized before the
 	// webhook is built. Choose a captured transaction with body and account state.
-	db := crud.DbClient{Pool: rf.pool}
+	db := rf.rest(t)
 	txs, _, err := db.QueryTransactions(models.TransactionsRequest{Hash: hashes}, models.RequestSettings{Timeout: 5 * time.Second, DefaultLimit: 100, MaxLimit: 100, NoAddressBook: true, NoMetadata: true})
 	storeOK(t, err)
 	var chosen *models.Transaction

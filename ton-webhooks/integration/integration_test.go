@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/redis/go-redis/v9"
 	"github.com/toncenter/ton-indexer/ton-webhooks/internal/database"
 	"github.com/toncenter/ton-indexer/ton-webhooks/internal/domain"
 	"github.com/toncenter/ton-indexer/ton-webhooks/migrations"
@@ -33,7 +32,7 @@ func port(name, fallback string) string {
 }
 func testAddress(name, fallback string) string {
 	if os.Getenv("WEBHOOKS_TEST_CONTAINER") == "1" {
-		return map[string]string{"SERVICE": "service-db:5432", "SOURCE": "source-db:5432", "KV": "kvrocks:6666", "KV2": "kvrocks-second:6666", "API": "api:8080", "API_METRICS": "api:8082", "WORKER_METRICS": "worker:8082", "WORKER": "worker:8080", "ENDPOINT": "endpoint:8080", "PROXY": "smokescreen:4750"}[name]
+		return map[string]string{"SERVICE": "service-db:5432", "SOURCE": "source-db:5432", "API": "api:8080", "API_METRICS": "api:8082", "WORKER_METRICS": "worker:8082", "WORKER": "worker:8080", "ENDPOINT": "endpoint:8080", "PROXY": "smokescreen:4750"}[name]
 	}
 	return "127.0.0.1:" + port(name, fallback)
 }
@@ -238,17 +237,6 @@ func TestRunningImagesAndEndpoint(t *testing.T) {
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
-	}
-	kv := redis.NewClient(&redis.Options{Addr: testAddress("KV", "18666")})
-	defer kv.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	const key = "ton-index:v1:progress:finalized_mc_seqno"
-	if err := kv.Set(ctx, key, "103", 0).Err(); err != nil {
-		t.Fatal(err)
-	}
-	if value, err := kv.Get(ctx, key).Result(); err != nil || value != "103" {
-		t.Fatal("Kvrocks fixture failed", err)
 	}
 	base := "http://" + testAddress("ENDPOINT", "18482")
 	request, _ := http.NewRequest(http.MethodPut, base+"/control", bytes.NewBufferString(`{"status":413,"delay_ms":5}`))

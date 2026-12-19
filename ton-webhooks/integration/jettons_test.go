@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/parse"
-	"github.com/toncenter/ton-indexer/ton-index-go/index/strict"
 	"github.com/toncenter/ton-indexer/ton-webhooks/internal/domain"
 	"github.com/toncenter/ton-indexer/ton-webhooks/internal/source"
 	"github.com/xssnick/tonutils-go/tvm/cell"
@@ -59,7 +58,7 @@ func loadJettonCases(t *testing.T) map[string]jettonCase {
 	}
 	return cases
 }
-func (f *readerFixture) seedJetton(t *testing.T, c jettonCase, kvURL string) {
+func (f *readerFixture) seedJetton(t *testing.T, c jettonCase) {
 	t.Helper()
 	// Each case is isolated; incomplete captures stay incomplete. Never invent
 	// missing on-chain messages or init BOCs just to make an eligible case pass.
@@ -88,15 +87,10 @@ func (f *readerFixture) seedJetton(t *testing.T, c jettonCase, kvURL string) {
 		f.exec(t, "insert into jetton_transfers select * from json_populate_record(null::jetton_transfers,$1::json)", string(c.Row["transfer"]))
 	}
 	f.exec(t, "update _ton_indexer_progress set finalized_mc_seqno=$1", c.Receiver.MC)
-	if kvURL != "" {
-		f.kv = kvClient(t, "KV", "18666")
-		seedKV(t, f.kv, c.Receiver.MC)
-	} else {
-		f.seedPGPayloads(t)
-	}
-	for key, raw := range c.Wallets {
-		id := strings.TrimSuffix(strings.TrimPrefix(key, "ton-index:v1:jetton_wallets:"), ":payload")
-		f.putPayload(t, "jetton_wallets", id, raw)
+	f.stateDB().exec(t, "update _ton_state_watermark set value=$1", c.Receiver.MC)
+	f.seedPGPayloads(t)
+	for _, raw := range c.Wallets {
+		f.putPayload(t, "jetton_wallets", raw)
 	}
 }
 
@@ -141,12 +135,11 @@ func fullJetton(t *testing.T, mode string, fixture ...string) (*readerFixture, j
 		name = fixture[0]
 	}
 	c := loadJettonCases(t)[name]
-	url := ""
-	if mode == "kvrocks" {
-		url = "redis://" + testAddress("KV", "18666") + "/0"
+	if mode == "hot" {
+		f.useHot(t)
 	}
-	f.seedJetton(t, c, url)
-	return f, c, &source.JettonTransfersReader{Pool: f.pool, Network: domain.Mainnet, KVPool: kvPool(t, url)}, source.JettonFilter{Accounts: []models.AccountAddress{c.Transfer.Source, c.Transfer.Destination}}
+	f.seedJetton(t, c)
+	return f, c, &source.JettonTransfersReader{Pool: f.pool, Network: domain.Mainnet, StatePool: f.statePool()}, source.JettonFilter{Accounts: []models.AccountAddress{c.Transfer.Source, c.Transfer.Destination}}
 }
 
 func TestJettonAmountRules(t *testing.T) {
@@ -161,7 +154,7 @@ func TestJettonAmountRules(t *testing.T) {
 		Amount string `json:"amount"`
 	}
 	loadJSON(t, "testdata/decoded-bodies.json", &decoded)
-	for _, mode := range []string{"postgres", "kvrocks"} {
+	for _, mode := range []string{"standalone", "hot"} {
 		for _, name := range []string{"amount_difference_1", "amount_difference_2", "cross_block"} {
 			t.Run(mode+"/"+name, func(t *testing.T) {
 				f, c, r, filter := fullJetton(t, mode)
@@ -176,7 +169,7 @@ func TestJettonAmountRules(t *testing.T) {
 				}
 				// Synthetic source mutation, never altering the captured fixture files.
 				f.exec(t, "update messages set body_hash=$1::text::tonhash where msg_hash=$2::text::tonhash", string(sample.Incoming.Body), string(c.Incoming.Hash))
-				f.putPayload(t, "message_contents", string(sample.Incoming.Body), fixtureJSON(t, map[string]string{"hash": string(sample.Incoming.Body), "body": payloads[key].Body}))
+				f.putPayload(t, "message_contents", fixtureJSON(t, map[string]string{"hash": string(sample.Incoming.Body), "body": payloads[key].Body}))
 				f.exec(t, "update jetton_transfers set amount=$1::numeric", sample.Transfer.Amount.String())
 				p := readJetton(t, f, r, jettonStart(c.Receiver.MC), filter)
 				events := jettonEvents(p)
@@ -191,7 +184,7 @@ func TestJettonAmountRules(t *testing.T) {
 			})
 		}
 	}
-	for _, mode := range []string{"postgres", "kvrocks"} {
+	for _, mode := range []string{"standalone", "hot"} {
 		t.Run(mode+"/malformed_header_fallback", func(t *testing.T) {
 			f, c, r, filter := fullJetton(t, mode)
 			// Contains an amount but lacks the rest of the classifier's header.
@@ -199,7 +192,7 @@ func TestJettonAmountRules(t *testing.T) {
 			h := base64.StdEncoding.EncodeToString(body.Hash())
 			boc := base64.StdEncoding.EncodeToString(body.ToBOC())
 			f.exec(t, "update messages set body_hash=$1::text::tonhash where msg_hash=$2::text::tonhash", h, string(c.Incoming.Hash))
-			f.putPayload(t, "message_contents", h, fixtureJSON(t, map[string]string{"hash": h, "body": boc}))
+			f.putPayload(t, "message_contents", fixtureJSON(t, map[string]string{"hash": h, "body": boc}))
 			p := readJetton(t, f, r, jettonStart(c.Receiver.MC), filter)
 			events := jettonEvents(p)
 			if p.Status != source.Ready || len(events) != 1 || events[0].JettonTransfer.Amount != c.Transfer.Amount.String() {
@@ -211,7 +204,7 @@ func TestJettonAmountRules(t *testing.T) {
 
 func TestJettonDelayedReceiver(t *testing.T) {
 	for _, delay := range []int32{1, 3} {
-		for _, mode := range []string{"postgres", "kvrocks"} {
+		for _, mode := range []string{"standalone", "hot"} {
 			t.Run(fmt.Sprintf("%s/N+%d", mode, delay), func(t *testing.T) {
 				f, c, r, filter := fullJetton(t, mode)
 				// Publish synthetic scheduling of a complete real chain: sender in N,
@@ -245,7 +238,7 @@ func TestJettonDelayedReceiver(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				r = &source.JettonTransfersReader{Pool: f.pool, Network: domain.Mainnet, KVPool: r.KVPool}
+				r = &source.JettonTransfersReader{Pool: f.pool, Network: domain.Mainnet, StatePool: r.StatePool}
 				f.exec(t, "insert into transactions select * from json_populate_record(null::transactions,$1::json)", string(c.Row["receiver"]))
 				var messages []json.RawMessage
 				if err := json.Unmarshal(c.Row["receiver_messages"], &messages); err != nil {
@@ -297,7 +290,7 @@ func TestJettonFailuresAndFilters(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			f, c, r, filter := fullJetton(t, "postgres")
+			f, c, r, filter := fullJetton(t, "standalone")
 			args := []any{string(c.Receiver.Hash)}
 			if strings.Contains(test.sql, "$2") {
 				args = append(args, string(c.Sender.Hash))
@@ -319,7 +312,7 @@ func TestJettonFailuresAndFilters(t *testing.T) {
 			}
 		})
 	}
-	for _, mode := range []string{"postgres", "kvrocks"} {
+	for _, mode := range []string{"standalone", "hot"} {
 		t.Run(mode+"/filters", func(t *testing.T) {
 			f, c, r, _ := fullJetton(t, mode)
 			start := jettonStart(c.Receiver.MC)
@@ -362,7 +355,7 @@ func TestJettonFailuresAndFilters(t *testing.T) {
 }
 
 func TestJettonRequiredContext(t *testing.T) {
-	for _, mode := range []string{"postgres", "kvrocks"} {
+	for _, mode := range []string{"standalone", "hot"} {
 		for _, part := range []string{"body", "init", "sender_body", "sender_wallet", "receiver_wallet"} {
 			t.Run(mode+"/"+part, func(t *testing.T) {
 				name := "no_notification"
@@ -411,7 +404,7 @@ func TestJettonRequiredContext(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if mode == "postgres" && (old.Status != source.Ready || len(jettonEvents(old)) != 1) {
+				if old.Status != source.Ready || len(jettonEvents(old)) != 1 {
 					t.Fatal("escaped PG snapshot", old)
 				}
 				p := readJetton(t, f, r, start, filter)
@@ -430,7 +423,7 @@ func TestJettonRequiredContext(t *testing.T) {
 }
 
 func TestJettonOwnershipAndSelfTransfer(t *testing.T) {
-	for _, mode := range []string{"postgres", "kvrocks"} {
+	for _, mode := range []string{"standalone", "hot"} {
 		for _, change := range []string{"newer_wallet", "wrong_owner", "wrong_master", "wrong_address", "destroyed", "self"} {
 			t.Run(mode+"/"+change, func(t *testing.T) {
 				f, c, r, filter := fullJetton(t, mode)
@@ -456,15 +449,9 @@ func TestJettonOwnershipAndSelfTransfer(t *testing.T) {
 				id := string(c.Receiver.Account)
 				raw := jsonWith(t, c.Wallets[payloadKey("jetton_wallets", id)], changes)
 				f.deletePayload(t, "jetton_wallets", id)
-				f.putPayload(t, "jetton_wallets", id, raw)
+				f.putPayload(t, "jetton_wallets", raw)
 				p := readJetton(t, f, r, jettonStart(c.Receiver.MC), filter)
 				events := jettonEvents(p)
-				if change == "wrong_address" && mode == "kvrocks" {
-					if p.Status != source.NotReady {
-						t.Fatal(p)
-					}
-					return
-				}
 				if p.Status != source.Ready || len(events) != want {
 					t.Fatal(p)
 				}
@@ -479,7 +466,7 @@ func TestJettonOwnershipAndSelfTransfer(t *testing.T) {
 func TestJettonSenderRetention(t *testing.T) {
 	for _, gone := range []bool{false, true} {
 		t.Run(fmt.Sprint(gone), func(t *testing.T) {
-			f, c, r, filter := fullJetton(t, "postgres")
+			f, c, r, filter := fullJetton(t, "hot")
 			start := jettonStart(c.Receiver.MC)
 			// Keep receiver inside hot while sender belongs to a preceding block.
 			f.exec(t, "update transactions set mc_block_seqno=mc_block_seqno-1 where hash=$1::text::tonhash", string(c.Sender.Hash))
@@ -508,8 +495,8 @@ func TestJettonSenderRetention(t *testing.T) {
 	}
 }
 
-func TestJettonSessionAndKV(t *testing.T) {
-	f, c, r, filter := fullJetton(t, "kvrocks")
+func TestJettonStateSnapshot(t *testing.T) {
+	f, c, r, filter := fullJetton(t, "hot")
 	start := jettonStart(c.Receiver.MC)
 	s := openJetton(t, f, r, 100)
 	d, err := s.Discover(f.ctx, start)
@@ -540,88 +527,21 @@ func TestJettonSessionAndKV(t *testing.T) {
 			t.Fatal("bad filter accepted")
 		}
 	}
-	kv := kvClient(t, "KV", "18666")
-	if err = kv.Set(f.ctx, strict.FinalizedWatermarkKey, c.Receiver.MC-1, 0).Err(); err != nil {
-		t.Fatal(err)
-	}
-	p, err := s.Materialize(f.ctx, selection)
-	if err != nil || p.Status != source.NotReady || p.ScannedThrough != start || len(p.Candidates) != 0 {
-		t.Fatal("accepted rolled-back KV", p, err)
+	f.state.exec(t, "UPDATE _ton_state_watermark SET value=value-1")
+	f.state.exec(t, "DELETE FROM jetton_wallets")
+	page, err := s.Materialize(f.ctx, selection)
+	if err != nil || page.Status != source.Ready || len(jettonEvents(page)) != 1 {
+		t.Fatal("ownership and watermark must share the snapshot", page, err)
 	}
 	_ = s.Close(f.ctx)
-	if err = kv.Set(f.ctx, strict.FinalizedWatermarkKey, c.Receiver.MC, 0).Err(); err != nil {
-		t.Fatal(err)
-	}
-	s = openJetton(t, f, r, 100)
-	d, err = s.Discover(f.ctx, start)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = kv.Do(f.ctx, "CLIENT", "KILL", "TYPE", "normal", "SKIPME", "yes").Err(); err != nil {
-		t.Fatal(err)
-	}
-	selection, err = d.Filter(filter)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, err = s.Materialize(f.ctx, selection)
-	if err != nil || p.Status != source.NotReady || p.ScannedThrough != start {
-		t.Fatal("reconnected hidden KV", p, err)
-	}
-	_ = s.Close(f.ctx)
-	// Missing KV wallet must not refill from a present PostgreSQL copy.
-	for _, raw := range c.Wallets {
-		var wallet struct{ Address, Owner, Jetton string }
-		if err = json.Unmarshal(raw, &wallet); err != nil {
-			t.Fatal(err)
-		}
-		f.exec(t, "insert into jetton_wallets(address,owner,jetton) values($1::text::tonaddr,$2::text::tonaddr,$3::text::tonaddr)", wallet.Address, wallet.Owner, wallet.Jetton)
-	}
-	if err = kv.Del(f.ctx, "ton-index:v1:jetton_wallets:"+string(c.Receiver.Account)+":payload").Err(); err != nil {
-		t.Fatal(err)
-	}
-	p = readJetton(t, f, r, start, filter)
-	if p.Status != source.Ready || len(jettonEvents(p)) != 0 || len(p.Candidates) != 1 || p.Candidates[0].Reason != "unrecognized_wallet" {
-		t.Fatal("wallet refilled from PG", p)
-	}
-	// A new selected node has its own readiness boundary, even with the objects.
-	second := kvClient(t, "KV2", "18667")
-	seedKV(t, second, c.Receiver.MC-1)
-	for key, raw := range c.Wallets {
-		if err = second.Set(f.ctx, key, string(raw), 0).Err(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	r2 := &source.JettonTransfersReader{Pool: f.pool, Network: domain.Mainnet, KVPool: kvPool(t, "redis://"+testAddress("KV2", "18667")+"/0")}
-	p = readJetton(t, f, r2, start, filter)
-	if p.ScannedThrough != start || len(jettonEvents(p)) != 0 {
-		t.Fatal("ignored second node head", p)
-	}
-	if err = second.Set(f.ctx, strict.FinalizedWatermarkKey, c.Receiver.MC, 0).Err(); err != nil {
-		t.Fatal(err)
-	}
-	p = readJetton(t, f, r2, start, filter)
-	if p.Status != source.Ready || len(jettonEvents(p)) != 1 {
-		t.Fatal(p)
-	}
-	done := p.ScannedThrough
-	if err = second.Set(f.ctx, strict.FinalizedWatermarkKey, c.Receiver.MC-1, 0).Err(); err != nil {
-		t.Fatal(err)
-	}
-	p = readJetton(t, f, r2, done, filter)
-	if p.Status != source.NotReady || p.ScannedThrough != done {
-		t.Fatal("rewound completed cursor", p)
-	}
-	if err = second.Del(f.ctx, strict.FinalizedWatermarkKey).Err(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = r2.Open(f.ctx, domain.Mainnet, domain.JettonTransfers, source.Limits{MaxRows: 100, MaxDuration: 5 * time.Second}); err == nil {
-		t.Fatal("accepted missing watermark")
+	page = readJetton(t, f, r, start, filter)
+	if page.Status != source.Ready || page.ScannedThrough != start || len(page.Candidates) != 0 {
+		t.Fatal("advanced beyond state watermark", page)
 	}
 }
 
 func TestJettonPaginationAndAtomicPage(t *testing.T) {
-	f, c, r, filter := fullJetton(t, "postgres")
+	f, c, r, filter := fullJetton(t, "standalone")
 	// Clone the captured chain with explicit synthetic identities and tied LTs.
 	// This stresses raw-hash ordering and page boundaries without changing BOCs.
 	for _, prefix := range []byte{0, 208, 255} {
@@ -701,7 +621,7 @@ func TestJettonPaginationAndAtomicPage(t *testing.T) {
 func TestJettonLinkExclusions(t *testing.T) {
 	for _, kind := range []string{"tick_tock", "sender_source", "receiver_destination", "duplicate_outgoing"} {
 		t.Run(kind, func(t *testing.T) {
-			f, c, r, filter := fullJetton(t, "postgres")
+			f, c, r, filter := fullJetton(t, "standalone")
 			start := jettonStart(c.Receiver.MC)
 			switch kind {
 			case "tick_tock":

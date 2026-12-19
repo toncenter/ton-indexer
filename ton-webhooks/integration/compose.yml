@@ -9,7 +9,6 @@ x-app: &app
   environment: &environment
     WEBHOOKS_SERVICE_DSN: postgres://postgres:fixture-service@service-db:5432/webhooks?sslmode=disable
     WEBHOOKS_SOURCE_DSN: postgres://webhook_reader:fixture-reader@source-db:5432/source?sslmode=disable
-    WEBHOOKS_KVROCKS_URL: redis://kvrocks:6666/0
     WEBHOOKS_NETWORK: mainnet
     # Public fixture key/credentials. Never use them in a deployment.
     WEBHOOKS_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
@@ -20,7 +19,6 @@ x-app: &app
   depends_on:
     migrate: {condition: service_completed_successfully}
     source-db: {condition: service_healthy}
-    kvrocks: {condition: service_healthy}
 
 services:
   service-db:
@@ -48,22 +46,6 @@ services:
     volumes: ["./source.sql:/docker-entrypoint-initdb.d/001-source.sql:ro"]
     healthcheck:
       test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U postgres -d source"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
-  kvrocks:
-    image: apache/kvrocks:2.14.0
-    ports: ["127.0.0.1:${WEBHOOKS_TEST_KV_PORT:-18666}:6666"]
-    healthcheck:
-      test: [CMD, redis-cli, -p, "6666", ping]
-      interval: 2s
-      timeout: 3s
-      retries: 30
-  kvrocks-second:
-    image: apache/kvrocks:2.14.0
-    ports: ["127.0.0.1:${WEBHOOKS_TEST_KV2_PORT:-18667}:6666"]
-    healthcheck:
-      test: [CMD, redis-cli, -p, "6666", ping]
       interval: 2s
       timeout: 3s
       retries: 30

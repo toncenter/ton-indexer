@@ -73,10 +73,13 @@ func procStart(t *testing.T, f *serviceFixture, rf *readerFixture, role string, 
 	cmd := exec.Command(binary, role)
 	cmd.Env = append(os.Environ(),
 		"WEBHOOKS_SERVICE_DSN="+f.pool.Config().ConnString(), "WEBHOOKS_SOURCE_DSN="+rf.pool.Config().ConnString(),
-		"WEBHOOKS_KVROCKS_URL=", "WEBHOOKS_KVROCKS_URL_FILE=", "WEBHOOKS_NETWORK=mainnet",
+		"WEBHOOKS_STATE_DSN=", "WEBHOOKS_STATE_DSN_FILE=", "WEBHOOKS_NETWORK=mainnet",
 		"WEBHOOKS_ENCRYPTION_KEY="+base64.StdEncoding.EncodeToString(f.key[:]), "WEBHOOKS_EGRESS_PROXY_URL=http://"+testAddress("PROXY", "18475"),
 		"WEBHOOKS_DELIVERY_ENABLED=true", "WEBHOOKS_DEV_ALLOW_HTTP=true", "WEBHOOKS_DEV_ALLOW_PRIVATE=true",
 		"WEBHOOKS_LISTEN="+listen, "WEBHOOKS_ADMIN_LISTEN="+admin, "WEBHOOKS_METRICS_LISTEN="+metrics)
+	if rf.state != nil {
+		cmd.Env = append(cmd.Env, "WEBHOOKS_STATE_DSN="+rf.state.pool.Config().ConnString())
+	}
 	cmd.Env = append(cmd.Env, overrides...)
 	log, e := os.Create(filepath.Join(t.TempDir(), role+".log"))
 	storeOK(t, e)
@@ -307,7 +310,7 @@ func TestProcessesDelayedJettonReceiver(t *testing.T) {
 	for _, delay := range []int32{1, 3} {
 		t.Run(fmt.Sprintf("N+%d", delay), func(t *testing.T) {
 			f := newServiceFixture(t)
-			rf, c, _, _ := fullJetton(t, "postgres")
+			rf, c, _, _ := fullJetton(t, "standalone")
 			procContexts(t, f, rf)
 			const n int32 = 100
 			rf.exec(t, "update messages set mc_seqno=$1 where tx_hash=$2::text::tonhash", n, string(c.Sender.Hash))
@@ -460,6 +463,7 @@ func TestProcessesSourceOutageAndOutboxReplay(t *testing.T) {
 
 func TestProcessesFailureThresholdRetentionAndSuspend(t *testing.T) {
 	f, rf := newServiceFixture(t), newReaderFixture(t)
+	rf.useHot(t)
 	procContexts(t, f, rf)
 	calls := make(chan receivedDelivery, 64)
 	url := realEndpoint(t, func(w http.ResponseWriter, r *http.Request) {
@@ -612,20 +616,18 @@ func TestProcessesCrashAfterEndpointAcceptanceBeforeACK(t *testing.T) {
 }
 
 // A local network partition proxy closes existing sockets and rejects new ones.
-// Recovering it must create a NEW source snapshot; an old pinned KV session may
-// never silently reconnect and retain its old readiness watermark.
-type kvPartition struct {
+type statePartition struct {
 	listener    net.Listener
 	mu          sync.Mutex
 	down        bool
 	connections map[net.Conn]bool
 }
 
-func newKVPartition(t *testing.T) *kvPartition {
+func newStatePartition(t *testing.T) *statePartition {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	storeOK(t, err)
-	p := &kvPartition{listener: l, connections: map[net.Conn]bool{}}
+	p := &statePartition{listener: l, connections: map[net.Conn]bool{}}
 	go func() {
 		for {
 			c, err := l.Accept()
@@ -642,7 +644,7 @@ func newKVPartition(t *testing.T) *kvPartition {
 			p.mu.Unlock()
 			go func() {
 				defer func() { p.mu.Lock(); delete(p.connections, c); p.mu.Unlock(); _ = c.Close() }()
-				up, err := net.Dial("tcp", testAddress("KV", "18666"))
+				up, err := net.Dial("tcp", testAddress("SOURCE", "18433"))
 				if err != nil {
 					return
 				}
@@ -655,7 +657,7 @@ func newKVPartition(t *testing.T) *kvPartition {
 	t.Cleanup(func() { p.setDown(true); _ = l.Close() })
 	return p
 }
-func (p *kvPartition) setDown(value bool) {
+func (p *statePartition) setDown(value bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.down = value
@@ -666,16 +668,16 @@ func (p *kvPartition) setDown(value bool) {
 	}
 }
 
-func TestProcessesKVPartitionAndMissingPayload(t *testing.T) {
+func TestProcessesStatePartitionAndMissingPayload(t *testing.T) {
 	f := newServiceFixture(t)
-	rf, c, _, _ := fullJetton(t, "kvrocks")
+	rf, c, _, _ := fullJetton(t, "hot")
 	procContexts(t, f, rf)
-	key := payloadKey("message_contents", string(c.Incoming.Body))
-	saved, err := rf.kv.Get(f.ctx, key).Result()
-	storeOK(t, err)
-	storeOK(t, rf.kv.Del(f.ctx, key).Err())
-	p := newKVPartition(t)
-	kvEnv := "WEBHOOKS_KVROCKS_URL=redis://" + p.listener.Addr().String() + "/0"
+	var body string
+	storeOK(t, rf.admin.QueryRow(f.ctx, `DELETE FROM message_contents_hot
+		WHERE mc_seqno=$1 AND hash=$2::text::tonhash RETURNING body::text`, c.Receiver.MC, string(c.Incoming.Body)).Scan(&body))
+	p := newStatePartition(t)
+	stateEnv := "WEBHOOKS_STATE_DSN=" + strings.Replace(rf.state.pool.Config().ConnString(),
+		testAddress("SOURCE", "18433"), p.listener.Addr().String(), 1)
 	calls := make(chan receivedDelivery, 20)
 	var status atomic.Int32
 	status.Store(500)
@@ -684,10 +686,10 @@ func TestProcessesKVPartitionAndMissingPayload(t *testing.T) {
 		calls <- receivedDelivery{b, r.Header.Clone()}
 		w.WriteHeader(int(status.Load()))
 	})
-	api := procStart(t, f, rf, "api", kvEnv)
+	api := procStart(t, f, rf, "api", stateEnv)
 	id, _ := procCreate(t, api, url, "jetton_transfers", []string{string(c.Transfer.Destination)}, c.Receiver.MC)
 	procAction(t, api, id, "resume")
-	_ = procStart(t, f, rf, "worker", kvEnv)
+	_ = procStart(t, f, rf, "worker", stateEnv)
 	procWait(t, "missing raw body blocks source", func() bool {
 		return f.count(t, "select count(*) from delivery_state where subscription_id=$1::uuid and blocked_reason='source_not_ready'", id) == 1
 	})
@@ -699,7 +701,7 @@ func TestProcessesKVPartitionAndMissingPayload(t *testing.T) {
 	if f.count(t, "select count(*) from pending_batches where subscription_id=$1::uuid", id) != 0 {
 		t.Fatal("saved incomplete event")
 	}
-	storeOK(t, rf.kv.Set(f.ctx, key, saved, 0).Err())
+	rf.exec(t, "insert into message_contents_hot values($1,$2::text::tonhash,$3::text::tonbytes)", c.Receiver.MC, string(c.Incoming.Body), body)
 	first := procReceived(t, calls)
 	procWait(t, "500 persisted", func() bool {
 		return f.count(t, "select count(*) from pending_batches where subscription_id=$1::uuid and consecutive_failures>=1", id) == 1
@@ -710,14 +712,14 @@ func TestProcessesKVPartitionAndMissingPayload(t *testing.T) {
 	status.Store(200)
 	second := procReceived(t, calls)
 	if !bytes.Equal(first.Body, second.Body) || first.Header.Get("webhook-id") != second.Header.Get("webhook-id") {
-		t.Fatal("KV outage changed pending")
+		t.Fatal("State outage changed pending")
 	}
 	procAssertPendingCleared(t, f, id)
-	procWait(t, "KV partition produces a NEW source_blocked", func() bool {
+	procWait(t, "State partition produces a NEW source_blocked", func() bool {
 		return f.count(t, "select count(*) from outbox where subscription_id=$1::uuid and kind='source_blocked'", id) > blockedBefore
 	})
 	p.setDown(false)
-	procWait(t, "source recovered on a fresh KV snapshot", func() bool {
+	procWait(t, "source recovered on a fresh state snapshot", func() bool {
 		return f.count(t, "select count(*) from outbox where subscription_id=$1::uuid and kind='source_ready'", id) > readyBefore
 	})
 	procAction(t, api, id, "pause")

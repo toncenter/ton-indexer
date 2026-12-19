@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/redis/go-redis/v9"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/strict"
 	"github.com/toncenter/ton-indexer/ton-webhooks/internal/database"
@@ -30,7 +29,7 @@ type readerFixture struct {
 	admin *pgx.Conn
 	pool  *pgxpool.Pool
 	ctx   context.Context
-	kv    *redis.Client // optional fixture payload store; nil uses PostgreSQL
+	state *readerFixture // only for hot
 }
 
 func newReaderFixture(t *testing.T) *readerFixture {
@@ -78,23 +77,40 @@ func (f *readerFixture) exec(t *testing.T, sql string, args ...any) {
 	}
 }
 
-// kvPool returns nil for PostgreSQL-only payloads.
-func kvPool(t *testing.T, url string) *strict.StrictKVPool {
+func (f *readerFixture) useHot(t *testing.T) {
 	t.Helper()
-	if url == "" {
-		return nil
-	}
-	p, err := strict.NewStrictKVPool(url, 4)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(p.Close)
-	return p
+	f.state = newReaderFixture(t)
+	f.state.exec(t, `UPDATE ton_db_version SET role='state';
+		DROP TABLE blocks, transactions, messages, message_contents, jetton_transfers, _ton_indexer_progress`)
+	f.exec(t, `UPDATE ton_db_version SET role='hot';
+		DROP TABLE _ton_state_watermark, jetton_wallets, message_contents;
+		CREATE TABLE _ton_hot_cold_split(id integer PRIMARY KEY, seqno bigint NOT NULL);
+		INSERT INTO _ton_hot_cold_split VALUES (1,100);
+		CREATE TABLE message_contents_hot(mc_seqno integer, hash tonhash, body tonbytes, PRIMARY KEY(mc_seqno,hash));
+		GRANT SELECT ON _ton_hot_cold_split, message_contents_hot TO webhook_reader`)
 }
 
-func (f *readerFixture) session(t *testing.T, kvURL string, rows int) source.Session {
+func (f *readerFixture) stateDB() *readerFixture {
+	if f.state != nil {
+		return f.state
+	}
+	return f
+}
+
+func (f *readerFixture) statePool() *pgxpool.Pool {
+	if f.state == nil {
+		return nil
+	}
+	return f.state.pool
+}
+
+func (f *readerFixture) reader() *source.TransactionsReader {
+	return &source.TransactionsReader{Pool: f.pool, Network: domain.Mainnet, StatePool: f.statePool()}
+}
+
+func (f *readerFixture) session(t *testing.T, rows int) source.Session {
 	t.Helper()
-	r := &source.TransactionsReader{Pool: f.pool, Network: domain.Mainnet, KVPool: kvPool(t, kvURL)}
+	r := f.reader()
 	s, err := r.Open(f.ctx, domain.Mainnet, domain.Transactions, source.Limits{MaxRows: rows, MaxDuration: 5 * time.Second})
 	if err != nil {
 		t.Fatal(err)
@@ -123,7 +139,7 @@ func TestReaderPaginationAndFiltering(t *testing.T) {
 	seen := map[string]bool{}
 	var pages int
 	for c.MCSeqno < 103 || !c.BlockComplete {
-		s := f.session(t, "", 2)
+		s := f.session(t, 2)
 		p := readPage(t, s, c, filter)
 		_ = s.Close(f.ctx)
 		if p.Status != source.Ready {
@@ -157,7 +173,7 @@ func TestReaderPaginationAndFiltering(t *testing.T) {
 	if len(seen) != 7 || pages != 6 {
 		t.Fatalf("events/pages: %d/%d", len(seen), pages)
 	}
-	s := f.session(t, "", 2)
+	s := f.session(t, 2)
 	for _, empty := range []source.TransactionFilter{{}, {Accounts: filter.Accounts, Opcodes: []uint32{0xffffffff}}} {
 		p := readPage(t, s, complete(99), empty)
 		if p.Status != source.Ready || len(p.Candidates) != 0 || p.ScannedThrough.BlockComplete || p.ScannedThrough.LT != 1000 {
@@ -173,11 +189,12 @@ func TestReaderPaginationAndFiltering(t *testing.T) {
 
 func TestReaderBoundsWithoutPublishedSplit(t *testing.T) {
 	f := newReaderFixture(t)
+	f.useHot(t)
 	f.exec(t, `delete from _ton_hot_cold_split;
 		update _ton_indexer_progress set finalized_mc_seqno=101;
 		insert into blocks(workchain,shard,seqno,mc_block_seqno) values (0,-9223372036854775808,5,98)`)
 
-	s := f.session(t, "", 10)
+	s := f.session(t, 10)
 	if b := s.Bounds(); b.MinAvailableMCSeqno != 100 || b.HeadMCSeqno != 101 {
 		t.Fatalf("bounds without a published split: %+v", b)
 	}
@@ -187,14 +204,14 @@ func TestReaderBoundsWithoutPublishedSplit(t *testing.T) {
 		t.Fatalf("first retained block: %+v", page)
 	}
 	_ = s.Close(f.ctx)
-	next := f.session(t, "", 10)
+	next := f.session(t, 10)
 	if b := next.Bounds(); b.MinAvailableMCSeqno != 101 {
 		t.Fatalf("published split must take precedence over retained blocks: %+v", b)
 	}
 	_ = next.Close(f.ctx)
 
 	f.exec(t, "delete from _ton_hot_cold_split; update _ton_indexer_progress set finalized_mc_seqno=99")
-	r := &source.TransactionsReader{Pool: f.pool, Network: domain.Mainnet}
+	r := f.reader()
 	session, err := r.Open(f.ctx, domain.Mainnet, domain.Transactions, source.Limits{MaxRows: 10, MaxDuration: 5 * time.Second})
 	if err == nil {
 		_ = session.Close(f.ctx)
@@ -206,16 +223,17 @@ func TestReaderBoundsWithoutPublishedSplit(t *testing.T) {
 
 func TestReaderSnapshotBoundsAndCancellation(t *testing.T) {
 	f := newReaderFixture(t)
+	f.useHot(t)
 	filter := source.TransactionFilter{Accounts: []models.AccountAddress{fixtureAccount}}
-	s := f.session(t, "", 10)
+	s := f.session(t, 10)
 	// Bounds already establish the snapshot. Later writes cannot enter it.
 	f.exec(t, "delete from transactions where mc_block_seqno=100; update _ton_indexer_progress set finalized_mc_seqno=101; delete from blocks where seqno=100")
 	p := readPage(t, s, complete(99), filter)
-	if len(p.Candidates) != 5 || s.Bounds().HeadMCSeqno != 103 || s.Bounds().PostgresHeadMCSeqno != 103 || s.Bounds().KvrocksHeadMCSeqno != nil {
+	if len(p.Candidates) != 5 || s.Bounds().HeadMCSeqno != 103 || s.Bounds().PostgresHeadMCSeqno != 103 || s.Bounds().StateHeadMCSeqno != 103 {
 		t.Fatal("torn PostgreSQL snapshot", p)
 	}
 	_ = s.Close(f.ctx)
-	next := f.session(t, "", 10)
+	next := f.session(t, 10)
 	if next.Bounds().HeadMCSeqno != 101 {
 		t.Fatal("used max(block seqno) instead of finalized progress")
 	}
@@ -232,7 +250,7 @@ func TestReaderSnapshotBoundsAndCancellation(t *testing.T) {
 		t.Fatal("lost hot data not detected", p)
 	}
 	_ = next.Close(f.ctx)
-	r := &source.TransactionsReader{Pool: f.pool, Network: domain.Mainnet}
+	r := f.reader()
 	short, err := r.Open(f.ctx, domain.Mainnet, domain.Transactions, source.Limits{MaxRows: 2, MaxDuration: 50 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
@@ -245,7 +263,7 @@ func TestReaderSnapshotBoundsAndCancellation(t *testing.T) {
 	if _, err = short.Discover(f.ctx, complete(99)); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal("session deadline ignored", err)
 	}
-	active := f.session(t, "", 10)
+	active := f.session(t, 10)
 	ctx2, cancel2 := context.WithCancel(f.ctx)
 	cancel2()
 	if _, err = active.Discover(ctx2, complete(100)); err == nil {
@@ -303,7 +321,9 @@ func (f *readerFixture) seedE0(t *testing.T) []models.HashType {
 		}
 	}
 	f.seedPGPayloads(t)
-	f.exec(t, "update _ton_indexer_progress set finalized_mc_seqno=(select max(mc_block_seqno) from transactions)")
+	var head int32
+	storeOK(t, f.admin.QueryRow(f.ctx, "update _ton_indexer_progress set finalized_mc_seqno=(select max(mc_block_seqno) from transactions) returning finalized_mc_seqno").Scan(&head))
+	f.stateDB().exec(t, "update _ton_state_watermark set value=$1", head)
 	result := make([]models.HashType, 0, len(hashes))
 	for h := range hashes {
 		result = append(result, h)
@@ -336,77 +356,61 @@ func fixtureJSON(t *testing.T, value any) json.RawMessage {
 
 func payloadKey(table, id string) string { return "ton-index:v1:" + table + ":" + id + ":payload" }
 
-func (f *readerFixture) putPayload(t *testing.T, table, id string, raw json.RawMessage) {
+func (f *readerFixture) putPayload(t *testing.T, table string, raw json.RawMessage) {
 	t.Helper()
 	if string(raw) == "null" {
 		return
 	}
-	if f.kv != nil {
-		if err := f.kv.Set(f.ctx, payloadKey(table, id), string(raw), 0).Err(); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	columns, selectColumns := "", "*"
 	if table == "jetton_wallets" {
-		// The fixture capture has no sequence-generated PostgreSQL id.
-		selectColumns = "address,balance,owner,jetton,last_transaction_lt,code_hash,data_hash,mintless_is_claimed,mintless_amount,mintless_start_from,mintless_expire_at,destroyed"
-		columns = "(" + selectColumns + ")"
+		f.stateDB().exec(t, `INSERT INTO jetton_wallets(address,balance,owner,jetton,last_transaction_lt,code_hash,data_hash,destroyed)
+			SELECT address,balance,owner,jetton,last_transaction_lt,code_hash,data_hash,destroyed
+			FROM json_populate_record(null::jetton_wallets,$1::json) ON CONFLICT DO NOTHING`, string(raw))
+	} else if f.state != nil {
+		f.exec(t, `INSERT INTO message_contents_hot
+			SELECT seqno, c.hash, c.body FROM blocks, json_to_record($1::json) c(hash tonhash, body tonbytes)
+			WHERE workchain=-1 ON CONFLICT DO NOTHING`, string(raw))
+	} else {
+		f.exec(t, `INSERT INTO message_contents SELECT * FROM json_populate_record(null::message_contents,$1::json)
+			ON CONFLICT DO NOTHING`, string(raw))
 	}
-	f.exec(t, "insert into "+table+columns+" select "+selectColumns+" from json_populate_record(null::"+table+",$1::json) on conflict do nothing", string(raw))
 }
 
 func (f *readerFixture) deletePayload(t *testing.T, table, id string) {
 	t.Helper()
-	if f.kv != nil {
-		if err := f.kv.Del(f.ctx, payloadKey(table, id)).Err(); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	column, cast := "hash", "tonhash"
 	if table == "jetton_wallets" {
-		column, cast = "address", "tonaddr"
+		f.stateDB().exec(t, "delete from jetton_wallets where address=$1::text::tonaddr", id)
+	} else if f.state != nil {
+		f.exec(t, "delete from message_contents_hot where hash=$1::text::tonhash", id)
+	} else {
+		f.exec(t, "delete from message_contents where hash=$1::text::tonhash", id)
 	}
-	f.exec(t, "delete from "+table+" where "+column+"=$1::text::"+cast, id)
 }
 
 func (f *readerFixture) seedPGPayloads(t *testing.T) {
 	t.Helper()
 	var payloads map[string]json.RawMessage
 	loadJSON(t, "testdata/payloads.json", &payloads)
+	var states []json.RawMessage
 	for key, raw := range payloads {
-		for _, table := range []string{"account_states", "message_contents"} {
-			if strings.HasPrefix(key, "ton-index:v1:"+table+":") {
-				f.putPayload(t, table, "", raw)
-			}
+		if string(raw) == "null" {
+			continue
+		}
+		if strings.HasPrefix(key, "ton-index:v1:account_states:") {
+			states = append(states, raw)
+		} else if strings.HasPrefix(key, "ton-index:v1:message_contents:") {
+			f.putPayload(t, "message_contents", raw)
 		}
 	}
-}
-
-func kvClient(t *testing.T, name, port string) *redis.Client {
-	t.Helper()
-	kv := redis.NewClient(&redis.Options{Addr: testAddress(name, port)})
-	t.Cleanup(func() { _ = kv.Close() })
-	return kv
-}
-func seedKV(t *testing.T, kv *redis.Client, head int32) {
-	t.Helper()
-	ctx := context.Background()
-	if err := kv.FlushDB(ctx).Err(); err != nil {
-		t.Fatal(err)
-	}
-	var payloads map[string]json.RawMessage
-	loadJSON(t, "testdata/payloads.json", &payloads)
-	for key, raw := range payloads {
-		if string(raw) != "null" {
-			if err := kv.Set(ctx, key, string(raw), 0).Err(); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	if err := kv.Set(ctx, strict.FinalizedWatermarkKey, head, 0).Err(); err != nil {
-		t.Fatal(err)
+	// Map the original captured states onto the inline 1.4 transaction fields.
+	for _, side := range []string{"before", "after"} {
+		f.exec(t, fmt.Sprintf(`UPDATE transactions SET
+			account_state_balance_%[1]s=s.balance, account_state_status_%[1]s=s.account_status,
+			account_state_balance_extra_currencies_%[1]s=s.balance_extra_currencies,
+			account_state_frozen_hash_%[1]s=s.frozen_hash, account_state_code_hash_%[1]s=s.code_hash,
+			account_state_data_hash_%[1]s=s.data_hash
+			FROM json_to_recordset($1::json) s(hash tonhash, balance numeric, account_status account_status_type,
+			balance_extra_currencies jsonb, frozen_hash tonhash, code_hash tonhash, data_hash tonhash)
+			WHERE account_state_hash_%[1]s=s.hash`, side), string(fixtureJSON(t, states)))
 	}
 }
 
@@ -425,7 +429,7 @@ func TestReaderMissingPayloadAndOpcode(t *testing.T) {
 	}
 	filter := source.TransactionFilter{Accounts: []models.AccountAddress{account}, Opcodes: []uint32{uint32(signed)}}
 	start := complete(mc - 1)
-	s := f.session(t, "", 100)
+	s := f.session(t, 100)
 	d, err := s.Discover(f.ctx, start)
 	if err != nil {
 		t.Fatal(err)
@@ -438,7 +442,7 @@ func TestReaderMissingPayloadAndOpcode(t *testing.T) {
 		t.Fatal("opcode filter", p, err)
 	}
 	_ = s.Close(f.ctx)
-	other := f.session(t, "", 100)
+	other := f.session(t, 100)
 	if _, err = other.Materialize(f.ctx, d, filter); err == nil {
 		t.Fatal("discovery accepted across snapshots")
 	}
@@ -451,7 +455,7 @@ func TestReaderMissingPayloadAndOpcode(t *testing.T) {
 		if err = f.admin.QueryRow(f.ctx, "select row_to_json(c)::text from message_contents c where hash=$1::text::tonhash", part).Scan(&saved); err != nil {
 			t.Fatal(err)
 		}
-		snapshot := f.session(t, "", 100)
+		snapshot := f.session(t, 100)
 		discovery, err := snapshot.Discover(f.ctx, start)
 		if err != nil {
 			t.Fatal(err)
@@ -462,14 +466,14 @@ func TestReaderMissingPayloadAndOpcode(t *testing.T) {
 		if err != nil || oldPage.Status != source.Ready {
 			t.Fatal("payload escaped original snapshot", oldPage, err)
 		}
-		s = f.session(t, "", 100)
+		s = f.session(t, 100)
 		p = readPage(t, s, start, filter)
 		_ = s.Close(f.ctx)
 		if p.Status != source.NotReady || p.ScannedThrough != start || len(p.Candidates) != 0 {
 			t.Fatal("advanced past missing content", p)
 		}
 		// No need to load an unrelated subscription's missing bodies.
-		s = f.session(t, "", 100)
+		s = f.session(t, 100)
 		p = readPage(t, s, start, source.TransactionFilter{})
 		_ = s.Close(f.ctx)
 		if p.Status != source.Ready || !p.ScannedThrough.BlockComplete {
@@ -479,7 +483,7 @@ func TestReaderMissingPayloadAndOpcode(t *testing.T) {
 	}
 	// A short incoming body (NULL opcode) never matches an opcode filter.
 	f.exec(t, "update messages set opcode=null where tx_hash=$1::text::tonhash and direction='in'", hash)
-	s = f.session(t, "", 100)
+	s = f.session(t, 100)
 	p = readPage(t, s, start, filter)
 	_ = s.Close(f.ctx)
 	for _, c := range p.Candidates {
@@ -496,7 +500,7 @@ func TestReaderMissingPayloadAndOpcode(t *testing.T) {
 	f.exec(t, "update messages set body_hash=$1::text::tonhash where tx_hash=$2::text::tonhash and direction='in'", unknownHash, hash)
 	// Also exercise signed SQL representation of the bounce opcode.
 	f.exec(t, "update messages set opcode=-1 where tx_hash=$1::text::tonhash and direction='in'", hash)
-	s = f.session(t, "", 100)
+	s = f.session(t, 100)
 	p = readPage(t, s, start, source.TransactionFilter{Accounts: []models.AccountAddress{account}, Opcodes: []uint32{0xffffffff}})
 	_ = s.Close(f.ctx)
 	if p.Status != source.Ready || len(p.Candidates) == 0 {
@@ -506,90 +510,5 @@ func TestReaderMissingPayloadAndOpcode(t *testing.T) {
 		if string(c.Transaction.Hash) == hash && string(*c.Transaction.InMsg.MessageContent.Body) != unknownBOC {
 			t.Fatal("lost original unsupported BOC")
 		}
-	}
-}
-
-func TestReaderPinnedKvrocks(t *testing.T) {
-	f := newReaderFixture(t)
-	f.seedE0(t)
-	kv := kvClient(t, "KV", "18666")
-	second := kvClient(t, "KV2", "18667")
-	var head int32
-	if err := f.admin.QueryRow(f.ctx, "select finalized_mc_seqno from _ton_indexer_progress").Scan(&head); err != nil {
-		t.Fatal(err)
-	}
-	seedKV(t, kv, head)
-	seedKV(t, second, 100)
-	url := "redis://" + testAddress("KV", "18666") + "/0"
-	otherURL := "redis://" + testAddress("KV2", "18667") + "/0"
-	filter := source.TransactionFilter{Accounts: []models.AccountAddress{fixtureAccount}}
-	s := f.session(t, url, 10)
-	if s.Bounds().HeadMCSeqno != head {
-		t.Fatal("wrong selected node head")
-	}
-	// Killing connections forces a reconnect. The session must fail closed,
-	// even though the node is immediately available at the same URL.
-	if err := kv.Do(f.ctx, "CLIENT", "KILL", "TYPE", "normal", "SKIPME", "yes").Err(); err != nil {
-		t.Fatal(err)
-	}
-	p := readPage(t, s, complete(99), filter)
-	_ = s.Close(f.ctx)
-	if p.Status != source.NotReady || p.ScannedThrough != complete(99) || len(p.Candidates) != 0 {
-		t.Fatal("silently reconnected", p)
-	}
-	changed := f.session(t, otherURL, 10)
-	if changed.Bounds().HeadMCSeqno != 100 || changed.Bounds().PostgresHeadMCSeqno != head || changed.Bounds().KvrocksHeadMCSeqno == nil || *changed.Bounds().KvrocksHeadMCSeqno != 100 {
-		t.Fatal("reused another node watermark")
-	}
-	rebuilt := readPage(t, changed, complete(99), filter)
-	if rebuilt.Status != source.Ready || len(rebuilt.Candidates) != 5 {
-		t.Fatal("replacement failed to rebuild ready range", rebuilt)
-	}
-	p = readPage(t, changed, complete(101), filter)
-	_ = changed.Close(f.ctx)
-	if p.Status != source.NotReady || p.ScannedThrough != complete(101) {
-		t.Fatal("advanced on lagging replacement", p)
-	}
-	s = f.session(t, url, 10)
-	if err := kv.Set(f.ctx, strict.FinalizedWatermarkKey, 99, 0).Err(); err != nil {
-		t.Fatal(err)
-	}
-	p = readPage(t, s, complete(99), source.TransactionFilter{})
-	_ = s.Close(f.ctx)
-	if p.Status != source.NotReady || p.ScannedThrough != complete(99) {
-		t.Fatal("accepted watermark rollback for empty filter", p)
-	}
-	// The watermark is now behind the hot boundary: nothing is readable.
-	behind := &source.TransactionsReader{Pool: f.pool, Network: domain.Mainnet, KVPool: kvPool(t, url)}
-	session, err := behind.Open(f.ctx, domain.Mainnet, domain.Transactions, source.Limits{MaxRows: 10, MaxDuration: 5 * time.Second})
-	if err == nil {
-		_ = session.Close(f.ctx)
-	}
-	if !errors.Is(err, strict.ErrSourceNotReady) {
-		t.Fatal("accepted a head behind the hot boundary", err)
-	}
-	if err := kv.Del(f.ctx, strict.FinalizedWatermarkKey).Err(); err != nil {
-		t.Fatal(err)
-	}
-	r := &source.TransactionsReader{Pool: f.pool, Network: domain.Mainnet, KVPool: kvPool(t, url)}
-	if _, err := r.Open(f.ctx, domain.Mainnet, domain.Transactions, source.Limits{MaxRows: 10, MaxDuration: 5 * time.Second}); !errors.Is(err, strict.ErrSourceNotReady) {
-		t.Fatal("accepted missing watermark", err)
-	}
-	seedKV(t, kv, head)
-	var mc int32
-	var account models.AccountAddress
-	var hash string
-	if err := f.admin.QueryRow(f.ctx, `select t.mc_block_seqno,t.account::text,m.body_hash::text from transactions t join messages m on m.tx_hash=t.hash and m.tx_lt=t.lt and m.mc_seqno=t.mc_block_seqno where m.body_hash is not null limit 1`).Scan(&mc, &account, &hash); err != nil {
-		t.Fatal(err)
-	}
-	// PostgreSQL still has this body; strict KV must not refill from it.
-	if err := kv.Del(f.ctx, "ton-index:v1:message_contents:"+hash+":payload").Err(); err != nil {
-		t.Fatal(err)
-	}
-	s = f.session(t, url, 100)
-	p = readPage(t, s, complete(mc-1), source.TransactionFilter{Accounts: []models.AccountAddress{account}})
-	_ = s.Close(f.ctx)
-	if p.Status != source.NotReady || p.ScannedThrough != complete(mc-1) {
-		t.Fatal("missing KV object silently refilled", p)
 	}
 }

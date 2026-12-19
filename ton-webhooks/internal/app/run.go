@@ -6,12 +6,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/toncenter/ton-indexer/ton-index-go/index/strict"
 	"log/slog"
 	"net"
 	"net/http"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/toncenter/ton-indexer/ton-webhooks/internal/api"
 	"github.com/toncenter/ton-indexer/ton-webhooks/internal/config"
 	"github.com/toncenter/ton-indexer/ton-webhooks/internal/database"
@@ -46,19 +46,16 @@ func Run(ctx context.Context, c config.Config) error {
 	defer sourcePool.Close()
 	metrics.Pool("service", service)
 	metrics.Pool("source", sourcePool)
-	var kvPool *strict.StrictKVPool
-	if c.KvrocksURL != "" {
-		if len(c.KvrocksSentinels) > 0 {
-			kvPool, err = strict.NewStrictKVPoolWithSentinel(c.KvrocksURL, c.SourcePoolSize, c.KvrocksSentinels, c.KvrocksSentinelMaster)
-		} else {
-			kvPool, err = strict.NewStrictKVPool(c.KvrocksURL, c.SourcePoolSize)
-		}
+	var statePool *pgxpool.Pool
+	if c.StateDSN != "" {
+		statePool, err = database.NewSourceTraced(ctx, c.StateDSN, c.SourcePoolSize, metrics.Tracer("state"))
 		if err != nil {
 			return err
 		}
-		defer kvPool.Close()
+		defer statePool.Close()
+		metrics.Pool("state", statePool)
 	}
-	reader := &source.TransactionsReader{Pool: sourcePool, Network: c.Network, KVPool: kvPool}
+	reader := &source.TransactionsReader{Pool: sourcePool, Network: c.Network, StatePool: statePool}
 	state, err := store.New(service, c.EncryptionKey, c.WorkerBudgets.MaxPendingBytes)
 	if err != nil {
 		return err
@@ -142,7 +139,8 @@ func Run(ctx context.Context, c config.Config) error {
 			}
 			return e
 		}
-		w := &worker.Worker{Metrics: metrics, Store: state, Reader: reader, Jettons: &source.JettonTransfersReader{Pool: sourcePool, Network: c.Network, KVPool: kvPool, ObserveExclusion: metrics.Exclusion}, RetentionWarningBlocks: c.RetentionWarningBlocks, Sender: sender, Network: c.Network, ID: hex.EncodeToString(id), Enabled: func() bool { return c.DeliveryEnabled }}
+		jettons := &source.JettonTransfersReader{Pool: sourcePool, Network: c.Network, StatePool: statePool, ObserveExclusion: metrics.Exclusion}
+		w := &worker.Worker{Metrics: metrics, Store: state, Reader: reader, Jettons: jettons, RetentionWarningBlocks: c.RetentionWarningBlocks, Sender: sender, Network: c.Network, ID: hex.EncodeToString(id), Enabled: func() bool { return c.DeliveryEnabled }}
 		w.Budgets = c.WorkerBudgets
 		workerStarted = true
 		go func() { workerDone <- w.Run(ctx) }()

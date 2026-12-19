@@ -205,11 +205,12 @@ jobs:
           # entrypoint only for the api/worker/migrate services in CI.
           docker tag ton-webhooks-test-tools:local ton-webhooks:local
           docker compose -f ton-webhooks/integration/compose.yml -f ton-webhooks/integration/ci.yml up -d --wait
-      - name: Test PostgreSQL, Kvrocks and running roles
+      - name: Test PostgreSQL sources and running webhook roles
         working-directory: ton-webhooks
         run: |
           docker run --rm --name ton-webhooks-tests --network ton-webhooks-integration_default \
-            -e WEBHOOKS_TEST_CONTAINER=1 -w /tests/ton-webhooks/integration \
+            -e WEBHOOKS_TEST_CONTAINER=1 -e WEBHOOKS_E2E_BIN=/usr/local/bin/ton-webhooks \
+            -w /tests/ton-webhooks/integration \
             --entrypoint /usr/local/bin/webhooks-integration.test ton-webhooks-test-tools:local \
             -test.count=1 -test.v
       - name: Stand logs

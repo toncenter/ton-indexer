@@ -16,7 +16,7 @@ func TestCredentialFiles(t *testing.T) {
 	secrets := map[string]string{
 		"WEBHOOKS_SERVICE_DSN":    "postgres://user:private@service/db",
 		"WEBHOOKS_SOURCE_DSN":     "postgres://reader:private@source/db",
-		"WEBHOOKS_KVROCKS_URL":    "redis://:private@kv:6668/0",
+		"WEBHOOKS_STATE_DSN":      "postgres://reader:private@state/db",
 		"WEBHOOKS_ENCRYPTION_KEY": base64.StdEncoding.EncodeToString(make([]byte, 32)),
 	}
 	for name, value := range secrets {
@@ -28,7 +28,7 @@ func TestCredentialFiles(t *testing.T) {
 	}
 	get := func(k string) string { return env[k] }
 	c, err := Load("worker", get)
-	if err != nil || c.ServiceDSN != secrets["WEBHOOKS_SERVICE_DSN"] || c.SourceDSN != secrets["WEBHOOKS_SOURCE_DSN"] || c.KvrocksURL != secrets["WEBHOOKS_KVROCKS_URL"] {
+	if err != nil || c.ServiceDSN != secrets["WEBHOOKS_SERVICE_DSN"] || c.SourceDSN != secrets["WEBHOOKS_SOURCE_DSN"] || c.StateDSN != secrets["WEBHOOKS_STATE_DSN"] {
 		t.Fatal("credential files not loaded correctly", err)
 	}
 	for name, value := range secrets {
@@ -69,11 +69,11 @@ func TestConfigurationAndSecretErrors(t *testing.T) {
 	get := func(k string) string { return env[k] }
 	for _, role := range []string{"api", "worker"} {
 		c, err := Load(role, get)
-		if err != nil || c.DeliveryEnabled || c.MetricsListen != "127.0.0.1:8082" {
+		if err != nil || c.StateDSN != "" || c.DeliveryEnabled || c.MetricsListen != "127.0.0.1:8082" {
 			t.Fatal("default must disable delivery", err)
 		}
 	}
-	for _, name := range []string{"WEBHOOKS_NETWORK", "WEBHOOKS_ENCRYPTION_KEY", "WEBHOOKS_EGRESS_PROXY_URL", "WEBHOOKS_DELIVERY_ENABLED", "WEBHOOKS_KVROCKS_URL", "WEBHOOKS_LISTEN", "WEBHOOKS_ADMIN_LISTEN", "WEBHOOKS_METRICS_LISTEN", "WEBHOOKS_RETENTION_WARNING_BLOCKS", "WEBHOOKS_DEV_ALLOW_HTTP", "WEBHOOKS_DEV_ALLOW_PRIVATE", "WEBHOOKS_SOURCE_POOL_SIZE", "WEBHOOKS_LIVE_ROWS", "WEBHOOKS_ENDPOINT_HTTP", "WEBHOOKS_OWNER_HTTP", "WEBHOOKS_MAX_PENDING_BYTES"} {
+	for _, name := range []string{"WEBHOOKS_NETWORK", "WEBHOOKS_ENCRYPTION_KEY", "WEBHOOKS_EGRESS_PROXY_URL", "WEBHOOKS_DELIVERY_ENABLED", "WEBHOOKS_LISTEN", "WEBHOOKS_ADMIN_LISTEN", "WEBHOOKS_METRICS_LISTEN", "WEBHOOKS_RETENTION_WARNING_BLOCKS", "WEBHOOKS_DEV_ALLOW_HTTP", "WEBHOOKS_DEV_ALLOW_PRIVATE", "WEBHOOKS_SOURCE_POOL_SIZE", "WEBHOOKS_LIVE_ROWS", "WEBHOOKS_ENDPOINT_HTTP", "WEBHOOKS_OWNER_HTTP", "WEBHOOKS_MAX_PENDING_BYTES"} {
 		old := env[name]
 		env[name] = "secret-invalid-value"
 		_, err := Load("worker", get)
@@ -123,33 +123,5 @@ func TestStandaloneRequiresExplicitQuotas(t *testing.T) {
 	c, err := Load("api", get)
 	if err != nil || c.DefaultOwner != "standalone" || c.DefaultMaxAddresses != 100 || c.AllowHTTP || c.AllowPrivate {
 		t.Fatal(c, err)
-	}
-}
-
-func TestSentinelConfiguration(t *testing.T) {
-	env := map[string]string{
-		"WEBHOOKS_SERVICE_DSN": "postgres://service", "WEBHOOKS_SOURCE_DSN": "postgres://source",
-		"WEBHOOKS_NETWORK": "testnet", "WEBHOOKS_ENCRYPTION_KEY": base64.StdEncoding.EncodeToString(make([]byte, 32)),
-		"WEBHOOKS_EGRESS_PROXY_URL": "http://proxy:4750", "WEBHOOKS_KVROCKS_URL": "redis://:private@kv:6668/0",
-		"WEBHOOKS_KVROCKS_SENTINELS": "sentinel1:26379, sentinel2:26379", "WEBHOOKS_KVROCKS_SENTINEL_MASTER": "kvrocks-main",
-	}
-	get := func(k string) string { return env[k] }
-	c, err := Load("worker", get)
-	if err != nil || len(c.KvrocksSentinels) != 2 || c.KvrocksSentinels[1] != "sentinel2:26379" || c.KvrocksSentinelMaster != "kvrocks-main" {
-		t.Fatal("Sentinel configuration not loaded", err)
-	}
-	for _, key := range []string{"WEBHOOKS_KVROCKS_URL", "WEBHOOKS_KVROCKS_SENTINELS", "WEBHOOKS_KVROCKS_SENTINEL_MASTER"} {
-		old := env[key]
-		env[key] = ""
-		if _, err := Load("worker", get); err == nil {
-			t.Fatal("incomplete Sentinel configuration accepted", key)
-		}
-		env[key] = old
-	}
-	for _, value := range []string{"bad-secret-address", "s:0", "s:65536", "s:26379,"} {
-		env["WEBHOOKS_KVROCKS_SENTINELS"] = value
-		if _, err := Load("worker", get); err == nil || strings.Contains(err.Error(), value) {
-			t.Fatal("invalid Sentinel address accepted or leaked")
-		}
 	}
 }

@@ -1,4 +1,4 @@
--- Relevant source schema copied from ton-index-postgres/src/migrate.cpp.
+-- Relevant source schema based on ton-index-postgres/src/schema.
 -- Full transaction/message/state columns, enums, partitioning and real pgton.
 CREATE EXTENSION pgton;
 
@@ -64,13 +64,26 @@ create table if not exists transactions
     trace_id                     tonhash,
     prev_trans_hash              tonhash,
     prev_trans_lt                bigint,
-    now                          integer,
+    now                          bigint,
     orig_status                  account_status_type,
     end_status                   account_status_type,
-    total_fees                   bigint,
+    total_fees                   numeric(38,0),
     total_fees_extra_currencies  jsonb,
-    account_state_hash_before    tonhash,
-    account_state_hash_after     tonhash,
+    -- Only the hash is guaranteed for intermediate states.
+    account_state_hash_before                     tonhash not null,
+    account_state_balance_before                  numeric(38,0),
+    account_state_balance_extra_currencies_before jsonb,
+    account_state_status_before                   account_status_type,
+    account_state_frozen_hash_before              tonhash,
+    account_state_data_hash_before                tonhash,
+    account_state_code_hash_before                tonhash,
+    account_state_hash_after                      tonhash not null,
+    account_state_balance_after                   numeric(38,0),
+    account_state_balance_extra_currencies_after  jsonb,
+    account_state_status_after                    account_status_type,
+    account_state_frozen_hash_after               tonhash,
+    account_state_data_hash_after                 tonhash,
+    account_state_code_hash_after                 tonhash,
     descr                        descr_type,
     aborted                      boolean,
     destroyed                    boolean,
@@ -150,7 +163,7 @@ create table if not exists messages
     ihr_disabled           boolean,
     bounce                 boolean,
     bounced                boolean,
-    import_fee             bigint,
+    import_fee             numeric(38,0),
     body_hash              tonhash,
     init_state_hash        tonhash,
     primary key (tx_hash, tx_lt, msg_hash, direction, mc_seqno)
@@ -164,18 +177,6 @@ create table if not exists message_contents
     body tonbytes
 );
 
-create table if not exists account_states
-(
-    hash                     tonhash not null primary key,
-    account                  tonaddr,
-    balance                  bigint,
-    balance_extra_currencies jsonb,
-    account_status           account_status_type,
-    frozen_hash              tonhash,
-    data_hash                tonhash,
-    code_hash                tonhash
-);
-
 CREATE INDEX ON transactions(mc_block_seqno,lt);
 
 CREATE INDEX ON messages(msg_hash);
@@ -184,11 +185,11 @@ CREATE INDEX ON blocks(start_lt);
 
 CREATE TABLE _ton_indexer_progress(id integer PRIMARY KEY,finalized_mc_seqno integer NOT NULL);
 
-CREATE TABLE _ton_hot_cold_split(id integer PRIMARY KEY,seqno integer NOT NULL);
-
+CREATE TABLE ton_db_version(id integer PRIMARY KEY, major integer, minor integer, patch integer, role text);
+CREATE TABLE _ton_state_watermark(id integer PRIMARY KEY, value integer NOT NULL, writer_epoch uuid NOT NULL);
+INSERT INTO ton_db_version VALUES (1,1,4,0,'standalone');
 INSERT INTO _ton_indexer_progress VALUES (1,103);
-
-INSERT INTO _ton_hot_cold_split VALUES(1,100);
+INSERT INTO _ton_state_watermark VALUES (1,103,gen_random_uuid());
 
 INSERT INTO blocks(workchain,shard,seqno,mc_block_seqno) SELECT -1,-9223372036854775808,n,n FROM generate_series(100,103) n;
 
@@ -213,17 +214,13 @@ create table if not exists jetton_wallets
     last_transaction_lt bigint,
     code_hash           tonhash,
     data_hash           tonhash,
-    mintless_is_claimed boolean,
-    mintless_amount     numeric,
-    mintless_start_from bigint,
-    mintless_expire_at  bigint,
     destroyed           boolean   not null default false
 ) with (fillfactor = 70, autovacuum_vacuum_scale_factor = 0.03);
 create table if not exists jetton_transfers
 (
     tx_hash               tonhash not null,
     tx_lt                 bigint  not null,
-    tx_now                integer not null,
+    tx_now                bigint not null,
     tx_aborted            boolean not null,
     mc_seqno              integer not null,
     query_id              numeric,

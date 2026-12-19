@@ -12,8 +12,8 @@ import (
 
 type Bounds struct {
 	MinAvailableMCSeqno, HeadMCSeqno int32
-	PostgresHeadMCSeqno              int32  `json:"-"`
-	KvrocksHeadMCSeqno               *int32 `json:"-"`
+	PostgresHeadMCSeqno              int32 `json:"-"`
+	StateHeadMCSeqno                 int32 `json:"-"`
 }
 
 type Disposition string
@@ -52,7 +52,7 @@ type Limits struct {
 	MaxDuration time.Duration
 }
 type Reader interface {
-	// Open pins one read-only snapshot and, when enabled, one Kvrocks node.
+	// Open pins a read-only snapshot per database for the entire page.
 	Open(context.Context, domain.Network, domain.EventType, Limits) (Session, error)
 }
 type Session interface {

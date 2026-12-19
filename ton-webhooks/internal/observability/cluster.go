@@ -12,9 +12,9 @@ func (m *Metrics) describeCluster() {
 		"state_sample_timestamp_seconds": "Unix time of the last successful service-state sample (leader only).",
 		"source_probe_success":           "Whether the latest leader source bounds probe succeeded.",
 		"source_probe_timestamp_seconds": "Unix time of the last successful source bounds probe.",
-		"source_head_mc_seqno":           "Effective ready masterchain head, bounded by PostgreSQL and Kvrocks.",
+		"source_head_mc_seqno":           "Effective ready masterchain head, bounded by finalized history and state.",
 		"source_postgres_head_mc_seqno":  "Finalized PostgreSQL masterchain head.",
-		"source_kvrocks_head_mc_seqno":   "Watermark of the selected Kvrocks node; absent in PostgreSQL-only mode.",
+		"source_state_head_mc_seqno":     "State watermark in the source snapshot.",
 		"source_earliest_mc_seqno":       "Earliest available masterchain block.",
 		"outbox_pending":                 "Unacknowledged control events, including currently leased events.",
 		"outbox_oldest_age_seconds":      "Age of the oldest unacknowledged control event.",
@@ -69,9 +69,7 @@ func (m *Metrics) Collect(ch chan<- prometheus.Metric) {
 		put("source_head_mc_seqno", float64(m.source.Head))
 		put("source_postgres_head_mc_seqno", float64(m.source.PostgresHead))
 		put("source_earliest_mc_seqno", float64(m.source.Earliest))
-		if m.source.KVHead != nil {
-			put("source_kvrocks_head_mc_seqno", float64(*m.source.KVHead))
-		}
+		put("source_state_head_mc_seqno", float64(m.source.StateHead))
 	}
 	if m.state == nil {
 		return

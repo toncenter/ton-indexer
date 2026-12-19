@@ -374,7 +374,7 @@ func (r *countedJettons) Open(ctx context.Context, n domain.Network, e domain.Ev
 
 func TestJettonWorkerDelayedReceiptAnd413Recovery(t *testing.T) {
 	f := newServiceFixture(t)
-	rf, c, jr, _ := fullJetton(t, "postgres")
+	rf, c, jr, _ := fullJetton(t, "standalone")
 	// Synthetic publication schedule for a complete captured chain; no fixture
 	// bytes/hashes are invented. Receiver is published only after sender was read.
 	rf.exec(t, "update messages set mc_seqno=100 where tx_hash=$1::text::tonhash", string(c.Sender.Hash))
@@ -496,7 +496,7 @@ func TestJettonWorkerDelayedReceiptAnd413Recovery(t *testing.T) {
 
 func TestJettonSourceLossPausesWithoutSkipping(t *testing.T) {
 	f := newServiceFixture(t)
-	rf, c, jr, _ := fullJetton(t, "postgres")
+	rf, c, jr, _ := fullJetton(t, "hot")
 	// The receiver is still retained, while its mandatory sender context is not.
 	rf.exec(t, "update transactions set mc_block_seqno=mc_block_seqno-1 where hash=$1::text::tonhash", string(c.Sender.Hash))
 	rf.exec(t, "update messages set mc_seqno=mc_seqno-1 where tx_hash=$1::text::tonhash", string(c.Sender.Hash))
@@ -527,6 +527,7 @@ func TestJettonSourceLossPausesWithoutSkipping(t *testing.T) {
 func TestRuntimeAdminPortAndRetentionMonitor(t *testing.T) {
 	f := newServiceFixture(t)
 	rf := newReaderFixture(t)
+	rf.useHot(t)
 	c := f.create(t, "monitor")
 	storeOK(t, f.s.SetSuspended(f.ctx, "alice", true))
 	reader := newAvailableReader(rf)
@@ -550,7 +551,7 @@ func TestRuntimeAdminPortAndRetentionMonitor(t *testing.T) {
 		return addr
 	}
 	public, private, metrics := freePort(), freePort(), freePort()
-	cfg := config.Config{Role: "api", Network: domain.Mainnet, ServiceDSN: f.pool.Config().ConnString(), SourceDSN: rf.pool.Config().ConnString(), EncryptionKey: f.key, EgressProxyURL: "http://" + testAddress("PROXY", "18475"), Listen: public, AdminListen: private, MetricsListen: metrics, DependencyTimeout: time.Second}
+	cfg := config.Config{Role: "api", Network: domain.Mainnet, ServiceDSN: f.pool.Config().ConnString(), SourceDSN: rf.pool.Config().ConnString(), StateDSN: rf.state.pool.Config().ConnString(), EncryptionKey: f.key, EgressProxyURL: "http://" + testAddress("PROXY", "18475"), Listen: public, AdminListen: private, MetricsListen: metrics, DependencyTimeout: time.Second}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- app.Run(ctx, cfg) }()

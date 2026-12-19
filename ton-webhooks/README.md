@@ -16,8 +16,8 @@ is described by [api/openapi.yaml](api/openapi.yaml).
 ```text
 clients ──> gateway (auth, quotas) ──> api ────┐
                                                ├──> service PostgreSQL 18
-indexer PostgreSQL (read-only) ───> worker ────┘
-indexer Kvrocks (optional) ────────────┘ │
+indexer history PostgreSQL ───────> worker ────┘
+indexer state PostgreSQL (optional) ───┘ │
                                          └──> Smokescreen ──> subscriber endpoints
 ```
 
@@ -34,9 +34,8 @@ External parts:
 - **Service database**: a dedicated PostgreSQL 18 database. It stores
   subscriptions, addresses, cursors, the pending batch of each subscription,
   the delivery log and the outbox of management events.
-- **Source**: the PostgreSQL database written by the indexer from this
-  repository and, if the indexer uses one, its Kvrocks store. The service only
-  reads them.
+- **Source** uses read-only PostgreSQL connections to the v1.4 indexer.
+  Use the standalone database or the hot database with a separate state database.
 - **Egress proxy**: [Smokescreen](https://github.com/stripe/smokescreen).
   Every outgoing webhook request goes through it; there is no direct fallback.
 - **Gateway**: authenticates clients and tells the API who the owner is. See
@@ -51,7 +50,7 @@ roles, encryption keys and units. They can share one Smokescreen.
 - Go 1.26.3 to build. The service is pure Go and builds with `CGO_ENABLED=0`;
   native TON libraries are not needed.
 - PostgreSQL 18 for the service database.
-- Read-only access to the indexer PostgreSQL and Kvrocks.
+- Read-only access to the indexer databases.
 - A host for Smokescreen with a working DNS resolver.
 
 ## Build
@@ -76,13 +75,11 @@ All settings are environment variables.
 | Variable | Meaning |
 |---|---|
 | `WEBHOOKS_SERVICE_DSN` | Read-write DSN of the service database. Required by every command |
-| `WEBHOOKS_SOURCE_DSN` | Read-only DSN of the indexer database. Required by `api` and `worker` |
+| `WEBHOOKS_SOURCE_DSN` | Read-only DSN for `standalone` or `hot`. Required by `api` and `worker` |
+| `WEBHOOKS_STATE_DSN` | Read-only DSN for `state`. Required with `hot`. Omit with `standalone` |
 | `WEBHOOKS_NETWORK` | `mainnet` or `testnet` |
 | `WEBHOOKS_ENCRYPTION_KEY` | Base64 of 32 random bytes. Encrypts signing secrets in the service database |
 | `WEBHOOKS_EGRESS_PROXY_URL` | HTTP(S) URL of Smokescreen. Required |
-| `WEBHOOKS_KVROCKS_URL` | Optional `redis://` or `rediss://` URL of the indexer Kvrocks. With Sentinel it supplies the password, database and TLS options; its host is replaced by discovery |
-| `WEBHOOKS_KVROCKS_SENTINELS` | Optional comma-separated `host:port` list of Sentinels |
-| `WEBHOOKS_KVROCKS_SENTINEL_MASTER` | Master group name. Required together with the Sentinel list and the data URL |
 | `WEBHOOKS_DELIVERY_ENABLED` | Allows the worker to read the source and send webhooks. Default `false` |
 | `WEBHOOKS_LISTEN` | Client API listener of `api`, health listener of `worker`. Default `127.0.0.1:8080` |
 | `WEBHOOKS_ADMIN_LISTEN` | Private admin listener of `api`. Default `127.0.0.1:8081` |
@@ -92,7 +89,7 @@ All settings are environment variables.
 | `WEBHOOKS_DEFAULT_MAX_SUBSCRIPTIONS`, `WEBHOOKS_DEFAULT_MAX_ADDRESSES` | Quotas of the standalone owner. Required in standalone mode |
 | `WEBHOOKS_DEV_ALLOW_HTTP`, `WEBHOOKS_DEV_ALLOW_PRIVATE` | Development only: accept `http://` and private subscription URLs. Default `false` |
 
-`WEBHOOKS_SERVICE_DSN`, `WEBHOOKS_SOURCE_DSN`, `WEBHOOKS_KVROCKS_URL` and
+`WEBHOOKS_SERVICE_DSN`, `WEBHOOKS_SOURCE_DSN`, `WEBHOOKS_STATE_DSN` and
 `WEBHOOKS_ENCRYPTION_KEY` can be read from a file: set `WEBHOOKS_<NAME>_FILE`
 instead of the variable itself. The playbooks use this with systemd
 credentials.
@@ -101,7 +98,7 @@ Capacity settings (prefix `WEBHOOKS_`):
 
 | Variable | Default | Meaning |
 |---|---:|---|
-| `SERVICE_POOL_SIZE` / `SOURCE_POOL_SIZE` | 4 / 4 | Connections per process. The worker needs at least 2 service connections and one source connection in addition to its scan slots |
+| `SERVICE_POOL_SIZE` / `SOURCE_POOL_SIZE` | 4 / 4 | Connections per pool per process. The worker requires at least two service connections. Each source pool needs one connection per scan slot and one for monitoring |
 | `WORKER_MAX_SUBSCRIPTIONS` | 64 | Subscriptions one worker serves at a time. Subscriptions above the limit are served in turn |
 | `LIVE_SCANS` / `BACKFILL_SCANS` | 1 / 1 | Parallel source reads for subscriptions near the head and for those catching up |
 | `LIVE_HTTP` / `BACKFILL_HTTP` | 4 / 1 | Parallel deliveries of each class |
@@ -145,11 +142,26 @@ there is no limit on their total size. Monitor the memory of the worker host.
 - Create a separate role with `SELECT` on the indexer tables and
   `default_transaction_read_only=on`.
 - For a cluster, list every node and add `target_session_attrs=primary`.
-- Kvrocks is read directly or through Sentinel. In Sentinel mode the current
-  master is discovered for every read session; replicas are not used.
 
-The service keeps delivering stored batches while the source is unavailable.
-New ranges are read after the source recovers.
+| Indexer layout | `WEBHOOKS_SOURCE_DSN` | `WEBHOOKS_STATE_DSN` |
+|---|---|---|
+| Standalone | standalone | unset |
+| Hot with state, with or without an archive | hot | state |
+
+Webhooks never read cold, including when the required history has already
+rotated out of hot. A cold-only history source is unsupported. The owner
+settings for the gateway are independent of the indexer layout.
+
+Each page uses one read-only `REPEATABLE READ` snapshot per database.
+History supplies the finalized height `F`. The state snapshot supplies the
+watermark `W` and current jetton wallet owners. Scanning stops at `min(F, W)`.
+Before hot publishes its first split, the oldest finalized masterchain block
+defines the start of its range. Later the published split defines it.
+
+If state is unavailable, the watermark is missing or either height falls
+behind a saved cursor, the worker pauses new scans and retries with fresh
+snapshots. The service keeps delivering saved batches. Once the source
+recovers, scanning continues from the saved position within the retained range.
 
 ## Gateway and trust
 
@@ -232,7 +244,7 @@ playbooks. Derived names and port defaults are in
 | `services.webhooks.network` | `mainnet` or `testnet` |
 | `services.webhooks.bind_ip`, `services.smokescreen.bind_ip` | Private IPv4 address of the host. The playbooks refuse a public address |
 | `services.webhooks.service_postgres`, `source_postgres` | `hosts` (or one `host`), `port`, `database`, `user`, `sslmode`. The two must not be the same database |
-| `services.webhooks.kvrocks` | `host`, `port`, `database`; optional `sentinels` and `sentinel_master` |
+| `services.webhooks.state_postgres` | Same fields as `source_postgres`. Configure only when `source_postgres` points to hot |
 | `services.webhooks.egress_proxy_url` | `http://<host>:<port>` of Smokescreen |
 | `services.webhooks.delivery_enabled` | Delivery gate. Default `false` |
 | `services.webhooks.migration` | How migrations connect; see below |
@@ -270,7 +282,7 @@ automation), never in the inventory or the repository:
 |---|---|
 | `webhooks_service_password` | Password of the runtime role of the service database |
 | `webhooks_source_password` | Password of the read-only source role |
-| `webhooks_kvrocks_password` | Kvrocks password |
+| `webhooks_state_password` | Password of the read-only state role, required with `state_postgres` |
 | `webhooks_encryption_key` | `openssl rand -base64 32`, generated once |
 | `webhooks_migration_dsn` | Only for `migration.mode: dsn` |
 
@@ -375,10 +387,10 @@ Alerts, all prefixed with `TonWebhooks`:
 | `DeliveryDisabled` | Every worker has delivery disabled for 5 minutes | The delivery gate |
 | `NoMaintenanceLeader` | A worker is enabled but none holds maintenance leadership for 2 minutes | Service database, worker loop |
 | `StateSampleFailed` | The queue snapshot fails or is stale for 2 minutes | Service pool, SQL duration |
-| `SourceUnavailable` | The source check fails or is stale for 2 minutes | Read-only PostgreSQL and Kvrocks |
+| `SourceUnavailable` | The source check fails or is stale for 2 minutes | History and state connections |
 | `SourceBlocked` | Active subscriptions wait for source data for 5 minutes while the head is healthy | Missing payloads, blocked reasons |
 | `SourceStalled` | The head does not move for 10 minutes | Indexer progress |
-| `KVBehind` | Kvrocks is more than 100 blocks behind PostgreSQL for 5 minutes | Indexer writes to Kvrocks |
+| `StateBehind` | State trails finalized history by more than 100 blocks for 5 minutes | State writer and PostgreSQL |
 | `UnleasedBacklog` | A ready subscription has waited for a worker longer than 120 seconds, for 5 minutes | Worker capacity, locks |
 | `DeliveryStalled` | A due batch has been overdue longer than 120 seconds, for 5 minutes | Worker, proxy, service database commits |
 | `RetentionRisk` | A subscription is within 1000 blocks of the oldest available source block for 5 minutes | Catch-up speed, paused subscriptions |
@@ -534,16 +546,17 @@ Docker with Compose v2 is required. From the repository root:
 docker compose -f ton-webhooks/integration/compose.yml build --pull
 docker compose -f ton-webhooks/integration/compose.yml up -d --no-build --wait
 docker run --rm --name ton-webhooks-tests --network ton-webhooks-integration_default \
-  -e WEBHOOKS_TEST_CONTAINER=1 -w /tests/ton-webhooks/integration \
+  -e WEBHOOKS_TEST_CONTAINER=1 -e WEBHOOKS_E2E_BIN=/usr/local/bin/ton-webhooks \
+  -w /tests/ton-webhooks/integration \
   --entrypoint /usr/local/bin/webhooks-integration.test ton-webhooks-test-tools:local \
   -test.count=1 -test.v
 docker compose -f ton-webhooks/integration/compose.yml down -v
 ```
 
-The stand starts the service and source PostgreSQL, two Kvrocks nodes, the
+The stand starts the service and source PostgreSQL databases, the
 API, a worker, a test receiver and Smokescreen. It publishes ports on
-localhost only: service PostgreSQL 18432, source PostgreSQL 18433, Kvrocks
-18666 and 18667, API 18480, worker health 18481, receiver 18482, admin 18483,
+localhost only: service PostgreSQL 18432, source PostgreSQL 18433,
+API 18480, worker health 18481, receiver 18482, admin 18483,
 metrics 18484 and 18485, Smokescreen 18475. All passwords and the key in the
 Compose file are public fixtures, and the proxy exceptions for private
 addresses exist only there.
@@ -576,19 +589,18 @@ python3 ton-webhooks/e2e/run.py --runtime "$(mktemp -d)" --mode isolated
 testnet wallet in `<runtime>/secrets.json`; the template is
 [e2e/secrets.example.json](e2e/secrets.example.json).
 
-Failover tests promote a PostgreSQL standby and fail over Kvrocks through
-Sentinel in a separate Compose project:
+The failover test promotes a PostgreSQL standby in a separate Compose project.
+Stop the local stand first to release the published ports.
 
 ```sh
 docker compose -p ton-webhooks-ha -f ton-webhooks/integration/compose.yml \
   -f ton-webhooks/integration/ha-compose.yml up -d --no-build --wait \
-  service-db source-db source-ha-replica kvrocks kvrocks-second \
-  kv-ha-primary kv-ha-replica sentinel-1 sentinel-2 sentinel-3
+  service-db source-db source-ha-replica
 ```
 
-Run the integration tests inside that project's network with
-`WEBHOOKS_TEST_CONTAINER=1 WEBHOOKS_TEST_HA=1`. The tests change the fixtures;
-recreate the project before running them again.
+Run the test inside that project's network with `WEBHOOKS_TEST_CONTAINER=1`,
+`WEBHOOKS_TEST_HA=1` and `-test.run ^TestHAPostgres`. Recreate the project
+before repeating the test to restore the original replication setup.
 
 ### Changing the API
 

@@ -10,7 +10,7 @@ import (
 )
 
 func TestJettonSelectionWithUnknownRouting(t *testing.T) {
-	f, c, reader, filter := fullJetton(t, "postgres")
+	f, c, reader, filter := fullJetton(t, "standalone")
 	f.exec(t, "delete from jetton_transfers")
 	f.exec(t, "update messages set source=null, bounced=null where direction='in' and tx_hash=$1::text::tonhash", string(c.Receiver.Hash))
 	start := jettonStart(c.Receiver.MC)
@@ -44,7 +44,7 @@ func TestJettonSelectionWithUnknownRouting(t *testing.T) {
 // wallet. The sender-controlled transfer destination must not pin that owner's
 // cursor after the block and ownership index are finalized.
 func TestJettonUnrecognizedReceiverCannotBlockOwner(t *testing.T) {
-	for _, mode := range []string{"postgres", "kvrocks"} {
+	for _, mode := range []string{"standalone", "hot"} {
 		t.Run(mode, func(t *testing.T) {
 			f, c, r, _ := fullJetton(t, mode)
 			f.deletePayload(t, "jetton_wallets", string(c.Receiver.Account))
@@ -60,13 +60,13 @@ func TestJettonUnrecognizedReceiverCannotBlockOwner(t *testing.T) {
 }
 
 func TestJettonColdSenderOnlyBlocksMatchingOwners(t *testing.T) {
-	for _, mode := range []string{"postgres", "kvrocks"} {
+	for _, mode := range []string{"standalone", "hot"} {
 		t.Run(mode, func(t *testing.T) {
 			f, c, r, _ := fullJetton(t, mode)
 			f.exec(t, "delete from messages where tx_hash=$1::text::tonhash", string(c.Sender.Hash))
 			f.exec(t, "delete from transactions where hash=$1::text::tonhash", string(c.Sender.Hash))
 			f.exec(t, "delete from jetton_transfers")
-			f.exec(t, "update _ton_hot_cold_split set seqno=$1", c.Receiver.MC)
+			f.exec(t, "delete from blocks where mc_block_seqno < $1", c.Receiver.MC)
 			f.exec(t, "update blocks set start_lt=$1", c.Incoming.CreatedLT+1)
 			for _, filter := range []source.JettonFilter{
 				{Accounts: []models.AccountAddress{fixtureAccount}},

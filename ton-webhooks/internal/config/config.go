@@ -18,9 +18,7 @@ import (
 type Config struct {
 	Role                                         string
 	Network                                      domain.Network
-	ServiceDSN, SourceDSN, KvrocksURL            string
-	KvrocksSentinels                             []string
-	KvrocksSentinelMaster                        string
+	ServiceDSN, SourceDSN, StateDSN              string
 	EncryptionKey                                [32]byte
 	EgressProxyURL                               string
 	DeliveryEnabled                              bool
@@ -64,6 +62,10 @@ func Load(role string, get func(string) string) (Config, error) {
 	if c.SourceDSN == "" {
 		return c, errors.New("WEBHOOKS_SOURCE_DSN is required")
 	}
+	c.StateDSN, err = secret(get, "WEBHOOKS_STATE_DSN")
+	if err != nil {
+		return c, err
+	}
 	key, err := secret(get, "WEBHOOKS_ENCRYPTION_KEY")
 	if err != nil {
 		return c, err
@@ -76,31 +78,6 @@ func Load(role string, get func(string) string) (Config, error) {
 	c.EgressProxyURL = get("WEBHOOKS_EGRESS_PROXY_URL")
 	if err := validateURL(c.EgressProxyURL, "http", "https"); err != nil {
 		return c, errors.New("WEBHOOKS_EGRESS_PROXY_URL must be an HTTP proxy URL")
-	}
-	c.KvrocksURL, err = secret(get, "WEBHOOKS_KVROCKS_URL")
-	if err != nil {
-		return c, err
-	}
-	if c.KvrocksURL != "" {
-		if err := validateURL(c.KvrocksURL, "redis", "rediss"); err != nil {
-			return c, errors.New("WEBHOOKS_KVROCKS_URL must identify one Redis-compatible node")
-		}
-	}
-	c.KvrocksSentinelMaster = get("WEBHOOKS_KVROCKS_SENTINEL_MASTER")
-	if raw := get("WEBHOOKS_KVROCKS_SENTINELS"); raw != "" {
-		for _, value := range strings.Split(raw, ",") {
-			addr := strings.TrimSpace(value)
-			host, port, err := net.SplitHostPort(addr)
-			n, portErr := strconv.Atoi(port)
-			if err != nil || host == "" || portErr != nil || n < 1 || n > 65535 {
-				return c, errors.New("WEBHOOKS_KVROCKS_SENTINELS must contain host:port addresses")
-			}
-			c.KvrocksSentinels = append(c.KvrocksSentinels, addr)
-		}
-	}
-	if (len(c.KvrocksSentinels) > 0) != (c.KvrocksSentinelMaster != "") ||
-		(len(c.KvrocksSentinels) > 0 && c.KvrocksURL == "") {
-		return c, errors.New("Kvrocks Sentinel requires its addresses, master name and data URL")
 	}
 	if raw := get("WEBHOOKS_DELIVERY_ENABLED"); raw != "" {
 		c.DeliveryEnabled, err = strconv.ParseBool(raw)
