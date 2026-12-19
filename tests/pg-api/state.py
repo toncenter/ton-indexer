@@ -186,35 +186,61 @@ def check_pagination(db, get):
     print("pagination OK", flush=True)
 
 
+def wait_for_balance(get, expected):
+    for _ in range(100):
+        balance = get("topAccountsByBalance")[0]["balance"]
+        if balance == str(expected):
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"expected balance {expected}, got {balance}")
+
+
 def check_replica(db, pg, state_pg):
-    # Shadow the watermark only on the candidate connection. This lets us
-    # test lag and writer changes without stopping WAL replay on a cluster.
+    # Simulate lag and writer changes without stopping WAL replay on a cluster.
     db.execute("CREATE SCHEMA candidate")
     db.execute("CREATE TABLE candidate._ton_state_watermark AS TABLE _ton_state_watermark WITH NO DATA")
+    db.execute("CREATE TABLE candidate.ton_db_version AS TABLE ton_db_version")
     db.execute("""CREATE VIEW candidate.latest_account_states AS
         SELECT account, balance + 1 AS balance, code_hash FROM public.latest_account_states""")
     db.execute("CREATE VIEW candidate.dns_entries AS SELECT * FROM public.dns_entries WHERE domain='mine.ton'")
     replica = (state_pg or pg) + " search_path=candidate,public"
     with api(pg, state_pg, extra_args=["-pg-state-replica", replica]) as get:
-        def check(selected):
-            assert get("topAccountsByBalance")[0]["balance"] == str(BIG + selected)
-            want = "mine.ton" if selected else "a.ton"
+        def check(on_replica):
+            wait_for_balance(get, BIG + on_replica)
+            want = "mine.ton" if on_replica else "a.ton"
             assert get("addressBook", address=ACCOUNT)[ACCOUNT]["domain"] == want
             assert get("jetton/transfers")["address_book"][ACCOUNT]["domain"] == want
 
         check(False)
         db.execute("INSERT INTO candidate._ton_state_watermark TABLE _ton_state_watermark")
         check(True)
+        db.execute("UPDATE candidate.ton_db_version SET role='hot'")
+        check(False)
+        db.execute("DROP TABLE candidate.ton_db_version")
+        check(True)
         db.execute("UPDATE _ton_state_watermark SET value=value+1")
         check(False)
         db.execute("UPDATE candidate._ton_state_watermark SET value=value+1")
         check(True)
+        # A blocked primary poll must expire without blocking the page or
+        # letting a previously valid replica keep serving reads.
+        with db.transaction():
+            db.execute("LOCK TABLE public._ton_state_watermark IN ACCESS EXCLUSIVE MODE")
+            check(False)
+        check(True)
         db.execute("UPDATE _ton_state_watermark SET writer_epoch=gen_random_uuid()")
         check(False)
+        db.execute("""UPDATE candidate._ton_state_watermark
+            SET writer_epoch=(SELECT writer_epoch FROM public._ton_state_watermark)""")
+        check(True)
+        db.execute("DELETE FROM public._ton_state_watermark")
+        check(False)
+        db.execute("INSERT INTO public._ton_state_watermark TABLE candidate._ton_state_watermark")
+        check(True)
     unavailable = f"port={db.info.port} dbname={db.info.dbname}_missing"
     with api(pg, state_pg, extra_args=["-pg-state-replica", unavailable]) as get:
         assert get("topAccountsByBalance")[0]["balance"] == str(BIG)
-    print("watermark, writer change and unavailable replica OK", flush=True)
+    print("watermark, poll timeout, recovery, writer change and unavailable replica OK", flush=True)
 
     port = os.getenv("STATE_REPLICA_PORT")
     if not port or not state_pg:
@@ -224,12 +250,7 @@ def check_replica(db, pg, state_pg):
         SELECT account, balance + 2 * pg_is_in_recovery()::int AS balance, code_hash FROM public.latest_account_states""")
     replica = f"port={int(port)} dbname={db.info.dbname} search_path=candidate,public"
     with api(pg, state_pg, extra_args=["-pg-state-replica", replica]) as get:
-        for _ in range(100):
-            if get("topAccountsByBalance")[0]["balance"] == str(BIG + 2):
-                break
-            time.sleep(0.05)
-        else:
-            raise AssertionError("no read from a physical state replica")
+        wait_for_balance(get, BIG + 2)
     print("physical state replica OK", flush=True)
 
 

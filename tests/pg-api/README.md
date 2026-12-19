@@ -26,12 +26,17 @@ state database. If its regular user lacks privileges, set `-pg-master` to
 a writable DSN for that same database.
 
 Optionally pass `-pg-state-replica "$REPLICA_PG"`, including in standalone.
-This can point at a load balancer. The API samples the primary state watermark
-and writer epoch once per state snapshot. It checks the candidate's version,
-role, epoch and watermark in the transaction that will serve the read.
-A missing watermark, older height, different epoch, failed connection or
-failed check sends the read to the primary. With no replica configured there
-is no watermark query. A lagging history database does not limit current state.
+This can point at a load balancer. Each API process polls the primary for the
+state watermark and writer epoch every 100 ms. Until the first sample, after a
+failed poll or if the sample reaches 200 ms of age, reads go to the primary.
+The extra interval lets an in-flight poll finish. Without a replica the API
+does not poll.
+
+The API checks the replica in the transaction that will serve the page.
+The schema version and role must match, the writer epoch must equal the latest
+sample and the watermark must be at least as high. If any check fails, the
+API reads from the primary. A change on the primary can go unnoticed until
+the next poll. A lagging history database does not limit current state.
 `walletStates` checks retained key publications against the main history's
 finalized height, even when hot has rotated the messages.
 
@@ -89,6 +94,7 @@ transactions. Its counters still describe the complete trace.
 key publications, DNS authors, NFT sales, marketplace names, token events,
 metadata flags and the task queue. It inserts and updates records between
 pages sorted by ascending ID. It simulates a stale replica and a change of
-writer using a separate schema, without pausing WAL replay. Set
+writer using a separate schema, without pausing WAL replay. It also blocks a
+primary poll and checks fallback and recovery with a single connection. Set
 `STATE_REPLICA_PORT` to also verify a read on a physical replica of the
 state cluster. Use the same host and credentials as the primary.
