@@ -120,6 +120,14 @@ td::Result<block::StdAddress> convert::to_std_address(td::Ref<vm::CellSlice> cs)
   }
 }
 
+td::Result<std::optional<block::StdAddress>> convert::to_optional_std_address(td::Ref<vm::CellSlice> cs) {
+  if (cs->size() == 2 && cs->prefetch_ulong(2) == 0) {
+    return std::nullopt;
+  }
+  TRY_RESULT(address, to_std_address(std::move(cs)));
+  return address;
+}
+
 std::string convert::to_raw_address(block::StdAddress address) {
   return std::to_string(address.workchain) + ":" + address.addr.to_hex();
 }

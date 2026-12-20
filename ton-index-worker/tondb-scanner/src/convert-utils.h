@@ -13,6 +13,8 @@ namespace convert {
   std::optional<std::string> to_raw_address(std::optional<block::StdAddress> address);
 
   td::Result<block::StdAddress> to_std_address(td::Ref<vm::CellSlice> cs);
+  // nullopt for addr_none
+  td::Result<std::optional<block::StdAddress>> to_optional_std_address(td::Ref<vm::CellSlice> cs);
 
   td::Result<std::optional<std::string>> to_bytes(td::Ref<vm::Cell> cell);
 }

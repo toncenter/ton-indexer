@@ -227,13 +227,13 @@ struct PreparedGetgemsSaleRow {
   block::StdAddress address;
   bool is_complete;
   std::uint32_t created_at;
-  block::StdAddress marketplace_address;
+  std::optional<block::StdAddress> marketplace_address;
   block::StdAddress nft_address;
   std::optional<block::StdAddress> nft_owner_address;
   td::RefInt256 full_price;
-  block::StdAddress marketplace_fee_address;
+  std::optional<block::StdAddress> marketplace_fee_address;
   td::RefInt256 marketplace_fee;
-  block::StdAddress royalty_address;
+  std::optional<block::StdAddress> royalty_address;
   td::RefInt256 royalty_amount;
   std::optional<std::uint32_t> sold_at;
   std::optional<std::uint64_t> sold_query_id;

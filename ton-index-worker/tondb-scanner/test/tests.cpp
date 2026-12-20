@@ -131,6 +131,39 @@ TEST(TonDbScanner, nft_identity_survives_metadata_errors) {
     }
 }
 
+TEST(TonDbScanner, fixed_price_sale_without_marketplace_and_royalty_addresses) {
+    vm::init_op_cp0();
+    auto config = test_smc_config(1700000000);
+    auto address = block::StdAddress(0, td::Bits256::zero());
+    auto empty = vm::CellBuilder().finalize();
+    // Marketplace: PUSHSLICE addr_none; NFT and owner; PUSHINT price;
+    // then fee and royalty: PUSHSLICE addr_none, PUSHINT amount.
+    auto push_sale = [&](vm::CellBuilder& body) {
+        body.store_long(0x8b02, 16);
+        for (int i = 0; i < 2; i++) {
+            body.store_long(0x89, 8).store_ref(test_address_cell(address));
+        }
+        body.store_long(0x75, 8).store_long(0x8b0271, 24).store_long(0x8b0272, 24);
+    };
+
+    vm::CellBuilder sale_body;
+    sale_body.store_long(0x82, 8).store_long(2, 5).store_long(0x46495850, 35).store_long(0x7071, 16);
+    push_sale(sale_body);
+    auto sale = GetGemsNftFixPriceSale::detect(address, test_method_dispatcher(72748, sale_body.finalize()), empty,
+                                               config).move_as_ok();
+    ASSERT_TRUE(!sale.marketplace_address && !sale.marketplace_fee_address && !sale.royalty_address);
+    ASSERT_TRUE(sale.nft_owner_address == address);
+
+    vm::CellBuilder sale_v4_body;
+    sale_v4_body.store_long(0x7071, 16);
+    push_sale(sale_v4_body);
+    sale_v4_body.store_long(0x70706d, 24);
+    auto sale_v4 = GetGemsNftFixPriceSaleV4::detect(address, test_method_dispatcher(122483, sale_v4_body.finalize()),
+                                                    empty, config).move_as_ok();
+    ASSERT_TRUE(!sale_v4.marketplace_address && !sale_v4.marketplace_fee_address && !sale_v4.royalty_address);
+    ASSERT_TRUE(sale_v4.nft_owner_address == address);
+}
+
 TEST(convert, to_raw_address) {
     auto address = vm::std_boc_deserialize(td::base64_decode(td::Slice("te6ccgEBAQEAJAAAQ4ARhy+Ifz/haSyza6FGBWNSde+ZjHy+uBieS1O4PxaPVnA=")).move_as_ok()).move_as_ok();
     auto raw_address_serialized = convert::to_raw_address(vm::load_cell_slice_ref(address));
