@@ -23,6 +23,9 @@ def state_data(db):
     db.execute("INSERT INTO contract_methods VALUES (%s,'{85143,78748}')", (CODE,))
     db.execute("""UPDATE latest_account_states SET account_status='active', balance=%s,
         code_hash=%s, data_boc=%s, last_trans_lt=104""", (BIG, CODE, DATA))
+    for n in (34, 33):
+        db.execute("""INSERT INTO latest_account_states(source_mc_seqno,account,hash,account_status,balance)
+            VALUES (104,%s,%s,'uninit',1)""", (addr(n), key(n)))
     db.execute("""INSERT INTO jetton_masters(source_mc_seqno,address,total_supply,mintable,
         admin_address,jetton_wallet_code_hash,last_transaction_lt,code_hash,data_hash)
         VALUES (104,%s,%s,true,%s,%s,104,%s,%s)""", (MASTER, BIG, ACCOUNT, CODE, CODE, CODE))
@@ -102,6 +105,11 @@ def check_state(get):
     short, = get("accountStates", address=ACCOUNT, include_boc=False)["accounts"]
     assert "data_boc" not in short and "code_boc" not in short
     assert get("topAccountsByBalance", limit=1) == [dict(account=ACCOUNT, balance=str(BIG))]
+    for offset, address in enumerate((addr(33), addr(34)), start=1):
+        assert get("topAccountsByBalance", limit=1, offset=offset) == [dict(account=address, balance="1")]
+    for path, field in (("accountStates", "accounts"), ("walletStates", "wallets")):
+        rows = get(path, address=[addr(34), addr(32), addr(33)])[field]
+        assert [row["address"] for row in rows] == [addr(33), addr(34)]
     wallets = get("jetton/wallets", owner_address=ACCOUNT, exclude_zero_balance=True)
     row, = wallets["jetton_wallets"]
     assert row["address"] == WALLET and row["balance"] == str(BIG) and "mintless_info" not in row
@@ -122,10 +130,11 @@ def check_state(get):
     assert not get("nft/items", owner_address=ACCOUNT)["nft_items"]
     assert get("nft/collections")["nft_collections"][0]["address"] == COLLECTION
     assert get("nft/sales", address=SALE)["nft_sales"][0]["nft_item"]["address"] == ITEM
-    book = get("addressBook", address=[ACCOUNT, addr(31), addr(32)])
+    book = get("addressBook", address=[ACCOUNT, addr(31), addr(32), addr(33)])
     assert book[ACCOUNT]["domain"] == "mine.ton"
     assert book[addr(31)]["domain"] == "other.ton"  # No account row in a partial snapshot.
     assert book[addr(32)]["domain"] is None and book[addr(32)]["interfaces"] == []
+    assert book[addr(33)]["interfaces"] is None
     records = get("dns/records", wallet=ACCOUNT)["records"]
     assert [r["self_assigned"] for r in records] == [False, False, False, True]
     auction = get("dns/activeAuctions", bidder=ACCOUNT, include_nft_items=True, limit=1)

@@ -308,7 +308,7 @@ func (fc *fedConns) enrichTraces(conn *pgxpool.Conn, traces []models.Trace, idxs
 		query := "select " + actionColumns + " from actions A where A.trace_mc_seqno_end <= " + rowdata.FinalizedMC +
 			" and " + filterByArray("A.trace_id", ids) + `
 			and A.type = ANY($1) and not (A.ancestor_type && $1::varchar[])
-			order by A.trace_id, A.start_lt, A.end_lt`
+			order by A.trace_id, A.start_lt, A.end_lt, A.action_id`
 		raw, err := queryRawActionsImpl(query, conn, settings, req.SupportedActionTypes)
 		if err != nil {
 			return false, err

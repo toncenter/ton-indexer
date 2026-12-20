@@ -350,6 +350,10 @@ def exercise(role, db, dsn, state):
         get("staking/nominatorPools/nominatorEvents", pool=POOL, start_utime=5, end_utime=1, status=422)
         check_complete(get)
         if role == "standalone":
+            db.execute("UPDATE actions SET end_lt=101 WHERE action_id=%s", (key(902),))
+            trace, = get("traces", trace_id=key(101), include_actions=True)["traces"]
+            assert [a["action_id"] for a in trace["actions"]] == [key(902), key(901)]
+            db.execute("UPDATE actions SET end_lt=103 WHERE action_id=%s", (key(902),))
             with api(dsn, max_trace_txs=1) as capped:
                 trace, = capped("traces", trace_id=key(101))["traces"]
                 assert trace["is_incomplete"] and "transactions" not in trace
@@ -372,6 +376,13 @@ def exercise(role, db, dsn, state):
             db.execute("UPDATE actions SET payload=decode('ff','hex') WHERE action_id=%s", (key(902),))
             empty = get("actions", **params)
             assert empty["actions"] == [] and empty["next_cursor"] == first["next_cursor"]
+            for shard in (-(2**62), 2**62):
+                db.execute("""INSERT INTO blocks SELECT (jsonb_populate_record(b,
+                    jsonb_build_object('workchain',0,'shard',%s::bigint))).*
+                    FROM blocks b WHERE workchain=-1 AND seqno=104""", (shard,))
+            expected = get("blocks", mc_seqno=104, sort="desc")["blocks"]
+            pages = [get("masterchainBlockShards", seqno=104, limit=1, offset=i)["blocks"][0] for i in range(3)]
+            assert pages == expected
         if hot:
             db.execute("ALTER TABLE unpublished RENAME TO _ton_hot_cold_split")
             db.execute("INSERT INTO _ton_hot_cold_split VALUES (1,102,102,%s)", (2**31 + 102,))

@@ -241,9 +241,9 @@ func (db *DbClient) QueryBlocks(
 	}
 	defer release()
 
-	// A federated listing must be ordered to merge hot+cold
+	// Use the same page order for a masterchain round in every layout.
 	effSort := sortOrder
-	if fc.federated && effSort == "" {
+	if effSort == "" && (fc.federated || req.McSeqno != nil) {
 		effSort = "desc"
 	}
 	parts := buildBlocksParts(req, effSort)

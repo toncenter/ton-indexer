@@ -360,7 +360,7 @@ func QueryAddressBookImpl(addr_list []models.AccountAddress, conn SQLQueryer, se
 			return book, nil
 		}
 	}
-	query := `SELECT a.account, las.code_hash, cm.methods, dns.domain
+	query := `SELECT a.account, las.account IS NOT NULL, las.code_hash, cm.methods, dns.domain
 		FROM unnest($1::tonaddr[]) AS a(account)
 		LEFT JOIN latest_account_states las ON las.account = a.account
 		LEFT JOIN contract_methods cm ON cm.code_hash = las.code_hash
@@ -385,18 +385,22 @@ func QueryAddressBookImpl(addr_list []models.AccountAddress, conn SQLQueryer, se
 	book := make(models.AddressBook, len(addr_list))
 	for rows.Next() {
 		var account models.AccountAddress
+		var known bool
 		var codeHash *models.HashType
 		var methods []uint32
 		var domain *string
-		if err := rows.Scan(&account, &codeHash, &methods, &domain); err != nil {
+		if err := rows.Scan(&account, &known, &codeHash, &methods, &domain); err != nil {
 			return nil, models.IndexError{Code: 500, Message: err.Error()}
 		}
 		friendly := models.GetAccountAddressFriendly(account, codeHash, settings.IsTestnet)
-		hash := ""
-		if codeHash != nil {
-			hash = codeHash.String()
+		// v1.3 returns null for an account without code and [] for an unknown address.
+		var interfaces []string
+		switch {
+		case codeHash != nil:
+			interfaces = detect.DetectInterface(codeHash.String(), methods)
+		case !known:
+			interfaces = []string{}
 		}
-		interfaces := detect.DetectInterface(hash, methods)
 		book[account] = models.AddressBookRow{UserFriendly: &friendly, Domain: domain, Interfaces: &interfaces}
 	}
 	if err := rows.Err(); err != nil {

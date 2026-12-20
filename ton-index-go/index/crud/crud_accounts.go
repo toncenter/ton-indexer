@@ -33,6 +33,9 @@ func buildAccountStatesQuery(req models.AccountRequest, walletOnly bool) string 
 	if len(filters) > 0 {
 		query += " WHERE " + strings.Join(filters, " AND ")
 	}
+	if len(req.AccountAddress) > 1 {
+		query += " ORDER BY A.account"
+	}
 	return query + " LIMIT 1000"
 }
 
@@ -204,7 +207,7 @@ func (db *DbClient) QueryTopAccountBalances(req models.TopAccountsByBalanceReque
 	if err != nil {
 		return nil, err
 	}
-	query := `select account, balance from latest_account_states order by balance desc` + limit_query
+	query := `select account, balance from latest_account_states order by balance desc, account` + limit_query
 
 	// read data
 	conn, releaseConn, err := db.stateSnapshot(settings)
