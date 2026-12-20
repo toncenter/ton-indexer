@@ -46,6 +46,25 @@ match. `dns/records` still lists all matches and adds `self_assigned`.
 An unknown writer does not count as a match. This option requires the
 external address cache to be disabled.
 
+## Streaming and emulation
+
+`ton-streaming-go` and `ton-emulate-go` use `-pg` for a single state source.
+Pass either the standalone primary or the separate state primary. Both
+services reject history-only databases and check schema 1.4 at startup.
+Omit `-pg` to run without enrichment. Redis still carries notifications,
+pending traces and emulation tasks.
+
+```sh
+build/ton-streaming-go/ton-streaming-go -redis "$STREAMING_REDIS_URL" -pg "$STATE_PG"
+build/ton-emulate-go/ton-emulate-go -redis "$EMULATOR_REDIS_URL" -pg "$STATE_PG"
+```
+
+Both support `-dns-self-assigned-only` and `-pg-state-replica` with the
+[checks above](#reading-current-state). A notification or emulation result
+reads the requested address book and metadata in one state snapshot.
+Emulation also includes metadata from detected interfaces for tokens that
+only exist in the emulated trace. PostgreSQL data takes precedence.
+
 ## Run the regressions
 
 Use a test server with PostgreSQL, pgton, Python 3, psycopg 3 and requests.
@@ -98,3 +117,19 @@ writer using a separate schema, without pausing WAL replay. It also blocks a
 primary poll and checks fallback and recovery with a single connection. Set
 `STATE_REPLICA_PORT` to also verify a read on a physical replica of the
 state cluster. Use the same host and credentials as the primary.
+
+`enrichment.py` additionally needs `redis-server` on PATH and the Python
+packages `redis`, `msgpack` and `websocket-client`. It starts a private
+loopback Redis, runs the three APIs, and uses fixed MessagePack fixtures
+for notifications and emulation replies. No TON node is required.
+Set `STREAMING_API` and `EMULATE_API` to override the binary paths.
+
+```sh
+cmake --build build --target ton-index-go ton-streaming-go ton-emulate-go
+python3 tests/pg-api/enrichment.py
+```
+
+The test covers pending transactions, actions and traces before and after
+finalization, WebSocket events, SSE replay and both emulation endpoints.
+It checks standalone and separate state, DNS filtering, optional fields,
+image URLs, emulated tokens and operation without PostgreSQL enrichment.

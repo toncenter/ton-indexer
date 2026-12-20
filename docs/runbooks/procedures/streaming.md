@@ -13,16 +13,15 @@ Streaming API состоит из `ton-trace-emulator` и `ton-streaming-go`, с
 ```text
 TON-нода + ton-trace-emulator → Redis → ton-streaming-go → SSE / WebSocket
                                           ↑
-                              Kvrocks работающего индексатора
+                              PostgreSQL 1.4 (state или standalone)
                                  (address book и metadata)
 ```
 
 Emulator запускается на машине синхронизированной TON-ноды. API можно вынести
-на отдельную машину. Для address book и metadata нужен работающий индексатор:
-развернуть его по [standard deployment runbook](../standard-deployment.md) и
-указать его Kvrocks в параметрах streaming API. Без enrichment достаточно
-TON-ноды, emulator, Redis и streaming API. Отдельный pending action classifier
-не требуется.
+на отдельную машину. Для address book и metadata укажите в `-pg` базу
+`state` или `standalone` работающего индексатора той же сети. Для работы
+без обогащения достаточно TON-ноды, emulator, Redis и streaming API.
+Отдельный pending action classifier не требуется.
 
 Ниже используется запуск через systemd. Все `<PLACEHOLDERS>` нужно заменить
 реальными значениями. Примеры предполагают TON DB в `/var/ton-work/db` и
@@ -143,8 +142,7 @@ pending/finalized. В таком режиме `/api/streaming/healthz` буде�
 ## 3. Подготовить Redis
 
 Использовать отдельный standalone Redis instance для streaming. Он хранит
-временные snapshots и передаёт уведомления между emulator и API. Kvrocks
-индексатора и Redis event-cache других сервисов не подходят для этой роли.
+временные snapshots и передаёт уведомления между emulator и API.
 
 **При каждом старте `ton-trace-emulator` выполняет `FLUSHDB` выбранной Redis DB.** В ней
 не должно быть данных других сервисов. На один streaming Redis instance
@@ -203,15 +201,17 @@ sudo install -d -m 0750 -o root -g ton-streaming /etc/ton-streaming
 ```dotenv
 REDIS_URI=redis://:<REDIS_PASSWORD>@<REDIS_PRIVATE_IP>:6379/0
 STREAMING_PORT=8085
-KVROCKS_ADDR=<KVROCKS_PRIVATE_IP>:6666
-KVROCKS_PASSWORD=<KVROCKS_PASSWORD>
+STATE_PG=postgresql://<READER>@<PG_HOST>:<PG_PORT>/<DB>
+PGPASSWORD=<PG_PASSWORD>
 TON_NETWORK_ARGS=
 ```
 
-`KVROCKS_ADDR` должен указывать на Kvrocks работающего индексатора той же
-сети. API читает из него address book и metadata; эти данные должны уже
-записываться индексатором. Разрешить API host доступ к TCP `6666`. Для запуска
-без enrichment убрать `-kvrocks` и `-kvrocks-password` из API unit ниже.
+Разрешите доступ к primary PostgreSQL с API host. Укажите роль пользователя
+с правами чтения. При старте API проверяет версию схемы и роль базы.
+Для чтения с реплики добавьте `-pg-state-replica` с её DSN по
+[правилам проверки watermark](../../../tests/pg-api/README.md#reading-current-state).
+Флаг `-dns-self-assigned-only` включает [проверку авторов DNS](dns-self-assigned.md).
+Для запуска без обогащения уберите `-pg` из unit и параметры PostgreSQL из env.
 
 В обоих env-файлах оставить `TON_NETWORK_ARGS=` для mainnet, а для testnet
 указать `TON_NETWORK_ARGS=--testnet`. Также использовать global config и DB
@@ -299,8 +299,7 @@ EnvironmentFile=/etc/ton-streaming/streaming.env
 ExecStart=/usr/local/bin/ton-streaming-go \
   -redis ${REDIS_URI} \
   -port ${STREAMING_PORT} \
-  -kvrocks ${KVROCKS_ADDR} \
-  -kvrocks-password ${KVROCKS_PASSWORD} \
+  -pg ${STATE_PG} \
   $TON_NETWORK_ARGS
 Restart=always
 RestartSec=5
@@ -427,7 +426,7 @@ units, выполнить `systemctl daemon-reload`. Запустить emulator
 | Нет pending events | Global config, `--addr`, доступность UDP port или источник `--redis-channel`. |
 | Нет confirmed events, healthcheck возвращает `503` | Поддержку DB events в ноде, одинаковый FIFO path, права и отсутствие второго читателя. |
 | Finalized block в healthcheck устарел | Синхронизацию TON-ноды, чтение DB и отставание emulator. |
-| Нет address book или metadata | Работу индексатора, его Kvrocks, сеть и флаги enrichment в подписке. |
+| Нет address book или metadata | Доступ к PostgreSQL, роль базы, наличие данных в state и флаги обогащения в подписке. |
 | WebSocket закрывается с `1013` / `slow consumer`, SSE обрывается | Скорость чтения клиента и proxy buffering. Уменьшить подписку; после reconnect запросить replay. |
 
 Emulator также сохраняет runtime statistics в

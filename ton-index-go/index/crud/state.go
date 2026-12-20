@@ -2,6 +2,7 @@ package crud
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -34,22 +35,34 @@ func (db *DbClient) enrichPage(addresses []models.AccountAddress, settings model
 	if len(addresses) == 0 || settings.NoAddressBook && settings.NoMetadata {
 		return models.AddressBook{}, models.Metadata{}, nil
 	}
-	if db == nil || db.StatePool == nil && db.Kvrocks == nil {
-		return nil, nil, models.IndexError{Code: 500, Message: "state backend is not configured"}
+	if db != nil && db.Kvrocks != nil {
+		return db.queryKvrocksEnrichment(uniqueAccountAddresses(addresses), settings)
 	}
-	addresses = uniqueAccountAddresses(addresses)
-	if len(addresses) == 0 {
+	return db.QueryEnrichment(addresses, addresses, settings)
+}
+
+// QueryEnrichment reads both sets from one snapshot. Jetton notifications
+// include the wallet in the address book but omit it from metadata.
+func (db *DbClient) QueryEnrichment(book, metadata []models.AccountAddress, settings models.RequestSettings) (models.AddressBook, models.Metadata, error) {
+	sameAddresses := slices.Equal(book, metadata)
+	book = uniqueAccountAddresses(book)
+	if sameAddresses {
+		metadata = book
+	} else {
+		metadata = uniqueAccountAddresses(metadata)
+	}
+	if (settings.NoAddressBook || len(book) == 0) && (settings.NoMetadata || len(metadata) == 0) {
 		return models.AddressBook{}, models.Metadata{}, nil
 	}
-	if db.Kvrocks != nil {
-		return db.queryKvrocksEnrichment(addresses, settings)
+	if db == nil || db.StatePool == nil {
+		return nil, nil, models.IndexError{Code: 500, Message: "state backend is not configured"}
 	}
 	tx, release, err := db.stateSnapshot(settings)
 	if err != nil {
 		return nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
 	defer release()
-	return enrichState(tx, addresses, settings)
+	return readEnrichment(tx, book, metadata, settings)
 }
 
 func uniqueAccountAddresses(addresses []models.AccountAddress) []models.AccountAddress {
@@ -65,16 +78,20 @@ func uniqueAccountAddresses(addresses []models.AccountAddress) []models.AccountA
 }
 
 func enrichState(conn SQLQueryer, addresses []models.AccountAddress, settings models.RequestSettings) (models.AddressBook, models.Metadata, error) {
+	return readEnrichment(conn, addresses, addresses, settings)
+}
+
+func readEnrichment(conn SQLQueryer, bookAddresses, metadataAddresses []models.AccountAddress, settings models.RequestSettings) (models.AddressBook, models.Metadata, error) {
 	book, metadata := models.AddressBook{}, models.Metadata{}
 	var err error
-	if len(addresses) > 0 && !settings.NoAddressBook {
-		book, err = QueryAddressBookImpl(addresses, conn, settings)
+	if len(bookAddresses) > 0 && !settings.NoAddressBook {
+		book, err = QueryAddressBookImpl(bookAddresses, conn, settings)
 		if err != nil {
 			return nil, nil, err
 		}
 	}
-	if len(addresses) > 0 && !settings.NoMetadata {
-		metadata, err = QueryMetadataImpl(addresses, conn, settings)
+	if len(metadataAddresses) > 0 && !settings.NoMetadata {
+		metadata, err = QueryMetadataImpl(metadataAddresses, conn, settings)
 	}
 	return book, metadata, err
 }

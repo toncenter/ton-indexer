@@ -1,39 +1,32 @@
 package crud
 
-import "github.com/toncenter/ton-indexer/ton-index-go/index/models"
+import (
+	"fmt"
 
-// EnrichmentReader provides the address information used to enrich streaming
-// and emulation responses without exposing the underlying storage backend.
+	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
+)
+
 type EnrichmentReader interface {
-	QueryAddressBookByAddresses([]models.AccountAddress, models.RequestSettings) (models.AddressBook, error)
-	QueryMetadataByAddresses([]models.AccountAddress, models.RequestSettings) (models.Metadata, error)
+	QueryEnrichment(book, metadata []models.AccountAddress, settings models.RequestSettings) (models.AddressBook, models.Metadata, error)
+	Close()
 }
 
-var _ EnrichmentReader = (*DbClient)(nil)
-var _ EnrichmentReader = (*KvrocksStore)(nil)
-
-// NewEnrichmentReader selects Kvrocks whenever it is configured. PostgreSQL is
-// used only when there is no Kvrocks store.
-func NewEnrichmentReader(pgDSN string, maxConns int, minConns int, kvrocks *KvrocksStore) (EnrichmentReader, error) {
-	if kvrocks != nil {
-		return kvrocks, nil
-	}
-	if pgDSN == "" {
+// Streaming and emulation read only state, including in split deployments.
+func NewEnrichmentReader(cfg DatabaseConfig) (EnrichmentReader, error) {
+	if cfg.PG == "" {
+		if cfg.StateReplica != "" {
+			return nil, fmt.Errorf("-pg-state-replica requires -pg")
+		}
 		return nil, nil
 	}
-	return NewDbClient(pgDSN, maxConns, minConns, nil)
-}
-
-func (s *KvrocksStore) QueryAddressBookByAddresses(
-	addrList []models.AccountAddress,
-	settings models.RequestSettings,
-) (models.AddressBook, error) {
-	return QueryAddressBookImplKvrocks(addrList, s, settings)
-}
-
-func (s *KvrocksStore) QueryMetadataByAddresses(
-	addrList []models.AccountAddress,
-	settings models.RequestSettings,
-) (models.Metadata, error) {
-	return QueryMetadataImplKvrocks(addrList, settings, s)
+	pool, role, err := cfg.open(cfg.PG, "standalone", "state")
+	if err != nil {
+		return nil, fmt.Errorf("-pg: %w", err)
+	}
+	db := &DbClient{StatePool: pool}
+	if err := db.configureStateReplica(cfg, role); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
 }

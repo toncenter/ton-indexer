@@ -6,7 +6,7 @@ import (
 )
 
 func TestNewEnrichmentReaderWithoutBackend(t *testing.T) {
-	reader, err := NewEnrichmentReader("", 1, 0, nil)
+	reader, err := NewEnrichmentReader(DatabaseConfig{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -15,14 +15,9 @@ func TestNewEnrichmentReaderWithoutBackend(t *testing.T) {
 	}
 }
 
-func TestNewEnrichmentReaderPrefersKvrocks(t *testing.T) {
-	store := &KvrocksStore{}
-	reader, err := NewEnrichmentReader("invalid PostgreSQL DSN", 1, 0, store)
-	if err != nil {
-		t.Fatalf("Kvrocks selection must not initialize PostgreSQL: %v", err)
-	}
-	if reader != store {
-		t.Fatalf("expected Kvrocks reader, got %T", reader)
+func TestEnrichmentReplicaRequiresPrimary(t *testing.T) {
+	if _, err := NewEnrichmentReader(DatabaseConfig{StateReplica: "replica"}); err == nil {
+		t.Fatal("expected error for replica without primary")
 	}
 }
 

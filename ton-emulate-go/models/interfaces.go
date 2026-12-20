@@ -44,8 +44,7 @@ func (g *GenericInterface) DecodeMsgpack(dec *msgpack.Decoder) error {
 		err = dec.Decode(&a)
 		g.Value = &a
 	default:
-		var a UnsupportedInterface
-		g.Value = &a
+		return dec.Skip()
 	}
 	return err
 }
@@ -58,31 +57,28 @@ type JettonWalletInterface struct {
 }
 
 type JettonMasterInterface struct {
-	Address              string             `msgpack:"address"`
-	TotalSupply          string             `msgpack:"total_supply"`
-	Mintable             bool               `msgpack:"mintable"`
-	AdminAddress         *string            `msgpack:"admin_address"`
-	JettonContent        *map[string]string `msgpack:"jetton_content"`
-	JettonWalletCodeHash string             `msgpack:"jetton_wallet_code_hash"`
+	Address              string            `msgpack:"address"`
+	TotalSupply          string            `msgpack:"total_supply"`
+	Mintable             bool              `msgpack:"mintable"`
+	AdminAddress         *string           `msgpack:"admin_address"`
+	JettonContent        map[string]string `msgpack:"jetton_content"`
+	JettonWalletCodeHash string            `msgpack:"jetton_wallet_code_hash"`
 }
 
 type NftItemInterface struct {
-	Address           string             `msgpack:"address"`
-	Init              bool               `msgpack:"init"`
-	Index             string             `msgpack:"index"`
-	CollectionAddress *string            `msgpack:"collection_address"`
-	OwnerAddress      *string            `msgpack:"owner_address"`
-	Content           *map[string]string `msgpack:"content"`
+	Address           string            `msgpack:"address"`
+	Init              bool              `msgpack:"init"`
+	Index             string            `msgpack:"index"`
+	CollectionAddress *string           `msgpack:"collection_address"`
+	OwnerAddress      *string           `msgpack:"owner_address"`
+	Content           map[string]string `msgpack:"content"`
 }
 
 type NftCollectionInterface struct {
-	Address           string             `msgpack:"address"`
-	NextItemIndex     string             `msgpack:"next_item_index"`
-	OwnerAddress      *string            `msgpack:"owner_address"`
-	CollectionContent *map[string]string `msgpack:"collection_content"`
-}
-
-type UnsupportedInterface struct {
+	Address           string            `msgpack:"address"`
+	NextItemIndex     string            `msgpack:"next_item_index"`
+	OwnerAddress      *string           `msgpack:"owner_address"`
+	CollectionContent map[string]string `msgpack:"collection_content"`
 }
 
 type AddressInterfaces struct {
@@ -168,11 +164,11 @@ func appendRawInterfacesDataToMetadata(addr indexModels.AccountAddress, interfac
 	for _, iface := range addrInterfaces.Interfaces {
 		switch val := iface.Value.(type) {
 		case *JettonMasterInterface:
-			addressMetadata.TokenInfo = append(addressMetadata.TokenInfo, convertTokenDataToTokenInfo("jetton_masters", *val.JettonContent))
+			addressMetadata.TokenInfo = append(addressMetadata.TokenInfo, convertTokenDataToTokenInfo("jetton_masters", val.JettonContent))
 		case *NftItemInterface:
-			addressMetadata.TokenInfo = append(addressMetadata.TokenInfo, convertTokenDataToTokenInfo("nft_items", *val.Content))
+			addressMetadata.TokenInfo = append(addressMetadata.TokenInfo, convertTokenDataToTokenInfo("nft_items", val.Content))
 		case *NftCollectionInterface:
-			addressMetadata.TokenInfo = append(addressMetadata.TokenInfo, convertTokenDataToTokenInfo("nft_collections", *val.CollectionContent))
+			addressMetadata.TokenInfo = append(addressMetadata.TokenInfo, convertTokenDataToTokenInfo("nft_collections", val.CollectionContent))
 		}
 	}
 	if len(addressMetadata.TokenInfo) > 0 {

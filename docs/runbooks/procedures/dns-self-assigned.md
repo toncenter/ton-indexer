@@ -57,4 +57,7 @@ FROM dns_wallet_writers GROUP BY write_op;
 ```
 
 После публикации снимка [live-воркер](live-indexing.md) обновляет
-авторов начиная с `S + 1`. Пока API читает эти данные из Kvrocks.
+авторов начиная с `S + 1`. Все три API читают авторов из PostgreSQL.
+Для `ton-streaming-go` и `ton-emulate-go` укажите в `-pg` базу `state` или
+`standalone`. Для `ton-index-go` используйте `-pg-state` при отдельной базе
+state или `-pg` для `standalone`.

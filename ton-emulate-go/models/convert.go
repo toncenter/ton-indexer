@@ -143,29 +143,23 @@ func TransformToAPIResponse(hset map[string]string, enrichmentReader crud.Enrich
 			return nil, fmt.Errorf("address book and metadata are not available")
 		}
 
-		settings := indexModels.RequestSettings{
+		addresses := slices.Collect(maps.Keys(addr_map))
+		bookVal, metadataVal, err := enrichmentReader.QueryEnrichment(addresses, addresses, indexModels.RequestSettings{
 			Timeout:             3 * time.Second,
 			IsTestnet:           isTestnet,
 			DnsSelfAssignedOnly: dnsSelfAssignedOnly,
+			NoAddressBook:       !includeAddressBook,
+			NoMetadata:          !includeMetadata,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("failed to enrich trace: %w", err)
 		}
-		addr_list := slices.Collect(maps.Keys(addr_map))
-
 		if includeAddressBook {
-			bookVal, err := enrichmentReader.QueryAddressBookByAddresses(addr_list, settings)
-			if err != nil {
-				return nil, fmt.Errorf("failed to query address book: %w", err)
-			}
 			book = &bookVal
 		}
-
 		if includeMetadata {
-			metadataVal, err := enrichmentReader.QueryMetadataByAddresses(addr_list, settings)
-			if err != nil {
-				return nil, fmt.Errorf("failed to query metadata: %w", err)
-			}
-
 			// append raw interfaces data to metadata (e.g. token is being deployed in emulated trace)
-			for _, addr := range addr_list {
+			for _, addr := range addresses {
 				interfacesMsgPacked, hasInterfaces := hset[addr.String()]
 				if !hasInterfaces {
 					continue

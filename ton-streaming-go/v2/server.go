@@ -603,40 +603,32 @@ func (manager *ClientManager) Run() {
 ////////////////////////////////////////////////////////////////////////////////
 
 func fetchAddressBookAndMetadata(_ context.Context, addrBookAddresses []indexModels.AccountAddress, metadataAddresses []indexModels.AccountAddress, includeAddressBook bool, includeMetadata bool) (*indexModels.AddressBook, *indexModels.Metadata) {
-	var addressBook *indexModels.AddressBook
-	var metadata *indexModels.Metadata
-
-	if config.EnrichmentReader == nil {
+	if config.EnrichmentReader == nil || !includeAddressBook && !includeMetadata {
 		return nil, nil
 	}
 
-	settings := indexModels.RequestSettings{
+	book, meta, err := config.EnrichmentReader.QueryEnrichment(addrBookAddresses, metadataAddresses, indexModels.RequestSettings{
 		Timeout:             3 * time.Second,
 		IsTestnet:           config.Testnet,
 		DnsSelfAssignedOnly: config.DnsSelfAssignedOnly,
+		NoAddressBook:       !includeAddressBook,
+		NoMetadata:          !includeMetadata,
+	})
+	if err != nil {
+		log.Printf("[v2] Error enriching notification: %v", err)
 	}
 
-	if includeAddressBook {
-		book, err := config.EnrichmentReader.QueryAddressBookByAddresses(addrBookAddresses, settings)
-		if err != nil {
-			log.Printf("[v2] Error querying address book: %v", err)
-		} else {
-			addressBook = &book
+	var addressBook *indexModels.AddressBook
+	var metadata *indexModels.Metadata
+	if includeAddressBook && book != nil {
+		addressBook = &book
+	}
+	if includeMetadata && meta != nil {
+		if config.ImgProxyBaseURL != "" {
+			crud.SubstituteImgproxyBaseUrl(&meta, config.ImgProxyBaseURL)
 		}
+		metadata = &meta
 	}
-
-	if includeMetadata {
-		meta, err := config.EnrichmentReader.QueryMetadataByAddresses(metadataAddresses, settings)
-		if err != nil {
-			log.Printf("[v2] Error querying metadata: %v", err)
-		} else {
-			if config.ImgProxyBaseURL != "" {
-				crud.SubstituteImgproxyBaseUrl(&meta, config.ImgProxyBaseURL)
-			}
-			metadata = &meta
-		}
-	}
-
 	return addressBook, metadata
 }
 

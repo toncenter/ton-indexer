@@ -71,18 +71,6 @@ func makePool(dsn string, maxconns int, minconns int) (*pgxpool.Pool, error) {
 	return pgxpool.NewWithConfig(context.Background(), config)
 }
 
-func NewDbClient(dsn string, maxconns int, minconns int, kvrocks *KvrocksStore) (*DbClient, error) {
-	pool, err := makePool(dsn, maxconns, minconns)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create connection pool: %v", err)
-	}
-	if err = pool.Ping(context.Background()); err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("failed to ping database: %v", err)
-	}
-	return &DbClient{Pool: pool, StatePool: pool, Kvrocks: kvrocks}, nil
-}
-
 type DatabaseConfig struct {
 	PG, Hot, State, StateReplica string
 	MaxConns, MinConns           int
@@ -131,17 +119,9 @@ func NewAPIClient(cfg DatabaseConfig, kvrocks *KvrocksStore) (*DbClient, error) 
 			return nil, fmt.Errorf("-pg-state: %w", err)
 		}
 	}
-	if cfg.StateReplica != "" {
-		if kvrocks != nil {
-			db.Close()
-			return nil, fmt.Errorf("-pg-state-replica cannot be combined with Kvrocks")
-		}
-		replica, err := makePool(cfg.StateReplica, cfg.MaxConns, 0)
-		if err != nil {
-			db.Close()
-			return nil, fmt.Errorf("-pg-state-replica: %w", err)
-		}
-		db.stateReplica = newStateReplica(db.StatePool, replica, role)
+	if err := db.configureStateReplica(cfg, role); err != nil {
+		db.Close()
+		return nil, err
 	}
 	if cfg.Hot != "" {
 		db.HotPool, _, err = cfg.open(cfg.Hot, "hot")
@@ -152,6 +132,21 @@ func NewAPIClient(cfg DatabaseConfig, kvrocks *KvrocksStore) (*DbClient, error) 
 		db.Split = newSplitProvider(db.HotPool, cfg.SplitTTL)
 	}
 	return db, nil
+}
+
+func (db *DbClient) configureStateReplica(cfg DatabaseConfig, role string) error {
+	if cfg.StateReplica == "" {
+		return nil
+	}
+	if db.Kvrocks != nil {
+		return fmt.Errorf("-pg-state-replica cannot be combined with Kvrocks")
+	}
+	replica, err := makePool(cfg.StateReplica, cfg.MaxConns, 0)
+	if err != nil {
+		return fmt.Errorf("-pg-state-replica: %w", err)
+	}
+	db.stateReplica = newStateReplica(db.StatePool, replica, role)
+	return nil
 }
 
 func (db *DbClient) Close() {

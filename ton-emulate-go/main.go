@@ -9,6 +9,7 @@ import (
 	"log"
 	"math/rand"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/toncenter/ton-indexer/ton-index-go/index/crud"
@@ -154,21 +155,13 @@ func (req TonConnectEmulateRequest) Validate() error {
 var (
 	redisAddr           = flag.String("redis", "localhost:6379", "Redis server dsn")
 	emulatorQueueName   = flag.String("emulator-queue", "emulatorqueue", "Redis queue name")
-	pg                  = flag.String("pg", "", "PostgreSQL connection string")
-	kvrocksAddr         = flag.String("kvrocks", "", "Kvrocks address or Redis URL for enrichment reads")
-	kvrocksSentinels    = flag.String("kvrocks-sentinels", "", "Comma-separated Kvrocks Sentinel addresses")
-	kvrocksMaster       = flag.String("kvrocks-sentinel-master", "", "Kvrocks Sentinel master name")
-	kvrocksUser         = flag.String("kvrocks-user", "", "Kvrocks username")
-	kvrocksPassword     = flag.String("kvrocks-password", "", "Kvrocks password")
-	kvrocksDB           = flag.Int("kvrocks-db", 0, "Kvrocks database number")
-	kvrocksReplicas     = flag.Bool("kvrocks-replica-reads", false, "Read from Kvrocks replicas discovered via Sentinel")
-	kvrocksStaleness    = flag.Int64("kvrocks-staleness-blocks", 5, "Max watermark lag in masterchain blocks for a Kvrocks replica to serve reads")
-	kvrocksRefreshMS    = flag.Int64("kvrocks-replica-refresh-ms", 300, "Kvrocks replica discovery and freshness poll interval in milliseconds")
+	pg                  = flag.String("pg", "", "PostgreSQL state or standalone DSN for address book and metadata")
+	pgStateReplica      = flag.String("pg-state-replica", "", "Optional replica DSN, checked against the primary state watermark")
 	imgProxyBaseUrl     = flag.String("imgproxy-baseurl", "", "Image proxy base URL")
 	serverPort          = flag.Int("port", 8080, "Server port")
 	prefork             = flag.Bool("prefork", false, "Use prefork")
 	testnet             = flag.Bool("testnet", false, "Use testnet")
-	dnsSelfAssignedOnly = flag.Bool("dns-self-assigned-only", false, "Show only self-assigned DNS domains in the address book (Kvrocks only)")
+	dnsSelfAssignedOnly = flag.Bool("dns-self-assigned-only", false, "Show only self-assigned DNS domains in the address book")
 )
 
 var enrichmentReader crud.EnrichmentReader
@@ -400,51 +393,31 @@ func ExtractHeader(ctx *fiber.Ctx, header string) (string, bool) {
 
 func main() {
 	flag.Parse()
-	if *dnsSelfAssignedOnly && *kvrocksAddr == "" && *kvrocksSentinels == "" {
-		log.Fatal("-dns-self-assigned-only requires -kvrocks or -kvrocks-sentinels")
+	if *dnsSelfAssignedOnly && *pg == "" {
+		log.Fatal("-dns-self-assigned-only requires -pg")
 	}
-
-	redisClient = redis.NewClient(&redis.Options{
-		Addr: *redisAddr,
-	})
-	defer redisClient.Close()
 
 	var err error
-	var kvrocksStore *crud.KvrocksStore
-	if *kvrocksAddr != "" || *kvrocksSentinels != "" {
-		kvrocksStore, err = crud.NewKvrocksStore(crud.KvrocksConfig{
-			Addr:               *kvrocksAddr,
-			SentinelAddrs:      crud.ParseKvrocksSentinelAddrs(*kvrocksSentinels),
-			SentinelMasterName: *kvrocksMaster,
-			Username:           *kvrocksUser,
-			Password:           *kvrocksPassword,
-			DB:                 *kvrocksDB,
-			ReplicaReads:       *kvrocksReplicas,
-			StalenessBlocks:    *kvrocksStaleness,
-			ReplicaRefresh:     time.Duration(*kvrocksRefreshMS) * time.Millisecond,
-		})
+	options := &redis.Options{Addr: *redisAddr}
+	if strings.Contains(*redisAddr, "://") {
+		options, err = redis.ParseURL(*redisAddr)
 		if err != nil {
-			log.Fatal("Failed to connect to Kvrocks: ", err)
+			log.Fatal("Invalid Redis URL")
 		}
-		defer kvrocksStore.Close()
-		log.Print("Kvrocks enrichment reads enabled")
 	}
+	redisClient = redis.NewClient(options)
+	defer redisClient.Close()
 
-	if kvrocksStore == nil && *pg != "" {
-		log.Print("PostgreSQL connection string: ", *pg)
-	}
-	enrichmentReader, err = crud.NewEnrichmentReader(*pg, 100, 0, kvrocksStore)
+	enrichmentReader, err = crud.NewEnrichmentReader(crud.DatabaseConfig{
+		PG: *pg, StateReplica: *pgStateReplica, MaxConns: 100,
+	})
 	if err != nil {
-		log.Print("failed to connect to PostgreSQL: ", err)
-		log.Print("AddressBook and Metadata will not be available")
-		enrichmentReader = nil
-	} else if kvrocksStore != nil {
-		log.Print("Using Kvrocks for AddressBook and Metadata")
-	} else if *pg != "" {
-		log.Print("Using PostgreSQL for AddressBook and Metadata")
+		log.Fatalf("Failed to configure PostgreSQL enrichment: %v", err)
+	}
+	if enrichmentReader != nil {
+		defer enrichmentReader.Close()
 	} else {
-		log.Print("Neither Kvrocks nor PostgreSQL enrichment backend is configured")
-		log.Print("AddressBook and Metadata will not be available")
+		log.Print("Address book and metadata are disabled")
 	}
 
 	config := fiber.Config{
