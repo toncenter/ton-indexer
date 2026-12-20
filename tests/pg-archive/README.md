@@ -16,7 +16,7 @@ pg=build/ton-index-worker/ton-index-postgres/ton-index-postgres
 The interval is inclusive. The worker prepares partitions covering this
 interval before scheduling inserts. Use the same `--pg-partition-size-mc-seqnos`
 for all workers. Live partition management, retention and progress advancement
-are disabled. The bounded writer uses COPY and requires no Kvrocks connection.
+are disabled. The bounded writer uses COPY for history only.
 Add `--enable-classifier` to compute actions during import.
 
 Parallel workers must use disjoint ranges. Preserve the trace prewarm window
@@ -83,7 +83,8 @@ A standby waits for the previous lease to expire. Keep its work directory separa
 ## Compare with v1.3
 
 Use the same Linux host requirements as [reference capture](../pg-reference/README.md).
-Build the worker and migrator. Restore the v1.3 dump into a separate database.
+Build the worker, migrator and v1.4 worker image (`docker compose build index-worker`).
+Set `IMAGE` if the local tag differs. Restore the v1.3 dump into a separate database.
 The example uses the mainnet reference interval. For testnet set `TESTNET=1`.
 Supply the password via `PGPASSWORD`. Each run requires a **new** scratch
 database name and retains that database and the logs in `OUT` for inspection.

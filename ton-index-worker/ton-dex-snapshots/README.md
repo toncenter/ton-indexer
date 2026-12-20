@@ -74,7 +74,7 @@ B and S are masterchain block seqnos.
    - `-t` and `--parallel` set the reading threads.
    - Overlap with the live indexer is safe. Rows of the same pool and block collapse.
    - Every `--progress-sec` seconds (default 10), it logs listed accounts read, then blocks done, chain time reached, speed, and an ETA.
-   - It writes no Postgres or kvrocks data. It exits non-zero if any blocks were dropped.
+   - It writes no PostgreSQL data. It exits non-zero if any blocks were dropped.
 
 ### Pool list
 
@@ -83,9 +83,9 @@ B and S are masterchain block seqnos.
 Collect today's pools from these sources:
 
 - **DeDust v1**: take the `address` fields of `https://api.dedust.io/v2/pools` (user-friendly form) and convert them to raw.
-- **kvrocks code-hash index**: read `ton-index:v1:idx:latest_account_states:code_hash:<base64 code hash>:by_account`, a sorted set of raw addresses. The hashes below and in `DexConstants.cpp` are hex; convert them to base64 for the key.
+- **PostgreSQL**: in the standalone or state database, run `SELECT account FROM latest_account_states WHERE code_hash = '<base64 hash>'` for each pool code hash. Convert the hex constants in `DexConstants.cpp` to base64.
   - **STON.fi v1/v2**: use `stonfi_v1_pool_code_hashes` and `stonfi_v2_pool_code_hashes` from `DexConstants.cpp`.
-  - **DeDust v2**: pool code is a library reference cell. Index keys use the hashes of those cells, not the library hashes:
+  - **DeDust v2**: pool code is a library reference cell. The query uses the hashes of those cells, not the library hashes:
     - `3997A5C1EE8923E93CF3A6A98EA3EF9482C64DD8AEA2BA8365689E14D99C760D` (CPMM v2.0)
     - `5851780D2386E989B9AB956DA7CEC5C69A667B9E525F628DCBA5EB02C1EE0367` (CPMM v2.1)
   - **DeDust v1**: the index also covers DeDust v1 (`dedust_v1_pool_code_hashes`).

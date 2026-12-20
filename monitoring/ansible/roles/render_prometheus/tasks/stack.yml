@@ -3,7 +3,6 @@
   ansible.builtin.assert:
     that:
       - prometheus_render_postgresql_hosts | length > 0
-      - prometheus_render_kvrocks_hosts | length > 0
       - prometheus_render_sql_exporter_port | int > 0
       - prometheus_render_sql_exporter_port | int < 65536
 
@@ -45,18 +44,6 @@
   ansible.builtin.template:
     src: postgres_exporters.json.j2
     dest: "{{ prometheus_render_output_dir }}/file_sd/postgres_exporters.json"
-    mode: "0644"
-
-- name: Render {{ prometheus_render_stack_name }} kvrocks_exporter file-SD targets
-  ansible.builtin.template:
-    src: kvrocks_exporters.json.j2
-    dest: "{{ prometheus_render_output_dir }}/file_sd/kvrocks_exporters.json"
-    mode: "0644"
-
-- name: Render {{ prometheus_render_stack_name }} Sentinel exporter file-SD targets
-  ansible.builtin.template:
-    src: sentinel_exporters.json.j2
-    dest: "{{ prometheus_render_output_dir }}/file_sd/sentinel_exporters.json"
     mode: "0644"
 
 - name: Render {{ prometheus_render_stack_name }} SQL exporter file-SD target

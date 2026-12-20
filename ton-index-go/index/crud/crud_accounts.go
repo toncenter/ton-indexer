@@ -1,7 +1,6 @@
 package crud
 
 import (
-	"context"
 	"log"
 	"strings"
 
@@ -89,26 +88,6 @@ func (db *DbClient) queryAccountStates(
 	settings models.RequestSettings,
 	walletOnly bool,
 ) ([]models.AccountStateFull, models.AddressBook, models.Metadata, error) {
-	if db.Kvrocks != nil {
-		ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
-		defer cancel_ctx()
-		res, err := db.Kvrocks.QueryAccountStates(ctx, account_req, settings)
-		if err != nil {
-			return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-		addr_list := []models.AccountAddress{}
-		for _, t := range res {
-			if t.AccountAddress != nil {
-				addr_list = append(addr_list, *t.AccountAddress)
-			}
-		}
-		book, metadata, err := db.queryKvrocksEnrichment(addr_list, settings)
-		if err != nil {
-			return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-		return res, book, metadata, nil
-	}
-
 	query := buildAccountStatesQuery(account_req, walletOnly)
 	if settings.DebugRequest {
 		log.Println("Debug query:", query)
@@ -192,16 +171,6 @@ func (db *DbClient) FillPQKeysPublished(wallets []models.WalletState, settings m
 }
 
 func (db *DbClient) QueryTopAccountBalances(req models.TopAccountsByBalanceRequest, settings models.RequestSettings) ([]models.AccountBalance, error) {
-	if db.Kvrocks != nil {
-		ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
-		defer cancel_ctx()
-		res, err := db.Kvrocks.QueryTopAccountBalances(ctx, req, settings)
-		if err != nil {
-			return nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-		return res, nil
-	}
-
 	lim_req := req.GetLimitParams()
 	limit_query, err := limitQuery(lim_req, settings)
 	if err != nil {

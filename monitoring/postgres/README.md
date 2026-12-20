@@ -1,7 +1,7 @@
 # PostgreSQL monitoring role
 
-Create the monitoring role manually on the writable primary of both
-PostgreSQL clusters: hot and cold. Physical Patroni replication carries the
+Create the monitoring role manually on the writable primary of each
+PostgreSQL cluster. Physical Patroni replication carries the
 role and grants to the replicas.
 
 Connect as a PostgreSQL administrator through a direct primary address or a
@@ -41,26 +41,29 @@ GRANT CONNECT ON DATABASE <indexer_database> TO prometheus_monitor;
 
 GRANT USAGE ON SCHEMA public TO prometheus_monitor;
 
--- Required in both hot and cold.
+GRANT SELECT ON TABLE public.ton_db_version TO prometheus_monitor;
+
+-- History roles (standalone, hot and cold).
 GRANT SELECT ON TABLE
     public.blocks,
     public._ton_indexer_progress,
+    public._ton_indexer_leader,
     public._classifier_tasks,
     public._classifier_failed_traces
 TO prometheus_monitor;
 ```
 
-Run this additional block only in hot:
+Select the additional grants that apply to this database.
 
 ```sql
-GRANT SELECT ON TABLE
-    public._ton_indexer_leader,
-    public._ton_hot_cold_split
-TO prometheus_monitor;
+-- Hot only
+GRANT SELECT ON TABLE public._ton_hot_cold_split TO prometheus_monitor;
+
+-- State and standalone
+GRANT SELECT ON TABLE public._ton_state_watermark TO prometheus_monitor;
 ```
 
-The cold collector intentionally does not require the hot-only tables. Run
-applicable grants after migrations if a listed table does not exist yet.
+Skip all history grants for the separate state database. Run these grants after schema creation.
 Neither `SUPERUSER`, `pg_read_all_data`, nor the `REPLICATION` attribute is
 required.
 

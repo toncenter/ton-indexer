@@ -14,9 +14,20 @@ each query determines the key for message bodies. The API reads finalized
 history up to that database's `_ton_indexer_progress.finalized_mc_seqno`.
 State used for address books and metadata may already be newer.
 
+## Standalone Compose smoke test
+
+Build the default images with `docker compose build` after configuring the
+[quick start](../../docs/runbooks/docker-compose.md). With Compose 2.24.4+
+run `python3 tests/pg-api/compose.py FIRST_MC --db /var/ton-work/db` on the
+node host. Add `--testnet` when appropriate. Choose a range with active
+accounts and at least a few dozen available blocks. The test uses its own
+project, password and volumes, exposes the API on a random loopback port,
+checks SQL against the API before and after a worker restart, then removes
+the test project and its volumes.
+
 ## Reading current state
 
-Without Kvrocks flags the API reads current accounts, tokens, sales, DNS,
+The API reads current accounts, tokens, sales, DNS,
 multisig, vesting, nominator pools, address books and metadata from PostgreSQL.
 Use the state primary for `-pg-state` or the standalone primary for `-pg`.
 The API reads a page and its state enrichment in a read-only repeatable read

@@ -1,10 +1,9 @@
-// Package rowdata shares primitive SQL scans and immutable payload decoding.
+// Package rowdata shares primitive SQL scans.
 // It has no enrichment, routing or native ton-marker dependency.
 package rowdata
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -111,85 +110,4 @@ func QueryMessages(ctx context.Context, conn SQLQueryer, query string, args ...a
 	}
 
 	return msgs, nil
-}
-
-func DecodeMessageContents(payloads map[string]string) (map[models.HashType]*models.MessageContent, error) {
-	res := make(map[models.HashType]*models.MessageContent, len(payloads))
-	for id, payload := range payloads {
-		var row struct {
-			Hash models.HashType   `json:"hash"`
-			Body *models.BytesType `json:"body"`
-		}
-		if err := json.Unmarshal([]byte(payload), &row); err != nil {
-			return nil, fmt.Errorf("decode message_contents %s: %w", id, err)
-		}
-		hash := row.Hash
-		res[hash] = &models.MessageContent{Hash: &hash, Body: row.Body}
-	}
-	return res, nil
-}
-
-func DecodeAccountStates(payloads map[string]string) (map[models.HashType]*models.AccountState, error) {
-	res := make(map[models.HashType]*models.AccountState, len(payloads))
-	for id, payload := range payloads {
-		var row struct {
-			Hash                   models.HashType        `json:"hash"`
-			Account                *models.AccountAddress `json:"account"`
-			Balance                *string                `json:"balance"`
-			BalanceExtraCurrencies map[string]string      `json:"balance_extra_currencies"`
-			AccountStatus          *string                `json:"account_status"`
-			FrozenHash             *models.HashType       `json:"frozen_hash"`
-			DataHash               *models.HashType       `json:"data_hash"`
-			CodeHash               *models.HashType       `json:"code_hash"`
-		}
-		if err := json.Unmarshal([]byte(payload), &row); err != nil {
-			return nil, fmt.Errorf("decode account_states %s: %w", id, err)
-		}
-		res[row.Hash] = &models.AccountState{
-			Hash:                   row.Hash,
-			Account:                row.Account,
-			Balance:                row.Balance,
-			BalanceExtraCurrencies: row.BalanceExtraCurrencies,
-			AccountStatus:          row.AccountStatus,
-			FrozenHash:             row.FrozenHash,
-			DataHash:               row.DataHash,
-			CodeHash:               row.CodeHash,
-		}
-	}
-	return res, nil
-}
-
-func DecodeJettonWallet(id string, payload string) (models.JettonWallet, error) {
-	var row struct {
-		Address           models.AccountAddress `json:"address"`
-		Balance           string                `json:"balance"`
-		Owner             models.AccountAddress `json:"owner"`
-		Jetton            models.AccountAddress `json:"jetton"`
-		LastTransactionLt int64                 `json:"last_transaction_lt,string"`
-		CodeHash          *models.HashType      `json:"code_hash"`
-		DataHash          *models.HashType      `json:"data_hash"`
-	}
-	if err := json.Unmarshal([]byte(payload), &row); err != nil {
-		return models.JettonWallet{}, fmt.Errorf("decode jetton_wallets %s: %w", id, err)
-	}
-	res := models.JettonWallet{
-		Address:           row.Address,
-		Balance:           row.Balance,
-		Owner:             row.Owner,
-		Jetton:            row.Jetton,
-		LastTransactionLt: row.LastTransactionLt,
-		CodeHash:          row.CodeHash,
-		DataHash:          row.DataHash,
-	}
-	return res, nil
-}
-
-func PayloadDestroyed(id string, table string, payload string) (bool, error) {
-	var row struct {
-		Destroyed bool `json:"destroyed"`
-	}
-	if err := json.Unmarshal([]byte(payload), &row); err != nil {
-		return false, fmt.Errorf("decode %s %s destroyed flag: %w", table, id, err)
-	}
-	return row.Destroyed, nil
 }

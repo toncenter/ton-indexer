@@ -1,0 +1,22 @@
+collector_name: ton_split
+min_interval: 15s
+
+metrics:
+  - metric_name: ton_hot_cold_split_seqno
+    type: gauge
+    help: Safe hot/cold routing boundary in masterchain seqnos, or -1 when absent.
+    values: [hot_cold_split_seqno]
+    query_ref: ton_split_state
+
+  - metric_name: ton_hot_cold_split_timestamp_seconds
+    type: gauge
+    help: Safe hot/cold routing boundary Unix timestamp, or -1 when absent.
+    values: [hot_cold_split_timestamp_seconds]
+    query_ref: ton_split_state
+
+queries:
+  - query_name: ton_split_state
+    query: |
+      SELECT COALESCE(max(seqno), -1)::double precision AS hot_cold_split_seqno,
+             COALESCE(max(utime), -1)::double precision AS hot_cold_split_timestamp_seconds
+      FROM public._ton_hot_cold_split WHERE id = 1;

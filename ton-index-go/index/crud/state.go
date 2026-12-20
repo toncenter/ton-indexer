@@ -32,12 +32,6 @@ func closeStateSnapshot(tx pgx.Tx) {
 }
 
 func (db *DbClient) enrichPage(addresses []models.AccountAddress, settings models.RequestSettings) (models.AddressBook, models.Metadata, error) {
-	if len(addresses) == 0 || settings.NoAddressBook && settings.NoMetadata {
-		return models.AddressBook{}, models.Metadata{}, nil
-	}
-	if db != nil && db.Kvrocks != nil {
-		return db.queryKvrocksEnrichment(uniqueAccountAddresses(addresses), settings)
-	}
 	return db.QueryEnrichment(addresses, addresses, settings)
 }
 

@@ -1,82 +1,53 @@
-# Варианты развёртывания
+# Развёртывание TON Indexer 1.4
 
-TON Indexer поддерживает три базовых варианта развёртывания. Дополнительные
-возможности — shard state bootstrap, полная история, action classifier и
-разделение hot/cold — выбираются отдельно и не образуют самостоятельные
-топологии.
+Для первого запуска с одной базой используйте [Docker Compose](runbooks/docker-compose.md)
+или [systemd](runbooks/standard-deployment.md). Воркер читает локальную базу
+TON-ноды. Для PostgreSQL и API можно выделить отдельные машины.
 
-1. **Docker Compose.** Подходит для локальной разработки и тестовых окружений и
-   не рекомендуется для production. PostgreSQL, Kvrocks, Redis event-cache,
-   index worker и API запускаются на одной машине с
-   TON-нодой. Индексация начинается с текущей или явно выбранной точки и
-   продолжается вперёд без архивной истории и shard state snapshot. Классификация
-   actions входит в стандартный Compose stack и включена по умолчанию: сервис
-   `index-worker` запускается с `--enable-classifier`.
-   См. [Docker Compose runbook](runbooks/docker-compose.md).
+Версия 1.4 требует чистых баз и новой индексации. Мигратор поддерживает только
+patch-обновления одной линии. При переходе с 1.3 сохраните старую установку
+до проверки новой. Для метаданных и названий маркетплейсов есть
+[отдельная процедура](runbooks/procedures/shard-state-bootstrap.md#6-подготовить-справочники-перед-переключением-api).
 
-2. **Standard deployment.** Компоненты запускаются через systemd без
-   автоматического failover. TON-нода и обслуживающий её worker находятся на
-   одной машине, потому что worker читает локальную TON node DB. PostgreSQL,
-   Kvrocks и API разворачиваются на отдельных machines. По умолчанию worker
-   начинает индексировать вперёд с выбранного masterchain seqno. См.
-   [standard deployment runbook](runbooks/standard-deployment.md).
+## Размещение данных
 
-3. **High availability deployment.** Используются несколько пар TON-нода +
-   worker, отказоустойчивые PostgreSQL и Kvrocks, несколько API instances и
-   внутренние load balancers. Live workers работают в leader/standby mode, а
-   каждый компонент имеет резервный instance в другом failure domain. См.
-   [HA runbook](runbooks/high-availability.md).
+Роль каждой базы задаётся при создании схемы через `ton-index-postgres-migrate --role`
+и сохраняется в `ton_db_version`. В таблице `PG`, `HOT`, `COLD` и `STATE` обозначают
+DSN соответствующих баз. Показаны только параметры подключения.
 
-## Дополнительные возможности
+| Конфигурация | Первый воркер | Второй воркер | API |
+| --- | --- | --- | --- |
+| `standalone` | `--pg PG` | — | `-pg PG` |
+| `cold + state` | `--pg COLD --state-pg STATE` | — | `-pg COLD -pg-state STATE` |
+| `hot + state` | `--pg HOT --state-pg STATE` | — | `-pg HOT -pg-state STATE` |
+| `hot + cold + state` | `--pg HOT --state-pg STATE` | `--pg COLD` | `-pg COLD -pg-hot HOT -pg-state STATE` |
 
-### Shard state bootstrap
+`standalone` и `cold` сохраняют всю загруженную историю. В `hot` можно ограничить
+срок хранения. При работе без cold API обслуживает только сохранённый диапазон
+и не зависит от публикации split. В схеме с тремя базами каждый воркер
+читает TON DB и сам записывает свою историю. Только первый обновляет state.
 
-`ton-smc-scanner` однократно загружает полный current state аккаунтов на момент
-выбранного masterchain seqno `S`. Эта возможность нужна, если окружение должно
-сразу получить состояния аккаунтов, которые не изменялись после начала live
-индексации.
+## Выбор начальной точки
 
-Bootstrap можно добавить к standard или HA deployment. Общий порядок запуска
-описан в [shard state bootstrap procedure](runbooks/procedures/shard-state-bootstrap.md),
-а точки подключения — в разделах
-[standard deployment](runbooks/standard-deployment.md#shard-state-bootstrap) и
-[HA deployment](runbooks/high-availability.md#shard-state-bootstrap).
+| Что требуется | Порядок запуска |
+| --- | --- |
+| Быстро начать с блока `N` | Создать пустые базы и [запустить воркер](runbooks/procedures/live-indexing.md) с `--from N`. Текущее состояние появится только для затронутых аккаунтов. |
+| Полный state на `S` без старой истории | [Загрузить снимок](runbooks/procedures/shard-state-bootstrap.md), опубликовать с `first=0` и начать с `S + 1`. |
+| История до `S` и полный state | [Загрузить архив](runbooks/procedures/full-history.md), проверить диапазон, подготовить снимок на том же `S`, восстановить авторов DNS и опубликовать state. |
+| Ограниченная история и отдельный архив | После подготовки cold и state [инициализировать hot](runbooks/procedures/hot-cold.md) и запустить оба воркера. |
 
-### Полная история
+Для резервных воркеров, проверки лидерства и восстановления после смены
+primary используйте [руководство по HA](runbooks/high-availability.md).
+Устройство хранения и границы видимости описаны в [архитектуре](architecture.md).
 
-Если PostgreSQL должен содержать blockchain history начиная с masterchain seqno
-`1`, до перехода в live mode выполняется archive backfill с одной или нескольких
-архивных TON-нод. Процедура также включает shard state bootstrap, проверку gaps,
-опциональную историческую классификацию actions и отложенное создание тяжёлых
-indexes.
+## Дополнительные компоненты
 
-Порядок описан в
-[full-history procedure](runbooks/procedures/full-history.md). Для HA topology
-дополнительные шаги собраны в
-[HA-варианте с полной историей](runbooks/high-availability.md#full-history).
-
-### Action classifier
-
-Включите `--enable-classifier` для каждого архивного и live-воркера,
-если нужны actions. В версии 1.4 воркер фиксирует результаты с историей
-одной транзакцией. Настройки разных запусков могут отличаться.
-Явные задачи для ранее загруженных блоков и мониторинг очереди описаны
-в [action classifier procedure](runbooks/procedures/action-classifier.md).
-
-### Hot/cold разделение
-
-При большом объёме полной истории архивные и live-данные можно разделить между
-cold и hot PostgreSQL clusters. Это дополнительная оптимизация хранения, а не
-обязательная часть full-history или HA deployment. По умолчанию вся история и
-новые данные могут храниться в одном PostgreSQL cluster.
-
-Порядок подготовки databases, logical replication, partitions и API описан в
-[hot/cold procedure](runbooks/procedures/hot-cold.md).
-
-### Streaming API
-
-`ton-trace-emulator` и `ton-streaming-go` передают pending, confirmed и
-finalized updates через SSE и WebSocket. Для них нужен отдельный Redis, а для
-enrichment address book и metadata — Kvrocks работающего индексатора.
-Сборка и запуск через systemd описаны в
-[Streaming API procedure](runbooks/procedures/streaming.md).
+- [Классификация действий](runbooks/procedures/action-classifier.md) включается
+  флагом `--enable-classifier` на каждом нужном воркере. В Compose она включена.
+- [API, streaming и эмуляция](../tests/pg-api/README.md) читают данные для
+  обогащения из `standalone` или `state`. Для pending, [потоковых событий](runbooks/procedures/streaming.md)
+  и эмуляции используется Redis.
+- [Webhooks](../ton-webhooks/README.md#source) читают `standalone` или `hot + state`.
+  Подключение к cold для них не предусмотрено.
+- [Мониторинг](../monitoring/README.md) показывает границы истории и state,
+  отставание hot от cold, heartbeat и состояние очереди ручной классификации.

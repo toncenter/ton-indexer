@@ -1,6 +1,6 @@
 # TON Indexer monitoring
 
-This directory installs exporters for one hot/cold PostgreSQL and Kvrocks
+This directory installs exporters for one PostgreSQL
 stack, configures one stack-specific `sql_exporter` on an existing monitoring
 host, deploys Prometheus scrape files, and provides Grafana dashboards.
 
@@ -11,14 +11,12 @@ them or provision Grafana.
 
 | Component | Installed on | Listen address |
 | --- | --- | --- |
-| node_exporter 1.11.1 | PostgreSQL and Kvrocks hosts | `0.0.0.0:9100` |
+| node_exporter 1.11.1 | PostgreSQL hosts | `0.0.0.0:9100` |
 | postgres_exporter 0.19.1 | every PostgreSQL member | `0.0.0.0:9187` |
-| kvrocks_exporter 1.0.9 | every Kvrocks member | `0.0.0.0:9122` |
-| redis_exporter 1.84.0 | every Sentinel host | `0.0.0.0:9121` |
 | sql_exporter 0.24.3 | monitoring host | `127.0.0.1:<sql_exporter_port>` |
 
 The exporters are installed as hardened systemd services with pinned release
-checksums. PostgreSQL and Kvrocks credentials are written only to root/exporter
+checksums. PostgreSQL credentials are written only to root/exporter
 readable files and must be supplied through Ansible Vault.
 
 ## Inventory interface
@@ -34,16 +32,17 @@ cp -R inventories/ton_index inventories/my_inventory
 No playbook derives configuration from `my_inventory`. The logical identifier
 is the `monitoring_stack_name` variable in `group_vars/all/main.yml`.
 
-The inventory must expose these fixed functional groups:
+Put all PostgreSQL members in the `postgresql` group and exactly one host in
+`monitoring`. Configure one SQL target per database role. Supported tier sets
+are `standalone`, `cold + state`, `hot + state` and `hot + cold + state`. The sample
+uses the last layout. For standalone, keep one PostgreSQL group, set its
+`monitoring_tier` and the target's `tier` to `standalone`, and use the same
+credentials for the two exporters. Omit unused groups, targets and secrets.
 
-- `hot_postgres`
-- `cold_postgres`
-- `postgresql`, containing the hot and cold groups
-- `kvrocks`
-- `monitoring`, containing exactly one host
-
-Host counts are arbitrary. The example contains two hot PostgreSQL members,
-two cold members, and three Kvrocks/Sentinel members.
+Monitor `ton_indexer_finalized_masterchain_seqno` per history database,
+`ton_state_watermark` and `ton_state_incomplete`. Compare each history head with
+the state watermark, and hot with cold. Alert before the lag approaches the
+hot retention window. The two history workers advance independently.
 
 `monitoring_stack_name` is used in Prometheus labels, systemd service names,
 and installation paths. Use a lowercase identifier containing letters,
@@ -58,7 +57,7 @@ ansible/inventories/ton_index/hosts.yml
 ansible/inventories/ton_index/group_vars/all/main.yml
 ansible/inventories/ton_index/group_vars/hot_postgres.yml
 ansible/inventories/ton_index/group_vars/cold_postgres.yml
-ansible/inventories/ton_index/group_vars/kvrocks.yml
+ansible/inventories/ton_index/group_vars/state_postgres.yml
 ```
 
 At minimum, set:
@@ -66,9 +65,8 @@ At minimum, set:
 - SSH user, key, and hostnames;
 - `monitoring_stack_name`;
 - PostgreSQL database, user, and SSL mode;
-- local Kvrocks port in `kvrocks_exporter_address`;
 - `sql_exporter_port`;
-- hot and cold `sql_exporter_targets`.
+- `sql_exporter_targets` for the selected roles.
 
 Each SQL target may be a direct PostgreSQL primary or a stable HAProxy/Patroni
 write endpoint. `target_session_attrs=read-write` ensures that `sql_exporter`
@@ -93,79 +91,20 @@ Set these values before encryption:
 ```yaml
 vault_hot_postgres_monitor_password: CHANGE_ME
 vault_cold_postgres_monitor_password: CHANGE_ME
-vault_kvrocks_password: CHANGE_ME
-vault_sentinel_password: ""
+vault_state_postgres_monitor_password: CHANGE_ME
 ```
 
-An empty Sentinel password is supported and causes the password argument/file
-to be omitted. Real `vault.yml` files, `.vault-password`, generated Prometheus
+Real `vault.yml` files, `.vault-password`, generated Prometheus
 bundles, local deployment inventories, and `.DS_Store` files are ignored by
 git.
 
 ## 3. Create the PostgreSQL monitoring role
 
-Repeat this procedure on the writable primary of both PostgreSQL clusters:
-hot and cold. Use the corresponding hot/cold password from Vault. Patroni
-physical replication propagates the role and grants to replicas, but it does
-not propagate them between the independent hot and cold clusters.
-
-Connect as a PostgreSQL administrator:
-
-```bash
-psql "host=<write-endpoint> port=5432 dbname=postgres user=<admin> target_session_attrs=read-write"
-```
-
-Create the role and enter its password interactively so it is not stored in
-shell or SQL history:
-
-```sql
-CREATE ROLE prometheus_monitor
-    LOGIN
-    INHERIT
-    NOSUPERUSER
-    NOCREATEDB
-    NOCREATEROLE
-    NOREPLICATION
-    NOBYPASSRLS
-    CONNECTION LIMIT 15;
-
-\password prometheus_monitor
-
-ALTER ROLE prometheus_monitor SET default_transaction_read_only = off;
-ALTER ROLE prometheus_monitor SET statement_timeout = '10s';
-ALTER ROLE prometheus_monitor SET lock_timeout = '2s';
-ALTER ROLE prometheus_monitor
-    SET idle_in_transaction_session_timeout = '30s';
-
-GRANT pg_monitor TO prometheus_monitor;
-GRANT CONNECT ON DATABASE <indexer_database> TO prometheus_monitor;
-
-\connect <indexer_database>
-
-GRANT USAGE ON SCHEMA public TO prometheus_monitor;
-
--- Required in both hot and cold.
-GRANT SELECT ON TABLE
-    public.blocks,
-    public._ton_indexer_progress,
-    public._classifier_tasks,
-    public._classifier_failed_traces
-TO prometheus_monitor;
-```
-
-Run this additional block only in the hot cluster:
-
-```sql
-GRANT SELECT ON TABLE
-    public._ton_indexer_leader,
-    public._ton_hot_cold_split
-TO prometheus_monitor;
-```
-
-The classifier queue collector runs on both history databases.
+Follow the [role and grants guide](postgres/README.md) on the primary of each
+cluster. The preflight verifies the 1.4 schema, role and relevant tables.
+The classifier queue collector runs on every history database.
 With MCH enabled, actions commit with history and share its finalized frontier.
-Failed trace counts
-are historical and can include recovered traces. Queue metrics distinguish
+Failed trace counts are historical and can include recovered traces. Queue metrics distinguish
 eligible, deferred and leased tasks. Keep `classifier_stale_claim_seconds`
 aligned with the task runner lease (256 seqnos × 10 seconds by default).
 
@@ -225,7 +164,7 @@ that load the encrypted secrets.
 
 ## 5. Deploy exporters
 
-Install node, PostgreSQL, Kvrocks, and Sentinel exporters:
+Install node and PostgreSQL exporters.
 
 ```bash
 ansible-playbook -i inventories/ton_index/hosts.yml \
@@ -249,7 +188,7 @@ sql_exporter-ton_index.service
 127.0.0.1:9399
 ```
 
-The SQL preflight requires both hot and cold endpoints to be writable
+The SQL preflight requires all database endpoints to be writable
 primaries, membership in `pg_monitor`, and the table grants documented in
 `postgres/README.md`.
 
@@ -291,14 +230,12 @@ Useful service checks:
 ```bash
 systemctl status node_exporter
 systemctl status postgres_exporter
-systemctl status kvrocks_exporter
-systemctl status redis_exporter
 systemctl status sql_exporter-ton_index
 ```
 
 In Prometheus, verify that `up{environment="ton_index"} == 1` for all expected
-targets and that both SQL targets report
-`ton_postgres_target_is_primary == 1`.
+targets and that all history targets report
+`ton_postgres_target_is_primary == 1` and state returns a watermark.
 
 ## 8. Import Grafana dashboards
 
@@ -307,7 +244,6 @@ Prometheus datasource:
 
 - `overview.json`
 - `postgresql.json`
-- `kvrocks-sentinel.json`
 - `pipeline.json`
 
 The dashboards use the generated `environment`, `cluster`, `tier`, `instance`,

@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 : "${OUT:?}" "${A:?}" "${B:?}" "${TON_DB:?}" "${LIVE_CONTROL_DB:?}" "${PGPASSWORD:?}"
-: "${IMAGE:=toncenter/ton-indexer-worker:v1.3.0}"
+: "${IMAGE:=toncenter/ton-indexer-worker:v1.4.0}"
 [[ $1 =~ ^[a-z][a-z0-9_]{0,32}$ && $A =~ ^[1-9][0-9]*$ && $B =~ ^[1-9][0-9]*$ && $B -gt $A ]]
 export PGHOST=${PGHOST:-127.0.0.1} PGUSER=${PGUSER:-postgres}
 export REFERENCE_DB=${REFERENCE_DB:-$LIVE_CONTROL_DB} REFERENCE_PORT=${REFERENCE_PORT:-5010}

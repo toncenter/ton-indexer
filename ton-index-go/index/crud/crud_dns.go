@@ -10,14 +10,10 @@ import (
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
 )
 
-// DNS auction cursors are the raw bidder-index member "{auction_end_time zero-padded to 20 digits}:{nft_item_address}"
-// in URL-safe base64. Members are ordered by end time and then item address on both backends.
-func encodeDNSAuctionCursorMember(member string) string {
-	return base64.RawURLEncoding.EncodeToString([]byte(member))
-}
-
+// Keep the existing URL-safe cursor format for clients resuming an auction list.
 func encodeDNSAuctionCursor(endTime int64, item models.AccountAddress) string {
-	return encodeDNSAuctionCursorMember(padDecimalString(strconv.FormatInt(endTime, 10), 20) + ":" + string(item))
+	member := fmt.Sprintf("%020d:%s", endTime, item)
+	return base64.RawURLEncoding.EncodeToString([]byte(member))
 }
 
 func decodeDNSAuctionCursor(cursor string) (string, error) {
@@ -47,31 +43,6 @@ func (db *DbClient) QueryDNSRecords(req models.DNSRecordsRequest, settings model
 	lim_req := req.GetLimitParams()
 	ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
 	defer cancel_ctx()
-
-	if db.Kvrocks != nil {
-		records, err := db.Kvrocks.QueryDNSRecords(ctx, req, settings)
-		if err != nil {
-			return nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-		book := models.AddressBook{}
-		if !settings.NoAddressBook {
-			addr_list := []models.AccountAddress{}
-			for _, r := range records {
-				addr_list = append(addr_list, r.NftItemAddress)
-				if r.NftItemOwner != nil {
-					addr_list = append(addr_list, *r.NftItemOwner)
-				}
-				if r.Wallet != nil {
-					addr_list = append(addr_list, *r.Wallet)
-				}
-			}
-			book, err = db.queryKvrocksAddressBook(addr_list, settings)
-			if err != nil {
-				return nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-			}
-		}
-		return records, book, nil
-	}
 
 	conn, releaseConn, err := db.stateSnapshot(settings)
 	if err != nil {
@@ -226,33 +197,11 @@ func (db *DbClient) QueryDNSAuctions(req models.DNSAuctionsRequest, settings mod
 	ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
 	defer cancel_ctx()
 
-	// Validate the cursor up front so a malformed value is a 422 on both backends.
+	// Validate the cursor up front so a malformed value is a 422.
 	if req.After != nil && *req.After != "" {
 		if _, err := decodeDNSAuctionCursor(*req.After); err != nil {
 			return nil, nil, nil, nil, models.IndexError{Code: 422, Message: err.Error()}
 		}
-	}
-
-	if db.Kvrocks != nil {
-		auctions, next_cursor, err := db.Kvrocks.QueryDNSAuctions(ctx, req, settings)
-		if err != nil {
-			return nil, nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-		book := models.AddressBook{}
-		if !settings.NoAddressBook {
-			book, err = db.queryKvrocksAddressBook(dnsAuctionAddressList(auctions), settings)
-			if err != nil {
-				return nil, nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-			}
-		}
-		metadata := models.Metadata{}
-		if !settings.NoMetadata {
-			metadata, err = QueryMetadataImplKvrocks(dnsAuctionMetadataAddressList(auctions), settings, db.Kvrocks)
-			if err != nil {
-				return nil, nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-			}
-		}
-		return auctions, book, metadata, next_cursor, nil
 	}
 
 	conn, releaseConn, err := db.stateSnapshot(settings)

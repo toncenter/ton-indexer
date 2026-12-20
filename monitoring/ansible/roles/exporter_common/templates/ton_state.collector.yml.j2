@@ -1,0 +1,29 @@
+collector_name: ton_state
+min_interval: 15s
+
+metrics:
+  - metric_name: ton_state_watermark
+    type: gauge
+    help: Last masterchain block applied to state, or -1 before initialization.
+    values: [watermark]
+    query_ref: ton_state_progress
+
+  - metric_name: ton_state_incomplete
+    type: gauge
+    help: Whether the initial state was incomplete, or -1 before initialization.
+    values: [incomplete]
+    query_ref: ton_state_progress
+
+  - metric_name: ton_state_update_age_seconds
+    type: gauge
+    help: Seconds since the last state update, or -1 before initialization.
+    values: [update_age_seconds]
+    query_ref: ton_state_progress
+
+queries:
+  - query_name: ton_state_progress
+    query: |
+      SELECT COALESCE(max(value), -1)::double precision AS watermark,
+             COALESCE(max(incomplete::int), -1)::double precision AS incomplete,
+             COALESCE(EXTRACT(EPOCH FROM now() - max(updated_at)), -1)::double precision AS update_age_seconds
+      FROM public._ton_state_watermark WHERE id = 1;

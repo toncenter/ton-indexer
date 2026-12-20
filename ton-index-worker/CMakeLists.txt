@@ -27,7 +27,6 @@ if (TON_USE_JEMALLOC)
     endif()
 endif()
 
-list(APPEND CMAKE_MODULE_PATH ${CMAKE_SOURCE_DIR}/cmake)
 add_subdirectory(external/ton EXCLUDE_FROM_ALL)
 add_subdirectory(external/libpqxx EXCLUDE_FROM_ALL)
 
@@ -99,7 +98,6 @@ endfunction()
 add_ton_indexer_opentelemetry_cpp()
 
 add_subdirectory(tondb-scanner)
-add_subdirectory(ton-kvrocks-state)
 add_subdirectory(ton-dex-snapshots)  # DEX pool snapshots: pool math, writer, backfill
 add_subdirectory(ton-marker)
 add_subdirectory(ton-observability)

@@ -292,35 +292,6 @@ func QueryMetadataImpl(addr_list []models.AccountAddress, conn SQLQueryer, setti
 	return metadata, nil
 }
 
-func (db *DbClient) queryKvrocksEnrichment(addrList []models.AccountAddress, settings models.RequestSettings) (models.AddressBook, models.Metadata, error) {
-	book := models.AddressBook{}
-	metadata := models.Metadata{}
-	var err error
-	if len(addrList) == 0 {
-		return book, metadata, nil
-	}
-	if !settings.NoAddressBook {
-		book, err = QueryAddressBookImplKvrocks(addrList, db.Kvrocks, settings)
-		if err != nil {
-			return nil, nil, err
-		}
-	}
-	if !settings.NoMetadata {
-		metadata, err = QueryMetadataImplKvrocks(addrList, settings, db.Kvrocks)
-		if err != nil {
-			return nil, nil, err
-		}
-	}
-	return book, metadata, nil
-}
-
-func (db *DbClient) queryKvrocksAddressBook(addrList []models.AccountAddress, settings models.RequestSettings) (models.AddressBook, error) {
-	if len(addrList) == 0 || settings.NoAddressBook {
-		return models.AddressBook{}, nil
-	}
-	return QueryAddressBookImplKvrocks(addrList, db.Kvrocks, settings)
-}
-
 func (db *DbClient) QueryAddressBookByAddresses(addrList []models.AccountAddress, settings models.RequestSettings) (models.AddressBook, error) {
 	settings.NoMetadata = true
 	book, _, err := db.enrichPage(addrList, settings)

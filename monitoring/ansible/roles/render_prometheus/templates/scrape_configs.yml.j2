@@ -13,20 +13,6 @@ scrape_configs:
       - files:
           - {{ prometheus_render_install_dir }}/file_sd/postgres_exporters.json
 
-  - job_name: kvrocks_exporter_{{ prometheus_render_stack_name }}
-    scrape_interval: 15s
-    scrape_timeout: 10s
-    file_sd_configs:
-      - files:
-          - {{ prometheus_render_install_dir }}/file_sd/kvrocks_exporters.json
-
-  - job_name: sentinel_exporter_{{ prometheus_render_stack_name }}
-    scrape_interval: 15s
-    scrape_timeout: 10s
-    file_sd_configs:
-      - files:
-          - {{ prometheus_render_install_dir }}/file_sd/sentinel_exporters.json
-
   - job_name: sql_exporter_{{ prometheus_render_stack_name }}
     scrape_interval: 15s
     scrape_timeout: 10s

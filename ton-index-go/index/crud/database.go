@@ -19,7 +19,6 @@ type DbClient struct {
 	stateReplica *stateReplica
 	singleHot    bool
 	Split        *SplitProvider
-	Kvrocks      *KvrocksStore
 
 	RouterUtimeMargin uint64
 }
@@ -96,7 +95,7 @@ func (cfg DatabaseConfig) open(dsn string, roles ...string) (*pgxpool.Pool, stri
 	return pool, role, nil
 }
 
-func NewAPIClient(cfg DatabaseConfig, kvrocks *KvrocksStore) (*DbClient, error) {
+func NewAPIClient(cfg DatabaseConfig) (*DbClient, error) {
 	roles := []string{"standalone"}
 	if cfg.Hot != "" {
 		if cfg.State == "" {
@@ -111,7 +110,7 @@ func NewAPIClient(cfg DatabaseConfig, kvrocks *KvrocksStore) (*DbClient, error) 
 	if err != nil {
 		return nil, fmt.Errorf("-pg: %w", err)
 	}
-	db := &DbClient{Pool: pool, StatePool: pool, singleHot: role == "hot", Kvrocks: kvrocks}
+	db := &DbClient{Pool: pool, StatePool: pool, singleHot: role == "hot"}
 	if cfg.State != "" {
 		db.StatePool, role, err = cfg.open(cfg.State, "state")
 		if err != nil {
@@ -137,9 +136,6 @@ func NewAPIClient(cfg DatabaseConfig, kvrocks *KvrocksStore) (*DbClient, error) 
 func (db *DbClient) configureStateReplica(cfg DatabaseConfig, role string) error {
 	if cfg.StateReplica == "" {
 		return nil
-	}
-	if db.Kvrocks != nil {
-		return fmt.Errorf("-pg-state-replica cannot be combined with Kvrocks")
 	}
 	replica, err := makePool(cfg.StateReplica, cfg.MaxConns, 0)
 	if err != nil {

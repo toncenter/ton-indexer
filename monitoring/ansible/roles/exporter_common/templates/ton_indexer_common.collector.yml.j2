@@ -38,6 +38,23 @@ metrics:
     values: [target_is_primary]
     query_ref: ton_indexer_common_state
 
+  - metric_name: ton_indexer_leader_heartbeat_age_seconds
+    type: gauge
+    help: Seconds since the indexer leader heartbeat, or -1 when absent.
+    values: [leader_heartbeat_age_seconds]
+    query_ref: ton_indexer_common_state
+
+  - metric_name: ton_indexer_leader_info
+    type: gauge
+    help: Current indexer leader worker identity.
+    key_labels: [leader_worker_id]
+    static_value: 1
+    query: |
+      SELECT COALESCE(
+        (SELECT leader_worker_id FROM public._ton_indexer_leader WHERE id = 1),
+        'none'
+      ) AS leader_worker_id;
+
 queries:
   - query_name: ton_indexer_common_state
     query: |
@@ -73,4 +90,9 @@ queries:
           FROM public._ton_indexer_progress
           WHERE id = 1
         ), -1) AS progress_age_seconds,
+        COALESCE((
+          SELECT GREATEST(EXTRACT(EPOCH FROM now() - last_heartbeat), 0)::double precision
+          FROM public._ton_indexer_leader
+          WHERE id = 1
+        ), -1) AS leader_heartbeat_age_seconds,
         (NOT pg_is_in_recovery())::integer AS target_is_primary;

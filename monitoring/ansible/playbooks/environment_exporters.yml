@@ -1,6 +1,6 @@
 ---
 - name: Install node_exporter on stack hosts
-  hosts: postgresql:kvrocks
+  hosts: postgresql
   become: true
   gather_facts: true
   roles:
@@ -14,13 +14,3 @@
   roles:
     - role: postgres_exporter
       tags: [postgres_exporter]
-
-- name: Install Kvrocks and Sentinel exporters
-  hosts: kvrocks
-  become: true
-  gather_facts: true
-  roles:
-    - role: kvrocks_exporter
-      tags: [kvrocks_exporter]
-    - role: redis_exporter
-      tags: [redis_exporter]

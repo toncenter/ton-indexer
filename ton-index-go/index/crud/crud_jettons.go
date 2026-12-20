@@ -478,27 +478,6 @@ func (db *DbClient) QueryJettonMasters(
 	req models.JettonMasterRequest,
 	settings models.RequestSettings,
 ) ([]models.JettonMaster, models.AddressBook, models.Metadata, error) {
-	if db.Kvrocks != nil {
-		ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
-		defer cancel_ctx()
-		res, err := db.Kvrocks.QueryJettonMasters(ctx, req, settings)
-		if err != nil {
-			return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-		addr_list := []models.AccountAddress{}
-		for _, t := range res {
-			addr_list = append(addr_list, t.Address)
-			if t.AdminAddress != nil {
-				addr_list = append(addr_list, *t.AdminAddress)
-			}
-		}
-		book, metadata, err := db.queryKvrocksEnrichment(addr_list, settings)
-		if err != nil {
-			return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-		return res, book, metadata, nil
-	}
-
 	query, err := buildJettonMastersQuery(req, settings)
 	if settings.DebugRequest {
 		log.Println("Debug query:", query)
@@ -534,26 +513,6 @@ func (db *DbClient) QueryJettonWallets(
 	req models.JettonWalletRequest,
 	settings models.RequestSettings,
 ) ([]models.JettonWallet, models.AddressBook, models.Metadata, error) {
-	if db.Kvrocks != nil {
-		ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
-		defer cancel_ctx()
-		res, err := db.Kvrocks.QueryJettonWallets(ctx, req, settings)
-		if err != nil {
-			return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-		addr_list := []models.AccountAddress{}
-		for _, t := range res {
-			addr_list = append(addr_list, t.Address)
-			addr_list = append(addr_list, t.Owner)
-			addr_list = append(addr_list, t.Jetton)
-		}
-		book, metadata, err := db.queryKvrocksEnrichment(addr_list, settings)
-		if err != nil {
-			return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-		return res, book, metadata, nil
-	}
-
 	query, err := buildJettonWalletsQuery(req, settings)
 	if settings.DebugRequest {
 		log.Println("Debug query:", query)

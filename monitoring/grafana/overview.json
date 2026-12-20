@@ -79,18 +79,18 @@
       "gridPos": {"h": 8, "w": 12, "x": 0, "y": 13},
       "id": 7,
       "options": {"legend": {"calcs": [], "displayMode": "table", "placement": "right"}, "tooltip": {"mode": "multi", "sort": "desc"}},
-      "targets": [{"expr": "ton_indexer_last_block_age_seconds{environment=~\"$environment\"}", "legendFormat": "{{target}}", "refId": "A"}, {"expr": "ton_indexer_leader_heartbeat_age_seconds{environment=~\"$environment\",tier=\"hot\"}", "legendFormat": "{{target}} leader heartbeat", "refId": "B"}],
+      "targets": [{"expr": "ton_indexer_last_block_age_seconds{environment=~\"$environment\"}", "legendFormat": "{{target}}", "refId": "A"}, {"expr": "ton_indexer_leader_heartbeat_age_seconds{environment=~\"$environment\"}", "legendFormat": "{{target}} leader heartbeat", "refId": "B"}, {"expr": "ton_state_update_age_seconds{environment=~\"$environment\"}", "legendFormat": "{{target}} state", "refId": "C"}],
       "title": "Pipeline freshness",
       "type": "timeseries"
     },
     {
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-      "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []},
+      "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
       "gridPos": {"h": 8, "w": 12, "x": 12, "y": 13},
       "id": 8,
       "options": {"legend": {"calcs": [], "displayMode": "table", "placement": "right"}, "tooltip": {"mode": "multi", "sort": "desc"}},
-      "targets": [{"expr": "ton_logical_slot_retained_wal_bytes{environment=~\"$environment\"}", "legendFormat": "{{target}} retained", "refId": "A"}, {"expr": "ton_logical_subscription_unapplied_bytes{environment=~\"$environment\"}", "legendFormat": "{{target}} unapplied", "refId": "B"}],
-      "title": "Logical replication backlog",
+      "targets": [{"expr": "max by (environment) (ton_indexer_finalized_masterchain_seqno{environment=~\"$environment\",tier=\"hot\"} >= 0) - max by (environment) (ton_indexer_finalized_masterchain_seqno{environment=~\"$environment\",tier=\"cold\"} >= 0)", "legendFormat": "{{environment}} hot \u2212 cold", "refId": "A"}, {"expr": "max by (environment) (ton_indexer_finalized_masterchain_seqno{environment=~\"$environment\"} >= 0) - max by (environment) (ton_state_watermark{environment=~\"$environment\"} >= 0)", "legendFormat": "{{environment}} max(F) \u2212 W", "refId": "B"}],
+      "title": "History and state gaps in MC blocks",
       "type": "timeseries"
     },
     {
@@ -99,7 +99,7 @@
       "gridPos": {"h": 7, "w": 24, "x": 0, "y": 21},
       "id": 9,
       "options": {"colorMode": "background", "graphMode": "none", "justifyMode": "auto", "orientation": "horizontal", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "name"},
-      "targets": [{"expr": "(1 - pg_replication_is_replica{environment=~\"$environment\"}) == 1", "legendFormat": "PostgreSQL / {{environment}} / {{cluster}} / {{instance}}", "refId": "A"}, {"expr": "max by (environment, cluster, master_name, master_address) (redis_sentinel_master_status{environment=~\"$environment\",master_status=\"ok\"} == 1)", "legendFormat": "Kvrocks / {{environment}} / {{cluster}} / {{master_name}} / {{master_address}}", "refId": "B"}],
+      "targets": [{"expr": "(1 - pg_replication_is_replica{environment=~\"$environment\"}) == 1", "legendFormat": "PostgreSQL / {{environment}} / {{cluster}} / {{instance}}", "refId": "A"}],
       "title": "Current cluster leaders",
       "type": "stat"
     },
@@ -109,7 +109,7 @@
       "gridPos": {"h": 10, "w": 24, "x": 0, "y": 28},
       "id": 10,
       "options": {"alignValue": "left", "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "mergeValues": true, "rowHeight": 0.8, "showValue": "never", "tooltip": {"mode": "single", "sort": "none"}},
-      "targets": [{"expr": "1 - pg_replication_is_replica{environment=~\"$environment\"}", "legendFormat": "PostgreSQL / {{environment}} / {{cluster}} / {{instance}}", "refId": "A"}, {"expr": "max by (environment, cluster, master_name, master_address) (redis_sentinel_master_status{environment=~\"$environment\",master_status=\"ok\"} == 1)", "legendFormat": "Kvrocks / {{environment}} / {{cluster}} / {{master_name}} / {{master_address}}", "refId": "B"}],
+      "targets": [{"expr": "1 - pg_replication_is_replica{environment=~\"$environment\"}", "legendFormat": "PostgreSQL / {{environment}} / {{cluster}} / {{instance}}", "refId": "A"}],
       "title": "Cluster leader history",
       "type": "state-timeline"
     }

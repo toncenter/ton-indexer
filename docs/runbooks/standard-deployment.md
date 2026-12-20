@@ -1,34 +1,15 @@
-# Runbook: стандартное развёртывание через systemd
+# Развёртывание 1.4 с systemd
 
-Этот runbook описывает развёртывание без Docker и без автоматического
-failover. Все постоянно работающие процессы запускаются как systemd services.
-
-Используются как минимум четыре машины:
-
-- PostgreSQL host;
-- Kvrocks host;
-- TON node host, на котором вместе с нодой запускается
-  `ton-index-postgres`;
-- API host, на котором запускается `ton-index-go`.
-
-Worker обязательно должен находиться на машине TON-ноды: он читает TON DB по
-локальному пути. PostgreSQL и Kvrocks, наоборот, не следует размещать на этой
-машине из-за конкуренции за RAM и disk I/O. API не использует TON DB и
-запускается на отдельной машине. Action classifier опционален.
-
-Ниже используются placeholders `<POSTGRES_PRIVATE_IP>`,
-`<KVROCKS_PRIVATE_IP>`, `<NODE_PRIVATE_IP>`, `<API_PRIVATE_IP>` и `<S>`. Их
-нужно заменить реальными значениями.
+Пример для новой базы `standalone` с pgton. Для разделения истории и
+состояния используйте [таблицу конфигураций](../deployment.md) и
+[процедуру запуска воркеров](procedures/live-indexing.md).
+Подставьте свои адреса, пароли и высоты вместо значений в угловых скобках.
 
 ## 1. Подготовить сеть
 
-Все соединения между компонентами должны проходить по private network.
-
-На PostgreSQL host разрешить TCP `5432` только с TON node host, API host и, если
-он используется, classifier host. На Kvrocks host аналогично разрешить TCP
-`6666`. Не публиковать эти порты в интернет.
-
-TON DB не должна экспортироваться по сети: её читает только локальный worker.
+Разрешите подключения к PostgreSQL по TCP 5432 через частную сеть с машин
+воркера и API. Воркер и scanner запускаются на машине TON-ноды и читают
+локальную TON DB. API можно запустить на отдельной машине.
 
 ## 2. Собрать бинарники
 
@@ -51,14 +32,14 @@ sudo apt install -y \
   openssl libssl-dev zlib1g-dev libcurl4-openssl-dev \
   gperf git curl ccache libmicrohttpd-dev liblz4-dev \
   pkg-config libsecp256k1-dev libsodium-dev libhiredis-dev \
-  python3-dev libpq-dev postgresql-client libjemalloc-dev \
+  python3-dev python3-yaml libpq-dev postgresql-client libjemalloc-dev \
   automake autoconf libtool
 ```
 
 Репозиторий нужно скачать вместе с submodules:
 
 ```bash
-git clone --recursive https://github.com/toncenter/ton-indexer.git
+git clone --recursive --branch v1.4 https://github.com/toncenter/ton-indexer.git
 cd ton-indexer
 ```
 
@@ -184,82 +165,9 @@ sudo -u postgres psql -d ton_index \
 Установка extension поверх уже созданной domain-based схемы не переводит
 существующие колонки на custom types автоматически.
 
-## 4. Подготовить Kvrocks host
-
-Для согласованности с Docker Compose рекомендуется зафиксировать Kvrocks
-`2.14.0`. Apache Kvrocks распространяет эту версию как
-[source release](https://kvrocks.apache.org/download/); согласно
-[официальной инструкции](https://kvrocks.apache.org/docs/getting-started/),
-сборка выполняется командой `./x.py build`, после чего binary находится в
-`build/`.
-
-```bash
-git clone https://github.com/apache/kvrocks.git
-cd kvrocks
-git checkout 2.14.0
-./x.py build
-sudo install -m 0755 build/kvrocks /usr/local/bin/kvrocks
-```
-
-Создать отдельного системного пользователя и директории:
-
-```bash
-sudo useradd --system --home /var/lib/kvrocks --shell /usr/sbin/nologin kvrocks
-sudo install -d -m 0750 -o kvrocks -g kvrocks /var/lib/kvrocks
-sudo install -d -m 0750 -o root -g kvrocks /etc/kvrocks
-```
-
-Скопировать `kvrocks.conf` из исходников в `/etc/kvrocks/kvrocks.conf` и задать
-как минимум:
-
-```conf
-bind <KVROCKS_PRIVATE_IP>
-port 6666
-requirepass <KVROCKS_PASSWORD>
-db-name ton-index
-dir /var/lib/kvrocks
-```
-
-Файл конфигурации содержит пароль, поэтому оставить его доступным только root и
-группе `kvrocks`:
-
-```bash
-sudo chown root:kvrocks /etc/kvrocks/kvrocks.conf
-sudo chmod 640 /etc/kvrocks/kvrocks.conf
-```
-
-Создать `/etc/systemd/system/kvrocks.service`:
-
-```ini
-[Unit]
-Description=Apache Kvrocks
-Wants=network-online.target
-After=network-online.target
-
-[Service]
-Type=simple
-User=kvrocks
-Group=kvrocks
-WorkingDirectory=/var/lib/kvrocks
-ExecStart=/usr/local/bin/kvrocks -c /etc/kvrocks/kvrocks.conf
-Restart=always
-RestartSec=5
-LimitNOFILE=100000
-
-[Install]
-WantedBy=multi-user.target
-```
-
-Запустить Kvrocks:
-
-```bash
-sudo systemctl daemon-reload
-sudo systemctl enable --now kvrocks
-```
-
 <a id="prepare-ton-node-host"></a>
 
-## 5. Подготовить TON node host
+## 4. Подготовить TON node host
 
 TON-нода к этому моменту должна быть запущена и синхронизирована. Примеры ниже
 предполагают, что её DB находится в `/var/ton-work/db`.
@@ -289,21 +197,21 @@ sudo chown validator:validator /etc/ton-indexer/pgpass
 sudo chmod 600 /etc/ton-indexer/pgpass
 ```
 
-## 6. Выполнить миграции
+## 5. Выполнить миграции
 
 Миграции выполняются один раз после установки новой версии и до запуска
-`ton-smc-scanner`, `ton-index-postgres`, API или classifier:
+`ton-smc-scanner`, `ton-index-postgres` и API.
 
 ```bash
 sudo -u validator env PGPASSFILE=/etc/ton-indexer/pgpass \
   /usr/local/bin/ton-index-postgres-migrate \
   --pg postgresql://ton_indexer@<POSTGRES_PRIVATE_IP>:5432/ton_index \
-  --custom-types
+  --custom-types --role standalone
 ```
 
 Эта команда создаст необходимые таблицы и индексы.
 
-## 7. Настроить worker service
+## 6. Настроить worker service
 
 Создать `/etc/ton-indexer/worker.env`:
 
@@ -311,9 +219,7 @@ sudo -u validator env PGPASSFILE=/etc/ton-indexer/pgpass \
 TON_DBROOT=/var/ton-work/db
 TON_WORKDIR=/var/lib/ton-indexer/worker
 POSTGRES_DSN=postgresql://ton_indexer@<POSTGRES_PRIVATE_IP>:5432/ton_index
-KVROCKS_DSN=tcp://<KVROCKS_PRIVATE_IP>:6666/0
-KVROCKS_PASSWORD=<KVROCKS_PASSWORD>
-TON_WORKER_FROM=<S>
+TON_WORKER_FROM=<N>
 TON_NETWORK_ARGS=--testnet
 ```
 
@@ -346,8 +252,7 @@ ExecStart=/usr/local/bin/ton-index-postgres \
   --db ${TON_DBROOT} \
   --working-dir ${TON_WORKDIR} \
   --pg ${POSTGRES_DSN} \
-  --kvrocks ${KVROCKS_DSN} \
-  --kvrocks-password ${KVROCKS_PASSWORD} \
+  --enable-classifier --pg-manage-partitions --pg-partition-retention-mc-seqnos 0 \
   --from ${TON_WORKER_FROM} \
   $TON_NETWORK_ARGS
 Restart=always
@@ -376,31 +281,30 @@ namespace, а `InaccessiblePaths` закрывает ему каталоги к�
 
 <a id="live-only"></a>
 
-## 8. Вариант A: индексирование только вперёд
+## 7. Вариант A: индексирование только вперёд
 
 Этот вариант не запускает `ton-smc-scanner` и не загружает архивную историю.
 
-1. Выбрать masterchain seqno `<S>` и записать его в `TON_WORKER_FROM`.
+1. Выбрать доступный на ноде masterchain seqno `<N>` и записать его в `TON_WORKER_FROM`.
 2. Включить автозапуск и запустить worker:
 
    ```bash
    sudo systemctl enable --now ton-index-postgres
    ```
 
-3. После запуска не менять `<S>` для этого окружения. Ранних блоков до `<S>` в
-   PostgreSQL не будет, а Kvrocks будет наполняться только состояниями
-   аккаунтов, изменившихся после старта.
+3. Проверить, что `incomplete=true` в `_ton_state_watermark`. История
+   начинается с `N`, state содержит только изменившиеся с этого блока аккаунты.
 
 <a id="shard-state-bootstrap"></a>
 
-## 9. Вариант B: предварительный shard state bootstrap
+## 8. Вариант B: предварительный shard state bootstrap
 
 1. Оставить `ton-index-postgres` остановленным.
-2. После миграций выполнить общую
+2. Если нужна [история до S](procedures/full-history.md), сначала загрузить
+   архив и зафиксировать его границу. Затем выполнить
    [процедуру shard state bootstrap](procedures/shard-state-bootstrap.md) для
    выбранного masterchain seqno `<S>`.
-3. После успешного scanner run записать в `TON_WORKER_FROM` стартовую точку,
-   указанную процедурой, и только затем включить автозапуск и запустить worker:
+3. После публикации снимка записать в `TON_WORKER_FROM` значение `S + 1` и только затем включить автозапуск и запустить worker:
 
    ```bash
    sudo systemctl enable --now ton-index-postgres
@@ -409,10 +313,11 @@ namespace, а `InaccessiblePaths` закрывает ему каталоги к�
 Scanner запускается как одноразовая команда, а не как постоянно работающий
 systemd service.
 
-## 10. Развернуть API на отдельной машине
+## 9. Развернуть API на отдельной машине
 
-`ton-index-go` не читает TON DB. Ему нужны сетевой доступ к PostgreSQL и
-Kvrocks, поэтому API следует запускать на отдельном host.
+`ton-index-go` нужен сетевой доступ к PostgreSQL. Для записи задач обновления
+метаданных через отдельную роль передайте `-pg-master` с DSN для записи
+в ту же базу и добавьте учётные данные в pgpass.
 
 ### Создать read-only пользователя PostgreSQL
 
@@ -500,8 +405,6 @@ sudo chmod 600 /etc/ton-index-api/pgpass
 
 ```dotenv
 POSTGRES_DSN=postgresql://ton_index_api@<POSTGRES_PRIVATE_IP>:5432/ton_index
-KVROCKS_ADDR=<KVROCKS_PRIVATE_IP>:6666
-KVROCKS_PASSWORD=<KVROCKS_PASSWORD>
 TON_API_BIND=<API_PRIVATE_IP>:8081
 TON_API_MAX_CONNS=100
 TON_NETWORK_ARGS=-testnet
@@ -531,8 +434,6 @@ EnvironmentFile=/etc/ton-index-api/api.env
 Environment=PGPASSFILE=/etc/ton-index-api/pgpass
 ExecStart=/usr/local/bin/ton-index-go \
   -pg ${POSTGRES_DSN} \
-  -kvrocks ${KVROCKS_ADDR} \
-  -kvrocks-password ${KVROCKS_PASSWORD} \
   -bind ${TON_API_BIND} \
   -maxconns ${TON_API_MAX_CONNS} \
   $TON_NETWORK_ARGS
@@ -551,7 +452,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now ton-index-go
 ```
 
-## 11. Проверить работу
+## 10. Проверить работу
 
 Посмотреть состояние и логи worker:
 
@@ -569,7 +470,7 @@ sudo -u validator env PGPASSFILE=/etc/ton-indexer/pgpass \
 ```
 
 `finalized_mc_seqno` должен расти и приближаться к head TON-ноды. В логах не
-должно быть повторяющихся ошибок подключения к PostgreSQL или Kvrocks.
+должно быть повторяющихся ошибок подключения к PostgreSQL.
 
 Проверить API:
 
@@ -585,6 +486,6 @@ Swagger доступен по адресу:
 http://<API_PRIVATE_IP>:8081/api/v3/index.html
 ```
 
-Если нужны actions, отдельно выполнить
-[процедуру запуска action classifier](procedures/action-classifier.md):
-classifier является опциональным сервисом.
+Включённый в unit флаг `--enable-classifier` запускает MCH внутри воркера.
+Для [повторной классификации](procedures/action-classifier.md) задайте
+диапазон блоков или идентификатор трейса.

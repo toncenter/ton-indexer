@@ -5,13 +5,12 @@
       - monitoring_stack_name is defined
       - monitoring_stack_name is match('^[a-z0-9][a-z0-9_-]{0,17}$')
       - groups['postgresql'] | default([]) | length > 0
-      - groups['kvrocks'] | default([]) | length > 0
       - groups['monitoring'] | default([]) | length == 1
       - sql_exporter_port is defined
       - sql_exporter_port | int > 0
       - sql_exporter_port | int < 65536
     fail_msg: >-
-      The inventory must define monitoring_stack_name, PostgreSQL and Kvrocks
+      The inventory must define monitoring_stack_name, PostgreSQL
       hosts, one monitoring host, and a valid sql_exporter_port.
 
 - name: Resolve stack render settings
@@ -19,8 +18,6 @@
     prometheus_render_stack_name: "{{ monitoring_stack_name }}"
     prometheus_render_postgresql_hosts: >-
       {{ groups['postgresql'] | default([]) | sort }}
-    prometheus_render_kvrocks_hosts: >-
-      {{ groups['kvrocks'] | default([]) | sort }}
     prometheus_render_sql_exporter_port: "{{ sql_exporter_port | int }}"
 
 - name: Create local Prometheus bundle root

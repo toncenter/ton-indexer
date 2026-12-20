@@ -33,5 +33,14 @@ sql_exporter_targets:
     user: "{{ monitoring_postgres_user }}"
     password: "{{ vault_cold_postgres_monitor_password }}"
     sslmode: "{{ monitoring_postgres_sslmode }}"
+  - name: state
+    cluster: "{{ monitoring_stack_name }}_state"
+    tier: state
+    host: state-db-01.example.internal
+    port: 5432
+    database: "{{ monitoring_postgres_database }}"
+    user: "{{ monitoring_postgres_user }}"
+    password: "{{ vault_state_postgres_monitor_password }}"
+    sslmode: "{{ monitoring_postgres_sslmode }}"
 
 node_exporter_listen_address: 0.0.0.0:9100

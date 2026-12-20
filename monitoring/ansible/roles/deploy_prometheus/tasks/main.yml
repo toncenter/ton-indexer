@@ -212,8 +212,6 @@
        | product([
            'node_exporters',
            'postgres_exporters',
-           'kvrocks_exporters',
-           'sentinel_exporters',
            'sql_exporters'
          ])
        | list }}

@@ -575,8 +575,13 @@ The comparison with the regular API v3 is a separate set that needs a built
 `ton-marker`: `go test -race -tags integration,integration_v3 ./integration`.
 
 The fixtures in `integration/testdata` are indexer rows captured read-only by
-the scripts in `integration/capture`; `verify-fixtures.py` checks their links
-and content hashes.
+the scripts in `integration/capture`. Run `verify-fixtures.py` to check links
+and content hashes. For a new diagnostic sample, install psycopg 3, configure
+the usual libpq environment for standalone or hot, then run
+`python3 integration/capture/capture.py --output <new-directory>`.
+With hot, set `STATE_PG` to a separate state DSN. Use a password file for both
+connections. The capture keeps the original fixture key format and includes
+the current owners at capture time. Keep raw captures outside the repository.
 
 The end-to-end runner builds the binaries and starts its own isolated stack
 on free ports:

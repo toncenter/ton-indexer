@@ -317,37 +317,26 @@ func queryTelemintImpl(addresses []models.AccountAddress, conn SQLQueryer, setti
 	return results, nil
 }
 
-func queryNFTSalesImpl(addresses []models.AccountAddress, conn SQLQueryer, settings models.RequestSettings, store *KvrocksStore) ([]models.NFTSale, error) {
-	allRaw := []models.RawNFTSale{}
-	if store != nil {
-		ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
-		defer cancel_ctx()
-		var err error
-		allRaw, err = store.GetNFTSales(ctx, addresses)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		// Query all three sources
-		sales, err := queryGetgemsSalesImpl(addresses, conn, settings)
-		if err != nil {
-			return nil, err
-		}
-
-		auctions, err := queryGetgemsAuctionsImpl(addresses, conn, settings)
-		if err != nil {
-			return nil, err
-		}
-
-		telemint, err := queryTelemintImpl(addresses, conn, settings)
-		if err != nil {
-			return nil, err
-		}
-
-		// Combine all results
-		allRaw = append(sales, auctions...)
-		allRaw = append(allRaw, telemint...)
+func queryNFTSalesImpl(addresses []models.AccountAddress, conn SQLQueryer, settings models.RequestSettings) ([]models.NFTSale, error) {
+	// Query all three sources
+	sales, err := queryGetgemsSalesImpl(addresses, conn, settings)
+	if err != nil {
+		return nil, err
 	}
+
+	auctions, err := queryGetgemsAuctionsImpl(addresses, conn, settings)
+	if err != nil {
+		return nil, err
+	}
+
+	telemint, err := queryTelemintImpl(addresses, conn, settings)
+	if err != nil {
+		return nil, err
+	}
+
+	// Combine all results
+	allRaw := append(sales, auctions...)
+	allRaw = append(allRaw, telemint...)
 
 	// Parse to NFTSale
 	results := []models.NFTSale{}
@@ -374,18 +363,13 @@ func (db *DbClient) QueryNFTSales(
 		return nil, nil, nil, models.IndexError{Code: 422, Message: "maximum 1000 addresses allowed"}
 	}
 
-	var conn SQLQueryer
-	releaseConn := func() {}
-	var err error
-	if db.Kvrocks == nil {
-		conn, releaseConn, err = db.stateSnapshot(settings)
-		if err != nil {
-			return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
+	conn, releaseConn, err := db.stateSnapshot(settings)
+	if err != nil {
+		return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
 	defer releaseConn()
 
-	res, err := queryNFTSalesImpl(sales_req.Address, conn, settings, db.Kvrocks)
+	res, err := queryNFTSalesImpl(sales_req.Address, conn, settings)
 	if err != nil {
 		return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 	}
@@ -454,10 +438,6 @@ func (db *DbClient) QueryNFTSales(
 		}
 	}
 
-	if db.Kvrocks != nil {
-		book, metadata, err := db.queryKvrocksEnrichment(addr_list, settings)
-		return res, book, metadata, err
-	}
 	book, metadata, err := enrichState(conn, uniqueAccountAddresses(addr_list), settings)
 	return res, book, metadata, err
 }

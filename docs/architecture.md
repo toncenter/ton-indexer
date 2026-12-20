@@ -1,24 +1,20 @@
 # Архитектура TON Indexer
 
-TON Indexer состоит из нескольких независимо запускаемых процессов. Основной
-поток данных начинается в локальной базе TON-ноды, проходит через index worker и
-заканчивается в PostgreSQL и Kvrocks. API и дополнительные сервисы читают уже
-подготовленные данные из этих хранилищ.
+Воркер читает локальную базу TON-ноды. История и текущее состояние (state)
+хранятся в PostgreSQL. В `standalone` обе группы таблиц находятся в одной
+базе. Их также можно разместить в разных базах.
 
 ## Основной поток данных
 
 ```mermaid
 flowchart LR
-    subgraph NodeWorkerHost["TON node + worker host"]
-        Node["TON node DB"] --> Worker["ton-index-postgres: indexing + classification"]
-    end
+    Node["TON node DB"] --> Worker["ton-index-postgres"]
     Node --> Scanner["ton-smc-scanner"]
-    Worker --> PG["PostgreSQL"]
-    Worker --> KV["Kvrocks"]
-    Scanner --> PG
-    Scanner --> KV
-    PG --> API["ton-index-go"]
-    KV --> API
+    Worker --> History["История и действия"]
+    Worker --> State["Текущее состояние"]
+    Scanner -->|снимок на S| State
+    History --> API["ton-index-go"]
+    State --> API
 ```
 
 ## Источник данных
@@ -60,24 +56,25 @@ transactions, messages, traces, actions, NFT/Jetton/staking data, служебн
 должна быть совместима с версиями worker и API: классификация выполняется внутри
 `ton-index-postgres` (`--enable-classifier`), отдельного сервиса классификации нет.
 
-### Kvrocks
+### Границы видимости
 
-Kvrocks используется для данных, которые удобнее получать по ключу:
-current/latest account state, contract interfaces, message contents и другие
-lookup-структуры. При включённом Kvrocks API может объединять результат запросов
-из PostgreSQL с current data из Kvrocks.
+История включает тела сообщений. Воркеры записывают блоки параллельно.
+API показывает непрерывную историю до `finalized_mc_seqno` (`F`) каждой
+базы включительно. Пропуск задерживает публикацию всех следующих блоков.
 
-PostgreSQL и Kvrocks являются независимыми системами хранения. Их progress и
-поведение при failover необходимо рассматривать совместно, особенно если
-репликация асинхронная.
+В live-режиме со state один писатель применяет непрерывные диапазоны
+изменений по порядку. В той же транзакции он продвигает watermark (`W`).
+Запись истории может идти одновременно, но её фиксация ждёт подтверждения
+state. Поэтому адресная книга и другие текущие данные могут быть новее
+возвращаемого блока. В [схеме с тремя базами](runbooks/procedures/hot-cold.md)
+cold самостоятельно записывает вторую копию истории и ведёт собственный `F`.
 
 ### Redis
 
 Redis используется как временное и событийное хранилище. В зависимости от
 включённых подсистем он содержит emulation tasks, pending traces и Pub/Sub
 channels для streaming API. Очередь задач классификации (queued replay) хранится
-не в Redis, а в таблице `_classifier_tasks` в PostgreSQL. Redis не заменяет
-Kvrocks и PostgreSQL.
+в таблице `_classifier_tasks` в PostgreSQL.
 
 ### ClickHouse
 
@@ -110,8 +107,8 @@ Snapshot не создаёт исторические blocks, transactions, mess
 ## API
 
 `ton-index-go` предоставляет REST API и Swagger. Основная часть запросов читает
-исторические и классифицированные данные из PostgreSQL. Запросы current state и
-часть обогащения ответа могут дополнительно обращаться к Kvrocks.
+исторические и классифицированные данные из PostgreSQL. Для актуальных данных и
+обогащения ответов API использует таблицы `standalone` или `state`.
 
 API не индексирует данные самостоятельно. Его можно запускать без worker только
 поверх уже подготовленной базы либо для тестов с пустой/fixture-базой.
@@ -120,7 +117,7 @@ API не индексирует данные самостоятельно. Ег�
 
 ### Metadata
 
-Metadata fetcher получает off-chain данные NFT и Jettons и записывает их в Kvrocks.
+Metadata fetcher получает off-chain данные NFT и Jettons. API читает `address_metadata` из базы со state.
 Эти процессы совершают внешние HTTP/IPFS запросы и должны разворачиваться с учётом сетевой безопасности.
 
 ### Emulation API
@@ -155,9 +152,8 @@ TON-нода/worker: в каждой паре worker работает на ма�
 нужную локальную историю. Этот режим отличается от live leader/standby и требует
 собственного runbook.
 
-Для production высокой доступности необходимо независимо обеспечить failover
-PostgreSQL, Kvrocks, Redis, TON-нод, workers и API. Успешное переключение
-primary не гарантирует автоматическую согласованность PostgreSQL и Kvrocks
-после потери неподтверждённого хвоста.
+При смене primary PostgreSQL воркер сверяет сохранённые границы и
+восстанавливает отстающую часть из TON DB. Подробности приведены в
+[инструкции по восстановлению](runbooks/high-availability.md).
 
 Конкретные топологии перечислены в [deployment.md](deployment.md).

@@ -385,7 +385,7 @@ func (fc *fedConns) calculateBalanceChanges(
 	}
 
 	var state SQLQueryer = conn
-	if len(candidates) > 0 && fc.db.Kvrocks == nil && fc.db.StatePool != fc.db.Pool {
+	if len(candidates) > 0 && fc.db.StatePool != fc.db.Pool {
 		tx, release, err := fc.db.stateSnapshot(settings)
 		if err != nil {
 			return nil, err
@@ -393,7 +393,7 @@ func (fc *fedConns) calculateBalanceChanges(
 		defer release()
 		state = tx
 	}
-	wallets, err := checkJettonWallets(candidates, state, fc.db.Kvrocks, settings)
+	wallets, err := checkJettonWallets(candidates, state, settings)
 	if err != nil {
 		return nil, err
 	}
@@ -424,28 +424,10 @@ func fetchTraceBounds(ctx context.Context, conn *pgxpool.Conn, traceId models.Ha
 func checkJettonWallets(
 	candidates []models.AccountAddress,
 	conn SQLQueryer,
-	store *KvrocksStore,
 	settings models.RequestSettings,
 ) (map[models.AccountAddress]walletInfo, error) {
 	res := make(map[models.AccountAddress]walletInfo, len(candidates))
 	if len(candidates) == 0 {
-		return res, nil
-	}
-
-	if store != nil {
-		ctx, cancel := requestContext(settings)
-		defer cancel()
-		wallets, err := store.GetJettonWallets(ctx, candidates)
-		if err != nil {
-			return nil, err
-		}
-		for _, wallet := range wallets {
-			res[wallet.Address] = walletInfo{
-				address:      wallet.Address,
-				owner:        wallet.Owner,
-				jettonMaster: wallet.Jetton,
-			}
-		}
 		return res, nil
 	}
 

@@ -88,7 +88,7 @@ void check_jetton_history(pqxx::connection& connection, pqxx::connection& observ
     std::vector<InsertTaskStruct> tasks;
     for (auto seqno : {101U, 100U, 102U, 103U}) {
         auto item = task(seqno, 1788220800, "1");
-        // History has no dependency on optional Gramstat snapshots or Kvrocks.
+        // History has no dependency on optional Gramstat snapshots.
         item.parsed_block_->account_deltas_.reset();
         schema::JettonWalletState row{address, seqno, 1788220800, 9007199254740993ULL + seqno, std::nullopt, {}};
         if (seqno == 100 || seqno == 103) {

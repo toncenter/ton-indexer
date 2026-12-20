@@ -8,7 +8,6 @@ import (
 	"flag"
 	"fmt"
 	"log"
-	"os"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -2728,15 +2727,6 @@ func main() {
 	test()
 	var timeout_ms int
 	var redis_dsn string
-	var kvrocks_addr string
-	var kvrocks_sentinels string
-	var kvrocks_sentinel_master string
-	var kvrocks_user string
-	var kvrocks_password string
-	var kvrocks_db int
-	var kvrocks_replica_reads bool
-	var kvrocks_staleness_blocks int64
-	var kvrocks_replica_refresh_ms int64
 	var hotcold_split_ttl_ms int64
 
 	flag.StringVar(&settings.PgDsn, "pg", "postgresql://localhost:5432", "PostgreSQL connection string")
@@ -2767,15 +2757,6 @@ func main() {
 	flag.IntVar(&settings.MaxThreads, "threads", 0, "Number of threads")
 	flag.StringVar(&settings.CacheServiceUrl, "cache-service-url", "", "Cache service url")
 	flag.StringVar(&redis_dsn, "redis", "", "Redis connection string")
-	flag.StringVar(&kvrocks_addr, "kvrocks", "", "Kvrocks address or Redis URL for point-state reads")
-	flag.StringVar(&kvrocks_sentinels, "kvrocks-sentinels", "", "Comma-separated Kvrocks Sentinel addresses")
-	flag.StringVar(&kvrocks_sentinel_master, "kvrocks-sentinel-master", "", "Kvrocks Sentinel master name")
-	flag.StringVar(&kvrocks_user, "kvrocks-user", "", "Kvrocks username")
-	flag.StringVar(&kvrocks_password, "kvrocks-password", "", "Kvrocks password")
-	flag.IntVar(&kvrocks_db, "kvrocks-db", 0, "Kvrocks database number")
-	flag.BoolVar(&kvrocks_replica_reads, "kvrocks-replica-reads", false, "Read from Kvrocks replicas discovered via Sentinel")
-	flag.Int64Var(&kvrocks_staleness_blocks, "kvrocks-staleness-blocks", 5, "Max watermark lag in masterchain blocks for a Kvrocks replica to serve reads")
-	flag.Int64Var(&kvrocks_replica_refresh_ms, "kvrocks-replica-refresh-ms", 300, "Kvrocks replica discovery and freshness poll interval in milliseconds")
 	flag.Parse()
 	settings.Request.Timeout = time.Duration(timeout_ms) * time.Millisecond
 	if settings.CacheServiceUrl != "" && settings.Request.DnsSelfAssignedOnly {
@@ -2793,33 +2774,12 @@ func main() {
 	}
 
 	var err error
-	var kvrocks_store *crud.KvrocksStore
-	if kvrocks_addr != "" || kvrocks_sentinels != "" {
-		kvrocks_store, err = crud.NewKvrocksStore(crud.KvrocksConfig{
-			Addr:               kvrocks_addr,
-			SentinelAddrs:      crud.ParseKvrocksSentinelAddrs(kvrocks_sentinels),
-			SentinelMasterName: kvrocks_sentinel_master,
-			Username:           kvrocks_user,
-			Password:           kvrocks_password,
-			DB:                 kvrocks_db,
-			ReplicaReads:       kvrocks_replica_reads,
-			StalenessBlocks:    kvrocks_staleness_blocks,
-			ReplicaRefresh:     time.Duration(kvrocks_replica_refresh_ms) * time.Millisecond,
-		})
-		if err != nil {
-			log.Fatal(err)
-			os.Exit(63)
-		}
-		defer kvrocks_store.Close()
-		log.Println("Kvrocks point-state reads enabled")
-	}
-
 	pool, err = crud.NewAPIClient(crud.DatabaseConfig{
 		PG: settings.PgDsn, Hot: settings.PgHotDsn, State: settings.PgStateDsn,
 		StateReplica: settings.PgStateReplicaDsn,
 		MaxConns:     settings.MaxConns, MinConns: settings.MinConns,
 		SplitTTL: time.Millisecond * time.Duration(hotcold_split_ttl_ms),
-	}, kvrocks_store)
+	})
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -2838,9 +2798,11 @@ func main() {
 	if err = parse.LoadMarketplaceCache(pool.StatePool); err != nil {
 		log.Printf("Warning: Failed to load marketplace cache: %v", err)
 	}
-	emulatedTracesRepository, err = emulated.NewRepository(redis_dsn)
-	if err != nil {
-		log.Printf("Error creating emulated traces repository: %s", err.Error())
+	if redis_dsn != "" {
+		emulatedTracesRepository, err = emulated.NewRepository(redis_dsn)
+		if err != nil {
+			log.Printf("Error creating emulated traces repository: %s", err.Error())
+		}
 	}
 	// web server
 	config := fiber.Config{

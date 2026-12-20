@@ -80,7 +80,7 @@
             recursive: yes
             delete: no
 
-        - name: Build ton-index-go and ton-metadata-fetcher
+        - name: Build the PostgreSQL worker and migrator
           ansible.builtin.shell: |
             set -e
             cmake -DCMAKE_BUILD_TYPE=Release \
@@ -115,7 +115,8 @@
             path: "{{ builddir.path }}"
             state: absent
 
-- name: Run migrations and deploy ton-index-postgres service
+# Prepare the schema and pgpass as described in docs/runbooks/standard-deployment.md.
+- name: Deploy ton-index-postgres service
   hosts: "{{ stack_name }}__worker_nodes"
   become: true
   tags: [deploy]
@@ -138,31 +139,6 @@
             enabled: false
             daemon_reload: true
           ignore_errors: true
-
-        - name: Copy migrate binary
-          ansible.builtin.copy:
-            src: "artifacts/ton-index-postgres-migrate"
-            dest: "{{ deploy_path }}/{{ service_name }}_migrate"
-            mode: "0755"
-            owner: root
-            group: root
-
-        # Migration commented for v1.3
-        # - name: Run migration (fails the block if rc != 0)
-        #   run_once: true
-        #   ansible.builtin.command:
-        #     argv:
-        #       - "{{ deploy_path }}/{{ service_name }}_migrate"
-        #       - "--pg"
-        #       - "postgresql://{{ pg_master_user }}:{{ pg_master_password }}@{{ pg_master_host }}:5432/{{ pg_database }}"
-        #       - "--no-create-indexes"
-        #       - "--rerun-last-migration"
-        #   register: migrate_result
-
-        # - name: Assert migration succeeded
-        #   ansible.builtin.assert:
-        #     that: migrate_result.rc == 0
-        #     fail_msg: "DB migration failed. Rolling back to previously running service."
 
         - name: Copy ton-index-postgres binary
           ansible.builtin.copy:
@@ -200,13 +176,6 @@
             enabled: true
             daemon_reload: true
 
-        # Optional: stop the rollout everywhere if migration failed
-        - name: End the play due to migration failure
-          run_once: true
-          ansible.builtin.meta: end_play
-
-      always:
-        - name: Clean up migrate binary
-          ansible.builtin.file:
-            path: "{{ deploy_path }}/{{ service_name }}_migrate"
-            state: absent
+        - name: Report worker deployment failure
+          ansible.builtin.fail:
+            msg: "Failed to deploy {{ service_name }}"

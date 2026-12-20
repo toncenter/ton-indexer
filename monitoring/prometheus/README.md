@@ -12,8 +12,6 @@ monitoring/build/prometheus/ton_index/       /etc/prometheus/ton-indexer/ton_ind
 └── file_sd/                                └── file_sd/
     ├── node_exporters.json                     ├── node_exporters.json
     ├── postgres_exporters.json                 ├── postgres_exporters.json
-    ├── kvrocks_exporters.json                  ├── kvrocks_exporters.json
-    ├── sentinel_exporters.json                 ├── sentinel_exporters.json
     └── sql_exporters.json                      └── sql_exporters.json
 ```
 
@@ -21,15 +19,13 @@ The generated jobs are:
 
 - `node_exporter_<stack>`
 - `postgres_exporter_<stack>`
-- `kvrocks_exporter_<stack>`
-- `sentinel_exporter_<stack>`
 - `sql_exporter_<stack>`
 - `sql_exporter_internal_<stack>`
 - `ton_webhooks_<stack>` (empty until `prometheus_webhooks_targets` is configured)
 
 Infrastructure targets receive `environment`, `cluster`, `tier`, `instance`, and
 `service` labels. Webhook targets receive `environment` and `service`; instance
-is the target host:port, and network/role come from the application. The generated files contain no database or Kvrocks
+is the target host:port, and network/role come from the application. The generated files contain no database
 passwords.
 
 Run from `monitoring/ansible`:

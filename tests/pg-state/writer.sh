@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 : "${TON_DB:?}" "${OUT:?}" "${A:?}" "${B:?}" "${ARCHIVE_DB:?}" "${ARCHIVE_PORT:?}"
-: "${PGPORT:=5020}" "${IMAGE:=toncenter/ton-indexer-worker:v1.3.0}"
+: "${PGPORT:=5020}" "${IMAGE:=toncenter/ton-indexer-worker:v1.4.0}"
 [[ $1 =~ ^[a-z][a-z0-9_]{0,32}$ && $A =~ ^[1-9][0-9]*$ && $B =~ ^[1-9][0-9]*$ && $A -lt $B && B-A -le 64 ]]
 export PGUSER=${PGUSER:-postgres} PGHOST=${PGHOST:-127.0.0.1} PGPORT
 prefix=$1

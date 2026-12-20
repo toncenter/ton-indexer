@@ -26,7 +26,7 @@ func (f *readerFixture) rest(t *testing.T) *crud.DbClient {
 	if f.state != nil {
 		cfg.State = f.state.pool.Config().ConnString()
 	}
-	db, err := crud.NewAPIClient(cfg, nil)
+	db, err := crud.NewAPIClient(cfg)
 	storeOK(t, err)
 	t.Cleanup(db.Close)
 	return db

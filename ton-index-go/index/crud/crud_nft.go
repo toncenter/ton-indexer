@@ -342,27 +342,6 @@ func (db *DbClient) QueryNFTCollections(
 	nft_req models.NFTCollectionRequest,
 	settings models.RequestSettings,
 ) ([]models.NFTCollection, models.AddressBook, models.Metadata, error) {
-	if db.Kvrocks != nil {
-		ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
-		defer cancel_ctx()
-		res, err := db.Kvrocks.QueryNFTCollections(ctx, nft_req, settings)
-		if err != nil {
-			return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-		addr_list := []models.AccountAddress{}
-		for _, t := range res {
-			addr_list = append(addr_list, t.Address)
-			if t.OwnerAddress != nil {
-				addr_list = append(addr_list, *t.OwnerAddress)
-			}
-		}
-		book, metadata, err := db.queryKvrocksEnrichment(addr_list, settings)
-		if err != nil {
-			return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-		return res, book, metadata, nil
-	}
-
 	query, err := buildNFTCollectionsQuery(nft_req, settings)
 	if settings.DebugRequest {
 		log.Println("Debug query:", query)
@@ -411,20 +390,6 @@ func (db *DbClient) QueryNFTItems(
 	nft_req models.NFTItemRequest,
 	settings models.RequestSettings,
 ) ([]models.NFTItem, models.AddressBook, models.Metadata, error) {
-	if db.Kvrocks != nil {
-		ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
-		defer cancel_ctx()
-		res, err := db.Kvrocks.QueryNFTItems(ctx, nft_req, settings)
-		if err != nil {
-			return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-		book, metadata, err := db.queryKvrocksEnrichment(nftItemAddresses(res), settings)
-		if err != nil {
-			return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
-		}
-		return res, book, metadata, nil
-	}
-
 	query, args, err := buildNFTItemsQuery(nft_req, settings)
 	if settings.DebugRequest {
 		log.Println("Debug query:", query)

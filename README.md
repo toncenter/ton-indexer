@@ -48,33 +48,29 @@ and a burn-start marker at MC **30410593**.
 ### Setup Instructions
 
 ```bash
-git clone --recursive --branch master https://github.com/toncenter/ton-indexer.git
+git clone --recursive --branch v1.4 https://github.com/toncenter/ton-indexer.git
 cd ton-indexer
 
 # Copy and configure the environment file
 cp .env.example .env
 nano .env   # Set TON_WORKER_FROM and other variables as needed
 
-# Set PostgreSQL password
-mkdir private
-echo -n "My53curePwD" > private/postgres_password
+# Create a password for this new database
+mkdir -p private
+(umask 077 && openssl rand -hex 24 > private/postgres_password)
 
-# Pull images and start the stack
-docker compose pull
-docker compose up -d
-
-# To run ton-indexer with metadata services
-docker compose --profile metadata pull
-docker compose --profile metadata up -d
-
-# To run emulate api
-docker compose --profile emulate pull
-docker compose --profile emulate up -d
+docker compose build
+docker compose up -d --no-build --pull never
 ```
+
+This starts one standalone PostgreSQL database, a one-shot migrator, one worker
+and the API. A fresh start at `TON_WORKER_FROM` only populates state for accounts
+touched since that block. For a full snapshot, archive import, optional profiles
+or separate history and state databases see the [deployment guide](docs/deployment.md).
 
 Once the stack is running, the REST API and interactive Swagger are available at `localhost:8081/`.
 
-> **Production Tip:** PostgreSQL, Kvrocks, the API, and other indexer services
+> **Production Tip:** PostgreSQL, the API, and other indexer services
 > may run on separate machines. The index worker itself must run on the same
 > machine as the TON full node because it reads the node database locally.
 
@@ -82,21 +78,14 @@ Once the stack is running, the REST API and interactive Swagger are available at
 
 ## How to point TON Index worker to existing PostgreSQL instance
 
-1. Stop and remove the bundled PostgreSQL container (add `-v` flag to remove the volume as well):
+Create an empty database with the matching pgton extension installed. Set
+the PostgreSQL host, port, database, user and password file in `.env`. With
+the images built, run the migration once before starting the two services.
 
-   ```bash
-   docker compose rm postgres
-   ```
-
-2. Create new PostgreSQL database.
-
-3. Set PostgreSQL credentials and host in the `.env` file.
-
-4. Start relevant services: 
-
-   ```bash
-   docker compose up -d run-migrations index-worker index-api
-   ```
+```bash
+docker compose run --rm --no-deps run-migrations
+docker compose up -d --no-deps --no-build --pull never index-worker index-api
+```
 
 ## How to run TON Index worker independently
 
@@ -115,15 +104,15 @@ This is useful when you want to:
 
 1. Ensure your current version only differs from the latest by patch version. Major/minor upgrades are not supported and require clean DB.
 
-2. Pull the latest source and container images:
+2. Update the source and build the images:
 
     ```bash
     git pull
     git submodule update --init --recursive
-    docker compose pull
+    docker compose build
     ```
 
-3. Run new version: `docker compose up -d`
+3. Run the new version with `docker compose up -d --no-build --pull never`
 
 4. Check logs:
 

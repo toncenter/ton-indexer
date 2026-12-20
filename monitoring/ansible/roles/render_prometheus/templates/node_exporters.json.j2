@@ -1,6 +1,5 @@
 [
-{% set node_hosts = (prometheus_render_postgresql_hosts | union(prometheus_render_kvrocks_hosts)) | sort %}
-{% for host in node_hosts %}
+{% for host in prometheus_render_postgresql_hosts %}
   {
     "targets": ["{{ hostvars[host].prometheus_target_address | default(hostvars[host].ansible_host | default(host)) }}:9100"],
     "labels": {
