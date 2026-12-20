@@ -129,7 +129,7 @@ func queryMultisigImpl(query string, conn SQLQueryer, settings models.RequestSet
 		multisigs = append(multisigs, *multisig)
 	}
 
-	return multisigs, nil
+	return multisigs, rows.Err()
 }
 
 func queryMultisigOrderImpl(query string, conn SQLQueryer, settings models.RequestSettings, args ...any) ([]models.MultisigOrder, error) {
@@ -151,7 +151,7 @@ func queryMultisigOrderImpl(query string, conn SQLQueryer, settings models.Reque
 		orders = append(orders, *order)
 	}
 
-	return orders, nil
+	return orders, rows.Err()
 }
 
 func (db *DbClient) QueryMultisigs(

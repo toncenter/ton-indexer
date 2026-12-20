@@ -75,30 +75,35 @@ func (db *DbClient) QueryActionsV2(
 	defer release()
 
 	page := tracePageRequest{window: w, seqno: req.McSeqno, offset: offset, limit: int(limit), byID: actionsHasIdFilter(req)}
-	fetch := func(conn *pgxpool.Conn, offset, limit int) ([]models.RawAction, error) {
+	fetch := func(conn *pgxpool.Conn, offset, limit int) ([]actionRow, error) {
 		query := buildActionsOffsetQueryV2(parts, offset, limit)
 		return queryRawActionsImpl(query, conn, settings, parts.args...)
 	}
 
-	var raw []models.RawAction
+	var rows []tracePageRow[actionRow]
 	var actions []models.Action
 	var addresses map[models.AccountAddress]bool
 	var msgs messageBatch
 	for {
-		rows, sources, err := readTracePage(fc, page, settings, fetch, actionMergeKey, actionOrderKey(w.orderByNow))
+		rows, err = readTracePage(fc, page, settings, fetch, actionMergeKey, actionOrderKey(w.orderByNow))
 		if err != nil {
 			return nil, nil, nil, nil, err
 		}
-		raw = rows
-		actions = make([]models.Action, len(raw))
+		actions = make([]models.Action, 0, len(rows))
+		sources := pageSources{}
 		addresses = make(map[models.AccountAddress]bool)
-		for i := range raw {
-			parse.CollectAddressesFromAction(&addresses, &raw[i])
-			action, err := parse.ParseRawAction(&raw[i])
+		for _, row := range rows {
+			if row.value.unreadable {
+				continue
+			}
+			raw := row.value.RawAction
+			parse.CollectAddressesFromAction(&addresses, raw)
+			action, err := parse.ParseRawAction(raw)
 			if err != nil {
 				return nil, nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
 			}
-			actions[i] = *action
+			sources[row.conn] = append(sources[row.conn], len(actions))
+			actions = append(actions, *action)
 		}
 		msgs = nil
 		retry := false
@@ -127,8 +132,9 @@ func (db *DbClient) QueryActionsV2(
 	release()
 
 	var nextCursor *string
-	if n := len(raw); n > 0 && n == int(limit) {
-		cur, cerr := actionsCursorAfter(&raw[n-1], w.orderByNow, w.sortDesc)
+	// Advance over every SQL row, including a page with no decodable payloads.
+	if n := len(rows); n == int(limit) && n > 0 {
+		cur, cerr := actionsCursorAfter(rows[n-1].value.RawAction, w.orderByNow, w.sortDesc)
 		var token string
 		if cerr == nil {
 			token, cerr = cur.encode()
@@ -155,27 +161,27 @@ type actionKey struct {
 	seqnoEnd int32
 }
 
-func actionMergeKey(a *models.RawAction, byTime bool) (tracePageKey, error) {
-	cursor, err := actionsCursorAfter(a, byTime, false)
+func actionMergeKey(a *actionRow, byTime bool) (tracePageKey, error) {
+	cursor, err := actionsCursorAfter(a.RawAction, byTime, false)
 	if err != nil {
 		return tracePageKey{}, err
 	}
 	return tracePageKey{
 		traceRowID: traceRowID{traceID: string(cursor.TraceId[:]), actionID: string(cursor.ActionId[:]), height: a.TraceMcSeqnoEnd},
-		traceEnd:   uint64(cursor.TraceEnd), actionEnd: uint64(cursor.End),
+		traceEnd:   uint64(cursor.TraceEnd), actionEnd: uint64(cursor.End), unreadable: a.unreadable,
 	}, nil
 }
 
-// actionOrderKey returns the row's router sort key; action keys are non-null.
-func actionOrderKey(orderByNow bool) func(*models.RawAction) *uint64 {
-	if orderByNow {
-		return func(a *models.RawAction) *uint64 {
-			v := uint64(a.TraceEndUtime)
-			return &v
+// A damaged row cannot prove that hot has a full readable page.
+func actionOrderKey(orderByNow bool) func(*actionRow) *uint64 {
+	return func(a *actionRow) *uint64 {
+		if a.unreadable {
+			return nil
 		}
-	}
-	return func(a *models.RawAction) *uint64 {
 		v := uint64(a.TraceEndLt)
+		if orderByNow {
+			v = uint64(a.TraceEndUtime)
+		}
 		return &v
 	}
 }

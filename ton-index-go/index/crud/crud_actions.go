@@ -52,7 +52,12 @@ func queryActionsAccountsImpl(actions []models.Action, idxs []int, conn *pgxpool
 	return rows.Err()
 }
 
-func queryRawActionsImpl(query string, conn *pgxpool.Conn, settings models.RequestSettings, args ...any) ([]models.RawAction, error) {
+type actionRow struct {
+	*models.RawAction
+	unreadable bool
+}
+
+func queryRawActionsImpl(query string, conn *pgxpool.Conn, settings models.RequestSettings, args ...any) ([]actionRow, error) {
 	if settings.DebugRequest {
 		log.Println("Debug query:", query, "Args:", args)
 	}
@@ -63,17 +68,16 @@ func queryRawActionsImpl(query string, conn *pgxpool.Conn, settings models.Reque
 		return nil, err
 	}
 	defer rows.Close()
-	var actions []models.RawAction
+	var actions []actionRow
 	for rows.Next() {
 		action, err := parse.ScanRawAction(rows)
-		if errors.Is(err, parse.ErrPayloadDecode) {
-			log.Printf("failed to scan raw action: %v", err)
-			continue
-		}
-		if err != nil {
+		if err != nil && !errors.Is(err, parse.ErrPayloadDecode) {
 			return nil, err
 		}
-		actions = append(actions, *action)
+		if err != nil {
+			log.Printf("failed to scan raw action: %v", err)
+		}
+		actions = append(actions, actionRow{RawAction: action, unreadable: err != nil})
 	}
 	return actions, rows.Err()
 }

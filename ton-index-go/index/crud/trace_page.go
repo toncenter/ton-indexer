@@ -30,6 +30,7 @@ type traceRowID struct {
 type tracePageKey struct {
 	traceRowID
 	traceEnd, actionEnd uint64
+	unreadable          bool
 }
 
 func (k tracePageKey) compare(other tracePageKey) int {
@@ -44,63 +45,74 @@ type tracePageRow[T any] struct {
 }
 
 func mixedTracePage[T any](fc *fedConns, p tracePageRequest, fetch func(*pgxpool.Conn, int, int) ([]T, error),
-	key func(*T, bool) (tracePageKey, error)) ([]T, pageSources, error) {
-	read := func(conn *pgxpool.Conn) ([]tracePageRow[T], error) {
+	key func(*T, bool) (tracePageKey, error)) ([]tracePageRow[T], error) {
+	read := func(cold bool) ([]tracePageRow[T], error) {
+		conn, err := fc.conn(cold)
+		if err != nil {
+			return nil, err
+		}
 		rows, err := fetch(conn, 0, p.offset+p.limit)
 		if err != nil {
 			return nil, err
 		}
-		items := make([]tracePageRow[T], len(rows))
-		for i := range rows {
-			k, err := key(&rows[i], p.window.orderByNow)
+		items := sourceRows(conn, rows)
+		for i := range items {
+			items[i].key, err = key(items[i].value, p.window.orderByNow)
 			if err != nil {
 				return nil, err
 			}
-			items[i] = tracePageRow[T]{k, conn, &rows[i]}
 		}
 		return items, nil
 	}
-	items, err := hotThenCold(fc, -1, read, func(r *tracePageRow[T]) traceRowID { return r.key.traceRowID }, nil)
+	hot, _ := read(false) // A failed hot read falls back to the archive.
+	cold, err := read(true)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	// Either database may be ahead. Preserve the SQL order across the overlap.
+	// Prefer hot in the overlap, unless only the archive can decode the action.
+	positions := make(map[traceRowID]int, len(hot))
+	for i, item := range hot {
+		positions[item.key.traceRowID] = i
+	}
+	items := hot
+	for _, item := range cold {
+		if i, ok := positions[item.key.traceRowID]; ok {
+			if items[i].key.unreadable && !item.key.unreadable {
+				items[i] = item
+			}
+		} else {
+			items = append(items, item)
+		}
+	}
 	slices.SortStableFunc(items, func(a, b tracePageRow[T]) int {
 		if p.window.sortDesc {
 			return b.key.compare(a.key)
 		}
 		return a.key.compare(b.key)
 	})
-	items = slicePage(items, p.offset, p.limit)
-	rows := make([]T, len(items))
-	sources := pageSources{}
-	for i, item := range items {
-		rows[i] = *item.value
-		sources[item.conn] = append(sources[item.conn], i)
-	}
-	return rows, sources, nil
+	return slicePage(items, p.offset, p.limit), nil
 }
 
 func readTracePage[T any](fc *fedConns, p tracePageRequest, settings models.RequestSettings,
 	fetch func(*pgxpool.Conn, int, int) ([]T, error), key func(*T, bool) (tracePageKey, error), order func(*T) *uint64,
-) ([]T, pageSources, error) {
+) ([]tracePageRow[T], error) {
 	if p.seqno != nil || p.archiveOnly || !fc.federated {
 		cold := p.archiveOnly || p.seqno == nil || fc.coldForSeqno(uint64(*p.seqno))
 		conn, err := fc.conn(cold)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		if p.seqno != nil {
 			exists, err := queryBlockExists(*p.seqno, conn, settings)
 			if err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 			if !exists {
-				return nil, nil, models.IndexError{Code: 404, Message: fmt.Sprintf("masterchain block %d not found", *p.seqno)}
+				return nil, models.IndexError{Code: 404, Message: fmt.Sprintf("masterchain block %d not found", *p.seqno)}
 			}
 		}
 		rows, err := fetch(conn, p.offset, p.limit)
-		return rows, singleSource(conn, len(rows)), err
+		return sourceRows(conn, rows), err
 	}
 
 	w := p.window
@@ -120,24 +132,21 @@ func readTracePage[T any](fc *fedConns, p tracePageRequest, settings models.Requ
 		return fetch(conn, p.offset, p.limit)
 	}, order, p.limit, floor)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	conn := fc.hotConn
 	if cold {
 		conn = fc.coldConn
 	}
-	return rows, singleSource(conn, len(rows)), nil
+	return sourceRows(conn, rows), nil
 }
 
-func singleSource(conn *pgxpool.Conn, count int) pageSources {
-	if count == 0 {
-		return nil
+func sourceRows[T any](conn *pgxpool.Conn, rows []T) []tracePageRow[T] {
+	items := make([]tracePageRow[T], len(rows))
+	for i := range rows {
+		items[i] = tracePageRow[T]{conn: conn, value: &rows[i]}
 	}
-	idxs := make([]int, count)
-	for i := range idxs {
-		idxs[i] = i
-	}
-	return pageSources{conn: idxs}
+	return items
 }
 
 func (db *DbClient) enrichHistoryPage(addresses map[models.AccountAddress]bool, settings models.RequestSettings) (models.AddressBook, models.Metadata, error) {

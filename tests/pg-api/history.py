@@ -359,6 +359,19 @@ def exercise(role, db, dsn, state):
             good, = get("actions", trace_id=key(101))["actions"]
             trace, = get("traces", trace_id=key(101), include_actions=True)["traces"]
             assert good["action_id"] == key(902) and trace["actions"] == [good]
+            params = dict(limit=2, include_accounts=True, include_transactions=True)
+            first = get("actions", **params)
+            assert [a["action_id"] for a in first["actions"]] == [key(902)]
+            # The last SQL row is unreadable. It still sets the cursor position.
+            following = get("actions", cursor=first["next_cursor"], **params)
+            assert [a["action_id"] for a in following["actions"]] == [key(202), key(200)]
+            ascending = get("actions", trace_id=key(101), sort="asc", **params)
+            action, = ascending["actions"]
+            assert action["action_id"] == key(902) and action["accounts"] == [ACCOUNT]
+            assert action["transactions_full"][0]["hash"] == key(103)
+            db.execute("UPDATE actions SET payload=decode('ff','hex') WHERE action_id=%s", (key(902),))
+            empty = get("actions", **params)
+            assert empty["actions"] == [] and empty["next_cursor"] == first["next_cursor"]
         if hot:
             db.execute("ALTER TABLE unpublished RENAME TO _ton_hot_cold_split")
             db.execute("INSERT INTO _ton_hot_cold_split VALUES (1,102,102,%s)", (2**31 + 102,))
@@ -439,6 +452,20 @@ def main():
                 for a in rows:
                     assert a["accounts"] == [ACCOUNT] and len(a["transactions_full"]) == 1
             track(hot, 104)
+            hot.execute("UPDATE actions SET payload=decode('ff','hex') WHERE action_id=%s", (key(902),))
+            # Both a short readable hot page and an overlapping ID lookup can use the archive copy.
+            params = dict(limit=1, include_accounts=True, include_transactions=True)
+            ids = dict(action_id=[key(902), key(200)])
+            for filters in ({}, ids):
+                page = get("actions", **filters, **params)
+                action, = page["actions"]
+                assert action["action_id"] == key(902) and action["accounts"] == [ACCOUNT]
+                assert action["transactions_full"][0]["hash"] == key(103)
+            cold.execute("UPDATE actions SET payload=decode('ff','hex') WHERE action_id=%s", (key(902),))
+            empty = get("actions", **ids, **params)
+            assert empty["actions"] == []
+            tail = get("actions", cursor=empty["next_cursor"], **ids, **params)
+            assert [a["action_id"] for a in tail["actions"]] == [key(200)]
         print("hot + cold + state OK")
         for args in [
             ["-pg", state_dsn],

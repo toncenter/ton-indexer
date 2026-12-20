@@ -265,6 +265,20 @@ def check_metadata_queue(db, get):
     raise AssertionError("metadata task missing from state")
 
 
+def check_multisig_read_errors(db, pg):
+    with api(pg + " lock_timeout=200ms") as get:
+        for table, endpoint, field, params in (
+            ("multisig", "multisig/wallets", "multisigs", dict(address=addr(10), include_orders=False)),
+            ("multisig_orders", "multisig/orders", "orders", dict(address=addr(11))),
+        ):
+            # Warm the prepared statement so the lock times out during execution.
+            assert get(endpoint, **params)[field]
+            with db.transaction():
+                db.execute(f"LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE")
+                failure = get(endpoint, status=500, **params)
+                assert "lock timeout" in failure["error"], failure
+
+
 def run(role, archive=False):
     with ExitStack() as stack:
         history, pg = stack.enter_context(database(role))
@@ -296,6 +310,7 @@ def run(role, archive=False):
                 assert row["transaction_lt"] == "100"  # The retry uses cold's own F.
             check_metadata_queue(state, get)
         if role == "standalone":
+            check_multisig_read_errors(state, pg)
             with api(pg) as get:
                 assert "self_assigned" not in get("dns/records", domain="mine.ton")["records"][0]
                 assert get("addressBook", address=ACCOUNT)[ACCOUNT]["domain"] == "a.ton"

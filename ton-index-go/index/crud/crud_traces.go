@@ -207,11 +207,16 @@ func (db *DbClient) QueryTraces(
 	var traces []models.Trace
 	var addresses map[models.AccountAddress]bool
 	for {
-		rows, sources, err := readTracePage(fc, page, settings, fetch, traceMergeKey, traceOrderKey(page.window.orderByNow))
+		rows, err := readTracePage(fc, page, settings, fetch, traceMergeKey, traceOrderKey(page.window.orderByNow))
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		traces = rows
+		traces = make([]models.Trace, len(rows))
+		sources := pageSources{}
+		for i, row := range rows {
+			traces[i] = *row.value
+			sources[row.conn] = append(sources[row.conn], i)
+		}
 		addresses = make(map[models.AccountAddress]bool)
 		retry := false
 		for conn, idxs := range sources {
@@ -309,7 +314,10 @@ func (fc *fedConns) enrichTraces(conn *pgxpool.Conn, traces []models.Trace, idxs
 			return false, err
 		}
 		for i := range raw {
-			a := &raw[i]
+			if raw[i].unreadable {
+				continue
+			}
+			a := raw[i].RawAction
 			for _, trace := range byID[*a.TraceId] {
 				if trace.McSeqnoEnd != a.TraceMcSeqnoEnd {
 					continue

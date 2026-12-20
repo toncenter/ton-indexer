@@ -1347,6 +1347,7 @@ func extraInt64(extra map[string]interface{}, key string) (int64, bool, error) {
 	}
 }
 
+// ScanRawAction retains the SQL sort keys when only the payload is unreadable.
 func ScanRawAction(row pgx.Row) (*models.RawAction, error) {
 	var act models.RawAction
 	var payload []byte
@@ -1362,7 +1363,7 @@ func ScanRawAction(row pgx.Row) (*models.RawAction, error) {
 		return nil, err
 	}
 	if err := DecodeActionPayload(payload, &act); err != nil {
-		return nil, fmt.Errorf("trace_id=%v action_id=%v: %w", act.TraceId, act.ActionId, err)
+		return &act, fmt.Errorf("trace_id=%v action_id=%v: %w", act.TraceId, act.ActionId, err)
 	}
 	return &act, nil
 }
