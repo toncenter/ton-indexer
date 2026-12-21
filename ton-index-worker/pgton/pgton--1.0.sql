@@ -44,6 +44,8 @@ CREATE FUNCTION tonhash_ge(tonhash, tonhash) RETURNS bool
    AS 'MODULE_PATHNAME', 'tonhash_ge' LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 CREATE FUNCTION tonhash_cmp(tonhash, tonhash) RETURNS int4
    AS 'MODULE_PATHNAME', 'tonhash_cmp' LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+CREATE FUNCTION tonhash_sortsupport(internal) RETURNS void
+   AS 'MODULE_PATHNAME', 'tonhash_sortsupport' LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 CREATE FUNCTION tonhash_hash(tonhash) RETURNS int4
    AS 'MODULE_PATHNAME', 'tonhash_hash' LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 CREATE FUNCTION tonhash_hash_extended(tonhash, int8) RETURNS int8
@@ -88,7 +90,9 @@ CREATE OPERATOR CLASS tonhash_ops
         OPERATOR        3       = ,
         OPERATOR        4       >= ,
         OPERATOR        5       > ,
-        FUNCTION        1       tonhash_cmp(tonhash, tonhash);
+        FUNCTION        1       tonhash_cmp(tonhash, tonhash),
+        FUNCTION        2       tonhash_sortsupport(internal),
+        FUNCTION        4       pg_catalog.btequalimage(oid);
 
 CREATE OPERATOR CLASS tonhash_hash_ops
     DEFAULT FOR TYPE tonhash USING hash AS
@@ -189,7 +193,9 @@ CREATE OPERATOR CLASS tonaddr_ops
         OPERATOR        3       = ,
         OPERATOR        4       >= ,
         OPERATOR        5       > ,
-        FUNCTION        1       tonaddr_cmp(tonaddr, tonaddr);
+        FUNCTION        1       tonaddr_cmp(tonaddr, tonaddr),
+        FUNCTION        2       pg_catalog.bytea_sortsupport(internal),
+        FUNCTION        4       pg_catalog.btequalimage(oid);
 
 CREATE OPERATOR CLASS tonaddr_hash_ops
     DEFAULT FOR TYPE tonaddr USING hash AS
@@ -231,9 +237,6 @@ CREATE TYPE tonbytes (
 
 CREATE CAST (tonbytes AS bytea) WITHOUT FUNCTION;
 CREATE CAST (bytea AS tonbytes) WITHOUT FUNCTION;
-
-CREATE FUNCTION tonbytes_sortsupport(internal) RETURNS void
-   AS 'bytea_sortsupport' LANGUAGE internal IMMUTABLE STRICT PARALLEL SAFE;
 
 CREATE FUNCTION tonbytes_lt(tonbytes, tonbytes) RETURNS bool
    AS 'bytealt' LANGUAGE internal IMMUTABLE STRICT PARALLEL SAFE;
@@ -294,7 +297,8 @@ CREATE OPERATOR CLASS tonbytes_ops
         OPERATOR        4       >= ,
         OPERATOR        5       > ,
         FUNCTION        1       tonbytes_cmp(tonbytes, tonbytes),
-        FUNCTION        2       tonbytes_sortsupport(internal);
+        FUNCTION        2       pg_catalog.bytea_sortsupport(internal),
+        FUNCTION        4       pg_catalog.btequalimage(oid);
 
 CREATE OPERATOR CLASS tonbytes_hash_ops
     DEFAULT FOR TYPE tonbytes USING hash AS

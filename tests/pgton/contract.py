@@ -183,6 +183,54 @@ def plan(db, query):
     return "\n".join(row[0] for row in db.execute("EXPLAIN (COSTS OFF) " + query))
 
 
+def check_sort_support(db):
+    # Distinct keys share their first machine word. The final bytes decide ties.
+    keys = [bytes([i // 4]) + bytes(29) + struct.pack("!H", i) for i in range(1024)]
+    rng = random.Random(18)
+    shuffled = keys * 16
+    rng.shuffle(shuffled)
+    db.execute("CREATE TABLE ties(h tonhash, a tonaddr, b tonbytes)")
+    copy_in(db, "ties", binary_copy((k, bytes(4) + k, k) for k in shuffled), "binary")
+    db.execute("VACUUM ANALYZE ties")
+    with db.transaction():
+        db.execute("SET LOCAL max_parallel_workers_per_gather=0")
+        for col in ("h", "a", "b"):
+            wire = [(bytes(4) + k if col == "a" else k,) for k in keys]
+            expected = binary_copy(row for row in wire for _ in range(16))
+            ordered = f"SELECT {col} FROM ties ORDER BY {col}"
+            for mem in ("16MB", "64kB"):
+                db.execute(f"SET LOCAL work_mem='{mem}'")
+                assert "Sort" in plan(db, ordered)
+                assert copy_out(db, ordered, "binary") == expected
+                assert copy_out(db, f"SELECT DISTINCT {col} FROM ties ORDER BY {col} DESC",
+                                "binary") == binary_copy(reversed(wire))
+
+            db.execute(f"CREATE INDEX plain ON ties({col}) WITH (deduplicate_items=off)")
+            plain = scalar(db, "SELECT pg_relation_size('plain')")
+            db.execute("DROP INDEX plain")
+            db.execute(f"CREATE INDEX compact ON ties({col})")
+            assert scalar(db, "SELECT pg_relation_size('compact')") < plain, col
+            db.execute("SET LOCAL enable_seqscan=off")
+            assert "Index Only Scan using compact" in plan(db, ordered)
+            assert copy_out(db, ordered, "binary") == expected
+            db.execute("SET LOCAL enable_seqscan=on")
+            db.execute("DROP INDEX compact")
+
+        db.execute("SET LOCAL work_mem='16MB'")
+        db.execute("CREATE TEMP TABLE bodies(hash tonhash PRIMARY KEY, body tonbytes) ON COMMIT DROP")
+        inserted = db.execute("""
+            INSERT INTO bodies SELECT h,b FROM ties ORDER BY h ON CONFLICT DO NOTHING
+            RETURNING tonhash_send(hash)
+        """)
+        assert [k for k, in inserted] == keys
+        # One prefix for the entire sort exercises the low-cardinality fallback.
+        assert scalar(db, """
+            SELECT array_agg(i ORDER BY lpad(to_hex(i),64,'0')::tonhash)
+            FROM generate_series(20000,1,-1) g(i)
+        """) == list(range(1, 20001))
+    print("PASS prefix ties, external sort, B-tree deduplication, index-only reads and body insertion order")
+
+
 def check_queries(db):
     db.execute("CREATE TABLE probe AS SELECT * FROM samples WHERE id>1")
     db.execute("VACUUM ANALYZE probe")
@@ -252,6 +300,12 @@ def check_catalog(db):
     assert len(classes) == 6 and all(classes.values()), classes
     for typ in ("tonhash", "tonaddr", "tonbytes"):
         assert scalar(db, """
+            SELECT array_agg(p.amprocnum ORDER BY p.amprocnum)
+            FROM pg_opclass c JOIN pg_am a ON a.oid=c.opcmethod
+            JOIN pg_amproc p ON p.amprocfamily=c.opcfamily
+            WHERE c.opcintype=%s::regtype AND a.amname='btree'
+        """, (typ,)) == [1, 2, 4], typ
+        assert scalar(db, """
             SELECT count(*)=6 AND bool_and(c.oprcom=o.oid AND n.oprnegate=o.oid
                        AND o.oprrest<>0 AND o.oprjoin<>0
                        AND (o.oprname<>'=' OR (o.oprcanmerge AND o.oprcanhash)))
@@ -312,6 +366,7 @@ def main():
         check_io(db)
         check_inputs(db)
         check_storage(db)
+        check_sort_support(db)
         check_queries(db)
         check_catalog(db)
         check_errors(db)

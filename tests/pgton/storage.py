@@ -7,7 +7,7 @@ from statistics import median
 
 import psycopg
 
-from benchmark import mainnet, scalar, settings
+from benchmark import elapsed, mainnet, scalar, settings
 
 TABLES = ("message_contents", "account_codes", "latest_account_states", "transactions", "messages")
 MC = (20000, 111856200, 111876199, "747d5c0d702832544337582215076a5b")
@@ -140,6 +140,61 @@ def toast(db, report):
         report[mode]["median"] = {k: median(s[k] for s in samples) for k in samples[0]}
 
 
+def index_benchmark(db):
+    db.execute("SET work_mem='128MB'; SET maintenance_work_mem='128MB'")
+    sizes = dict(db.execute("""
+        SELECT indexname, pg_relation_size(indexname::regclass)
+        FROM pg_indexes WHERE schemaname='public' ORDER BY indexname
+    """))
+    # Include non-unique B-trees on unique keys as a control for deduplication.
+    probes = {"msg_hash": "messages(msg_hash)", "body_hash": "messages(body_hash)",
+              "source": "messages(source)", "unique_hash": "message_contents(hash)",
+              "unique_address": "latest_account_states(account)"}
+    # The exported heap is in key order. Shuffle the staging input deterministically.
+    db.execute("""CREATE TEMP TABLE incoming AS SELECT hash,body FROM message_contents
+                  ORDER BY substring(tonhash_send(hash) FROM 17), hash""")
+    db.execute("ANALYZE incoming")
+    db.execute("SET enable_hashagg=off; SET enable_hashjoin=off; SET enable_nestloop=off")
+    db.execute("SET enable_indexscan=off; SET enable_bitmapscan=off")
+    queries = {
+        "distinct": ("Unique", "SELECT DISTINCT body_hash FROM messages ORDER BY body_hash"),
+        "group": ("Aggregate", "SELECT msg_hash,count(*) FROM messages GROUP BY msg_hash ORDER BY msg_hash"),
+        "merge": ("Merge Join", "SELECT m.body_hash FROM messages m JOIN message_contents c ON c.hash=m.body_hash"),
+        "stage_sort": ("Sort", "SELECT hash,body FROM incoming ORDER BY hash"),
+    }
+    result = dict(settings=settings(db), indexes=sizes, probes={}, queries={})
+    for name, target in probes.items():
+        times = []
+        for _ in range(5):
+            times.append(elapsed(db, f"CREATE INDEX probe ON {target}"))
+            size = scalar(db, "SELECT pg_relation_size('probe')")
+            db.execute("DROP INDEX probe")
+        result["probes"][name] = dict(bytes=size, ms=times[1:], median_ms=median(times[1:]))
+
+    def nodes(node):
+        yield node["Node Type"]
+        for child in node.get("Plans", []):
+            yield from nodes(child)
+
+    for name, (expected, sql) in queries.items():
+        plan = scalar(db, f"EXPLAIN (FORMAT JSON) {sql}")[0]
+        types = list(nodes(plan["Plan"]))
+        if expected not in types or "Sort" not in types:
+            # In 0.1 equality cannot use merge joins. Never time the nested loop fallback.
+            if name == "merge" and not scalar(db, """
+                SELECT oprcanmerge FROM pg_operator WHERE oid='=(tonhash,tonhash)'::regoperator
+            """):
+                continue
+            raise ValueError((name, types))
+        times = []
+        for _ in range(5):
+            plan = scalar(db, f"EXPLAIN (ANALYZE, TIMING OFF, FORMAT JSON) {sql}")[0]
+            times.append(plan["Execution Time"])
+        result["queries"][name] = dict(rows=plan["Plan"]["Actual Rows"], nodes=types,
+                                       ms=times[1:], median_ms=median(times[1:]))
+    return result
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("directory", type=Path)
@@ -154,4 +209,6 @@ if __name__ == "__main__":
             replay(db, args.directory, result)
             mainnet(args.replay / "mainnet.json")
             toast(db, result)
+            indexes = index_benchmark(db)
+        (args.replay / "indexes.json").write_text(json.dumps(indexes, indent=2) + "\n")
         (args.replay / "storage.json").write_text(json.dumps(result, indent=2) + "\n")

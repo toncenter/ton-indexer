@@ -49,6 +49,22 @@ The two common standard forms occupy 34 bytes in a table.
 Explicit casts in either direction preserve the bytes without decoding Base64.
 The text format stays Base64.
 
+## Sorting and B-tree indexes
+
+`tonhash` sorts by an unsigned machine-word prefix in network byte order.
+Ties use the full 32 bytes. If the prefix has too few distinct values,
+PostgreSQL can switch to the full comparator for the rest of the sort.
+`tonaddr` and `tonbytes` use PostgreSQL's bytea sort support. Address tags,
+workchains and bit lengths are already in comparison order.
+
+All three B-tree classes use `btequalimage`. Equal hashes have identical
+bytes, and equal addresses and bodies have identical payloads after detoasting.
+This lets PostgreSQL store one key with several row references. Keep that
+invariant if the encoding or comparison rules change. For a multi-column
+index, all key columns must support deduplication and the entire key must
+repeat. The indexer still orders shared message bodies by the full hash
+before inserting in cold and standalone databases.
+
 ## Binary protocol
 
 These bytes are externally visible in binary COPY, query parameters and results.

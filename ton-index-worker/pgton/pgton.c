@@ -3,11 +3,13 @@
 #include "common/base64.h"
 #include "common/hashfn.h"
 #include "fmgr.h"
+#include "lib/hyperloglog.h"
 #include "libpq/pqformat.h"
 #include "port/pg_bswap.h"
 #include "utils/builtins.h"
 #include "utils/fmgrprotos.h"
 #include "utils/memutils.h"
+#include "utils/sortsupport.h"
 #include "varatt.h"
 
 PG_MODULE_MAGIC;
@@ -94,6 +96,7 @@ PG_FUNCTION_INFO_V1(tonhash_hash_extended);
 PG_FUNCTION_INFO_V1(tonhash_smaller);
 PG_FUNCTION_INFO_V1(tonhash_larger);
 PG_FUNCTION_INFO_V1(tonhash_cmp);
+PG_FUNCTION_INFO_V1(tonhash_sortsupport);
 
 static bool
 decode_hash(const char *src, int len, uint8 *dst) {
@@ -157,14 +160,71 @@ Datum tonhash_send(PG_FUNCTION_ARGS) {
     PG_RETURN_BYTEA_P(result);
 }
 
+static int
+compare_hashes(Datum x, Datum y, SortSupport ssup) {
+    return memcmp(DatumGetPointer(x), DatumGetPointer(y), HASH_SIZE);
+}
+
+typedef struct {
+    hyperLogLogState prefixes;
+    int64 count;
+} HashSortState;
+
+static Datum
+hash_abbrev(Datum value, SortSupport ssup) {
+    HashSortState *state = ssup->ssup_extra;
+    Datum prefix;
+
+    memcpy(&prefix, DatumGetPointer(value), sizeof(prefix));
+    if (state) {
+        addHyperLogLog(&state->prefixes, DatumGetUInt32(hash_any((const uint8 *) &prefix, sizeof(prefix))));
+        state->count++;
+    }
+    return DatumBigEndianToNative(prefix);
+}
+
+static bool
+hash_abbrev_abort(int memtupcount, SortSupport ssup) {
+    HashSortState *state = ssup->ssup_extra;
+    double distinct;
+
+    if (!state || state->count < 10000 || memtupcount < 10000) return false;
+    distinct = estimateHyperLogLog(&state->prefixes);
+    // Follow PostgreSQL's UUID heuristic for low-cardinality prefixes.
+    if (distinct > 100000) {
+        ssup->ssup_extra = NULL;
+        return false;
+    }
+    return distinct < state->count / 2000.0;
+}
+
+Datum tonhash_sortsupport(PG_FUNCTION_ARGS) {
+    SortSupport ssup = (SortSupport) PG_GETARG_POINTER(0);
+
+    ssup->comparator = compare_hashes;
+    if (ssup->abbreviate) {
+        MemoryContext old = MemoryContextSwitchTo(ssup->ssup_cxt);
+        HashSortState *state = palloc0(sizeof(*state));
+
+        initHyperLogLog(&state->prefixes, 10);
+        ssup->ssup_extra = state;
+        ssup->comparator = ssup_datum_unsigned_cmp;
+        ssup->abbrev_converter = hash_abbrev;
+        ssup->abbrev_abort = hash_abbrev_abort;
+        ssup->abbrev_full_comparator = compare_hashes;
+        MemoryContextSwitchTo(old);
+    }
+    PG_RETURN_VOID();
+}
+
 static inline int
-compare_hashes(FunctionCallInfo fcinfo) {
-    return memcmp(PG_GETARG_POINTER(0), PG_GETARG_POINTER(1), HASH_SIZE);
+compare_hash_args(FunctionCallInfo fcinfo) {
+    return compare_hashes(PG_GETARG_DATUM(0), PG_GETARG_DATUM(1), NULL);
 }
 
 #define HASH_OPERATOR(name, op) \
     PG_FUNCTION_INFO_V1(tonhash_##name); \
-    Datum tonhash_##name(PG_FUNCTION_ARGS) { PG_RETURN_BOOL(compare_hashes(fcinfo) op 0); }
+    Datum tonhash_##name(PG_FUNCTION_ARGS) { PG_RETURN_BOOL(compare_hash_args(fcinfo) op 0); }
 
 HASH_OPERATOR(lt, <)
 HASH_OPERATOR(le, <=)
@@ -174,15 +234,15 @@ HASH_OPERATOR(gt, >)
 HASH_OPERATOR(ge, >=)
 
 Datum tonhash_cmp(PG_FUNCTION_ARGS) {
-    PG_RETURN_INT32(compare_hashes(fcinfo));
+    PG_RETURN_INT32(compare_hash_args(fcinfo));
 }
 
 Datum tonhash_smaller(PG_FUNCTION_ARGS) {
-    PG_RETURN_DATUM(PG_GETARG_DATUM(compare_hashes(fcinfo) <= 0 ? 0 : 1));
+    PG_RETURN_DATUM(PG_GETARG_DATUM(compare_hash_args(fcinfo) <= 0 ? 0 : 1));
 }
 
 Datum tonhash_larger(PG_FUNCTION_ARGS) {
-    PG_RETURN_DATUM(PG_GETARG_DATUM(compare_hashes(fcinfo) >= 0 ? 0 : 1));
+    PG_RETURN_DATUM(PG_GETARG_DATUM(compare_hash_args(fcinfo) >= 0 ? 0 : 1));
 }
 
 Datum tonhash_hash(PG_FUNCTION_ARGS) {
