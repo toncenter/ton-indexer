@@ -20,10 +20,10 @@ struct PreparedCopyBatch {
   };
   std::vector<Command> commands;
 
-  // Table and column names and conflict clauses come from static writer code.
+  // SQL fragments come from static writer code.
   // Values always travel as COPY data, including those used for upserts.
   void append(const std::string& table, const std::string& columns, const std::string& conflict,
-              std::shared_ptr<const Chunks> chunks) {
+              std::shared_ptr<const Chunks> chunks, const std::string& order_by = {}) {
     if (!chunks) return;
     if (conflict.empty()) {
       commands.push_back({"COPY " + table + " (" + columns + ") FROM STDIN", std::move(chunks)});
@@ -37,8 +37,9 @@ struct PreparedCopyBatch {
     commands.push_back({"CREATE TEMP TABLE IF NOT EXISTS " + stage +
                         " ON COMMIT DELETE ROWS AS SELECT " + columns + " FROM " + table + " WITH NO DATA", {}});
     commands.push_back({"COPY pg_temp." + stage + " FROM STDIN", std::move(chunks)});
-    commands.push_back({"INSERT INTO " + table + " (" + columns + ") SELECT * FROM pg_temp." +
-                        stage + " WHERE true" + conflict, {}});
+    auto select = "SELECT * FROM pg_temp." + stage + " WHERE true";
+    if (!order_by.empty()) select += " ORDER BY " + order_by;
+    commands.push_back({"INSERT INTO " + table + " (" + columns + ") " + select + conflict, {}});
   }
 };
 

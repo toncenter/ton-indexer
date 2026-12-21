@@ -135,6 +135,17 @@ def run_suite(env, binary, migrate, worker, psql):
 
     # Verify the shared COMMIT fence, both body layouts and notification.
     for role in ("cold", "hot", "standalone"):
+        table = "message_contents_hot" if role == "hot" else "message_contents"
+        sql(f"""
+            CREATE TABLE body_writes(statement text);
+            CREATE FUNCTION record_body_write() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                INSERT INTO body_writes VALUES (current_query());
+                RETURN NULL;
+            END $$;
+            CREATE TRIGGER record_body_write BEFORE INSERT ON {table}
+                FOR EACH STATEMENT EXECUTE FUNCTION record_body_write();
+        """, role)
         sql("INSERT INTO _ton_indexer_progress(id,finalized_mc_seqno) VALUES(1,10)", role)
         if role == "cold":
             sql("ALTER TABLE actions ADD CONSTRAINT refuse_unknown CHECK (type <> 'unknown')", role)
@@ -179,9 +190,12 @@ def run_suite(env, binary, migrate, worker, psql):
             run(binary, role, db=role)
         assert sql(progress, role) == "12"
         assert sql("SELECT trace_mc_seqno_end FROM actions", role) == "12"
+        statement = sql("SELECT statement FROM body_writes", role)
         if role == "hot":
+            assert statement.startswith("COPY message_contents_hot "), statement
             assert sql("SELECT count(*),count(DISTINCT hash) FROM message_contents_hot", role) == "4|2"
         else:
+            assert "ORDER BY hash ON CONFLICT DO NOTHING" in statement, statement
             assert sql("SELECT count(*) FROM message_contents", role) == "2"
     print("Live configuration, archive checks, progress recovery, leader fencing and message bodies OK")
 

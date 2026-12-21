@@ -676,8 +676,7 @@ void insert_messages(PostgresTableTarget txn, const std::vector<InsertTaskStruct
     create_pq_keys::Commitments keys;
   };
   std::vector<Publication> publications;
-  // Views point into the parsed messages. A uniform key order also prevents
-  // concurrent batches from taking shared content keys in opposite order.
+  // Views point into the parsed messages. Deduplicate by the target primary key.
   const bool by_block = layout == storage::Bodies::ByBlock;
   std::map<std::pair<std::uint32_t, td::Bits256>, std::string_view> contents;
   std::initializer_list<std::string_view> columns = {"tx_hash", "tx_lt", "mc_seqno", "msg_hash", "direction", "trace_id", "source", "destination",
@@ -751,17 +750,19 @@ void insert_messages(PostgresTableTarget txn, const std::vector<InsertTaskStruct
     }
   }
   stream.finish();
-  if (!contents.empty()) {
-    std::initializer_list<std::string_view> hot_columns = {"mc_seqno", "hash", "body"};
-    std::initializer_list<std::string_view> retained_columns = {"hash", "body"};
-    PopulateTableStream bodies(txn, by_block ? "message_contents_hot" : "message_contents",
-                               by_block ? hot_columns : retained_columns, 1000, false);
-    bodies.setConflictDoNothing();
+  if (auto* batch = txn.batch(); batch && !contents.empty()) {
+    CopyTextRows bodies;
     for (const auto& [key, boc] : contents) {
-      if (by_block) bodies.insert_row(std::tie(key.first, key.second, boc));
-      else bodies.insert_row(std::tie(key.second, boc));
+      if (by_block) bodies.write(std::tie(key.first, key.second, boc));
+      else bodies.write(std::tie(key.second, boc));
     }
-    bodies.finish();
+    if (by_block) {
+      batch->append("message_contents_hot", "mc_seqno, hash, body", with_copy ? "" : " ON CONFLICT DO NOTHING",
+                    bodies.take());
+    } else {
+      // A scan of the reused staging table can reorder shared hashes after COPY.
+      batch->append("message_contents", "hash, body", " ON CONFLICT DO NOTHING", bodies.take(), "hash");
+    }
   }
   if (!publications.empty()) {
     std::initializer_list<std::string_view> fields = {
