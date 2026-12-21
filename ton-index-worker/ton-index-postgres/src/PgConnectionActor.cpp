@@ -71,8 +71,8 @@ void PgConnectionActor::execute(Request request, td::Promise<Reply> promise) {
   if ((request.kind == Kind::Copy) != bool(request.chunks) ||
       (control && (!request.params.empty() || !request.sql.empty())) ||
       ((request.kind == Kind::Commit || request.kind == Kind::Rollback) && !transaction_) ||
-      !std::isfinite(request.timeout) || request.timeout <= 0 || request.params.size() > 65535 ||
-      request.sql.find('\0') != std::string::npos) {
+      (request.timeout && (!std::isfinite(*request.timeout) || *request.timeout <= 0)) ||
+      request.params.size() > 65535 || request.sql.find('\0') != std::string::npos) {
     return promise.set_error(td::Status::Error(InvalidRequest, "Invalid PostgreSQL request"));
   }
   for (const auto& param : request.params) {
@@ -80,7 +80,7 @@ void PgConnectionActor::execute(Request request, td::Promise<Reply> promise) {
       return promise.set_error(td::Status::Error(InvalidRequest, "NUL in PostgreSQL text parameter"));
     }
   }
-  auto deadline = td::Timestamp::in(request.timeout);
+  auto deadline = request.timeout ? td::Timestamp::in(*request.timeout) : td::Timestamp::never();
   op_.emplace(Operation{.request = std::move(request), .promise = std::move(promise), .deadline = deadline});
   alarm_timestamp() = deadline;
   if (connection_) {
@@ -153,7 +153,7 @@ void PgConnectionActor::notify() {
 }
 
 void PgConnectionActor::loop() {
-  if ((op_ || transaction_) && get_alarm_timestamp().is_in_past()) {
+  if (auto deadline = get_alarm_timestamp(); deadline && deadline.is_in_past()) {
     return alarm();
   }
   if (socket_.empty()) {

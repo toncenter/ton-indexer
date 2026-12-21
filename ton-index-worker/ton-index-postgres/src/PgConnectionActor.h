@@ -26,7 +26,7 @@ struct Request {
   std::vector<std::optional<std::string>> params;
   std::shared_ptr<const Chunks> chunks;
   std::uint64_t transaction = 0;
-  double timeout = 30;
+  std::optional<double> timeout = 30;  // nullopt disables the request deadline.
 };
 
 struct Reply {

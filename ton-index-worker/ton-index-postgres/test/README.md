@@ -102,8 +102,10 @@ handles one request at a time. Use `Kind::Begin` and pass the returned
 `Reply::transaction` to every subsequent request on that actor, including
 `Kind::Commit` or `Kind::Rollback`. Between requests the lease expires after
 60 seconds by default (the constructor's third argument). Expiry closes the
-connection, rolls back the transaction and invalidates its token. An active
-request has its own deadline. Use `Kind::Query` for single SQL statements with nullable text
+connection, rolls back the transaction and invalidates its token. The request
+deadline defaults to 30 seconds. `HistoryWriter` and `StateWriter` disable it for
+the SQL and COPY commands in a prepared batch.
+Use `Kind::Query` for single SQL statements with nullable text
 parameters and `Kind::Copy` for prepared COPY FROM STDIN chunks. The caller
 retains the chunks and decides when to retry. Use an explicit transaction for
 indexer writes. Check durable progress before replaying `pg::CommitUnknown`

@@ -18,7 +18,7 @@ Task<td::Unit> apply(Db db, std::uint64_t tx, const PreparedCopyBatch& batch,
   }
   for (const auto& command : batch.commands) {
     pg::Request request{.kind = command.chunks ? Kind::Copy : Kind::Query,
-                        .sql = command.sql, .chunks = command.chunks, .transaction = tx};
+                        .sql = command.sql, .chunks = command.chunks, .transaction = tx, .timeout = std::nullopt};
     co_await ask(db, &pg::PgConnectionActor::execute, std::move(request));
   }
   // Fence last, after all changes: a successor must be able to rotate

@@ -9,6 +9,7 @@
 #include <string_view>
 
 #include "td/actor/coro.h"
+#include "td/utils/Time.h"
 
 #ifdef __linux__
 static std::atomic<unsigned> libpq_frees{0};
@@ -103,9 +104,11 @@ Task<td::Unit> exercise(Id db, Id other) {
   }
   tx = (co_await send(db, {.kind = Kind::Begin})).transaction;
   auto copying = send(db, {.kind = Kind::Copy, .sql = "COPY items FROM STDIN", .chunks = data,
-                           .transaction = tx}).start();
+                           .transaction = tx, .timeout = std::nullopt}).start();
   co_await coro_sleep(td::Timestamp::in(0.15));
   co_await expect_error(query(db, "SELECT 1", tx), pg::Busy);
+  // Advance the client clock past the default deadline while COPY is in flight.
+  td::Time::jump_in_future(td::Time::now() + 31);
   co_await query(other, "SELECT 1", 0, 0.4);
   auto copied = co_await std::move(copying);
   CO_TRY_BOOL(copied.write_waits > 0);
@@ -191,9 +194,9 @@ Task<td::Unit> idle_lease(Id other) {
   auto db = owner.get();
   auto pid = co_await scalar(db, "SELECT pg_backend_pid()");
   auto tx = (co_await send(db, {.kind = Kind::Begin})).transaction;
-  // Time spent executing a request does not count towards the idle timeout.
-  co_await query(db, "SELECT pg_sleep(0.6)", tx);
   co_await query(db, "SELECT pg_advisory_xact_lock(pg_backend_pid())", tx);
+  // Time spent executing a request does not count towards the idle timeout.
+  co_await send(db, {.sql = "SELECT pg_sleep(0.6)", .transaction = tx, .timeout = std::nullopt});
   auto try_lock = "SELECT pg_try_advisory_xact_lock(" + pid + ")";
   CO_TRY_BOOL(co_await scalar(other, try_lock) == "f");
   // The observer must see the lock released even if nobody calls db again.
@@ -282,7 +285,7 @@ class Suite final : public Actor {
   Task<td::Unit> test() {
     auto db = open_connection(mode_ == "connect-timeout" ? 0.3 : 5);
     if (mode_ == "connect-timeout") {
-      co_await expect_error(query(db.get(), "SELECT 1"), pg::Timeout);
+      co_await expect_error(send(db.get(), {.sql = "SELECT 1", .timeout = std::nullopt}), pg::Timeout);
       std::cout << "connection timeout OK" << std::endl;
     } else if (mode_ == "blocked-connect") {
       co_await blocked_connector(db.get());

@@ -60,7 +60,7 @@ struct HistoryTransaction {
 Task<td::Unit> write_history(Id db, std::uint64_t tx, const HistoryTransaction& work) {
   for (const auto& cmd : work.batch.commands) {
     co_await send(db, {.kind = cmd.chunks ? Kind::Copy : Kind::Query,
-                       .sql = cmd.sql, .chunks = cmd.chunks, .transaction = tx});
+                       .sql = cmd.sql, .chunks = cmd.chunks, .transaction = tx, .timeout = std::nullopt});
   }
   if (!work.actions.empty()) co_await mch::write_actions(db, tx, work.actions, work.force);
   if (const auto& live = work.live) {
