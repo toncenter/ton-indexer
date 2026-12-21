@@ -1,0 +1,33 @@
+name: pgton contract
+
+on:
+  pull_request:
+    paths:
+      - 'ton-index-worker/pgton/**'
+      - 'ton-index-worker/cmake/**'
+      - 'tests/pgton/**'
+      - 'Dockerfile'
+      - '.github/workflows/pgton.yml'
+  push:
+    branches: [v1.4, master]
+    paths:
+      - 'ton-index-worker/pgton/**'
+      - 'ton-index-worker/cmake/**'
+      - 'tests/pgton/**'
+      - 'Dockerfile'
+      - '.github/workflows/pgton.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'psycopg[binary]>=3.2,<4'
+      - run: tests/pgton/run.sh
