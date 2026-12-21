@@ -295,8 +295,10 @@ void DbScanner::start_up() {
         ton::BlockIdExt{ton::masterchainId, ton::shardIdAll, 0, ton::RootHash::zero(), ton::FileHash::zero()},
         ton::BlockIdExt{ton::masterchainId, ton::shardIdAll, 0, ton::RootHash::zero(), ton::FileHash::zero()});
   opts.write().set_max_open_archive_files(500);
-  // Zero preserves the upstream default; only CellDB gets this explicit budget.
-  if (celldb_cache_size_ != 0) {
+  const bool use_v2 = celldb_version_ == CellDbVersion::V2;
+  opts.write().set_celldb_v2(use_v2);
+  // V2 reads the configured value even when raising it to its minimum.
+  if (use_v2 || celldb_cache_size_ != 0) {
     opts.write().set_celldb_cache_size(celldb_cache_size_);
   }
   if (mode_ == dbs_secondary) {

@@ -92,7 +92,7 @@ int main(int argc, char *argv[]) {
   p.add_option('\0', "workdir", "Path to index working dir for secondary rocksdb logs", [&](td::Slice fname) {
     working_dir = fname.str();
   });
-  p.add_checked_option('\0', "celldb-cache-size", "CellDB RocksDB block cache in bytes (0: upstream default)", [&](td::Slice value) {
+  p.add_checked_option('\0', "celldb-cache-size", "CellDB V2 RocksDB block cache in bytes (minimum 5000000000, 0 uses the minimum)", [&](td::Slice value) {
     TRY_RESULT(size, td::to_integer_safe<td::uint64>(value));
     celldb_cache_size = size;
     return td::Status::OK();
@@ -688,7 +688,8 @@ int main(int argc, char *argv[]) {
   scheduler.run_in_context([&] {
     db_scanner_ = td::actor::create_actor<DbScanner>("scanner", db_root, dbs_secondary,
                                                      working_dir + "/secondary_logs", db_catch_up_interval,
-                                                     !bounded_archive_range && !mch_task_mode, celldb_cache_size);
+                                                     !bounded_archive_range && !mch_task_mode, celldb_cache_size,
+                                                     CellDbVersion::V2);
   });
 
   std::optional<mch::ReplayRun> mch_run;

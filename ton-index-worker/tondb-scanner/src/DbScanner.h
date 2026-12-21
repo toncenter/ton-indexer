@@ -9,6 +9,7 @@
 #include "DataParser.h"
 
 enum ScannerMode { dbs_readonly, dbs_secondary };
+enum class CellDbVersion { V1, V2 };
 
 class DbScanner: public td::actor::Actor {
 private:
@@ -18,6 +19,7 @@ private:
   float catch_up_interval_;
   bool force_catch_up_on_get_max_seqno_;
   td::uint64 celldb_cache_size_;
+  CellDbVersion celldb_version_;
   bool is_ready_ = false;
   ton::BlockSeqno last_known_seqno_{0};
   bool catch_up_in_progress_{false};
@@ -33,10 +35,10 @@ private:
 public:
   DbScanner(std::string db_root, ScannerMode mode, std::optional<std::string> secondary_working_dir = std::nullopt,
             float catch_up_interval = 1.0, bool force_catch_up_on_get_max_seqno = true,
-            td::uint64 celldb_cache_size = 0)
+            td::uint64 celldb_cache_size = 0, CellDbVersion celldb_version = CellDbVersion::V1)
     : db_root_(db_root), mode_(mode), secondary_working_dir_(secondary_working_dir),
       catch_up_interval_(catch_up_interval), force_catch_up_on_get_max_seqno_(force_catch_up_on_get_max_seqno),
-      celldb_cache_size_(celldb_cache_size) {}
+      celldb_cache_size_(celldb_cache_size), celldb_version_(celldb_version) {}
 
   void start_up() override;
   void alarm() override;
