@@ -1,4 +1,7 @@
 #include "HistoryWriter.h"
+#ifdef TON_BENCH_LIVE_LATENCY
+#include "LiveLatency.h"
+#endif
 #include "HistoryRows.h"
 #include "GramstatPostgres.h"
 #include "ClassifierWriter.h"
@@ -63,7 +66,13 @@ Task<td::Unit> write_history(Id db, std::uint64_t tx, const HistoryTransaction& 
   if (const auto& live = work.live) {
     // Do not hold the shared leader row while waiting for state.
     if (live->wait_for_state) {
+#ifdef TON_BENCH_LIVE_LATENCY
+      live_latency::mark(work.last, "wait");
+#endif
       auto ready = co_await live->wait_for_state(work.last).wrap();
+#ifdef TON_BENCH_LIVE_LATENCY
+      live_latency::mark(work.last, "ready");
+#endif
       if (ready.is_error()) {
         if (ready.error().code() == StateWriter::WaitExpired) co_return ready.move_as_error();
         co_return td::Status::Error(pg::InvalidRequest, PSLICE() << "State writer stopped: " << ready.error());
@@ -187,6 +196,10 @@ void HistoryWriter::write(std::vector<InsertTaskStruct> tasks, td::Promise<td::U
 
 td::actor::Task<td::Unit> HistoryWriter::run(std::vector<InsertTaskStruct> tasks, td::Promise<td::Unit> done) {
   const auto first = tasks.front().mc_seqno_;
+#ifdef TON_BENCH_LIVE_LATENCY
+  CHECK(tasks.size() == 1);
+  live_latency::mark(first, "history_prepare");
+#endif
   InsertManagerInterface::InsertResult inserted;
   if (live_) inserted.is_leader = true;
   PreparedCopyBatch batch;
@@ -223,10 +236,16 @@ td::actor::Task<td::Unit> HistoryWriter::run(std::vector<InsertTaskStruct> tasks
         td::actor::ActorOptions().with_name("HistoryDB").with_poll(), conninfo_);
   }
   HistoryTransaction work{batch, actions, roots, force_, gramstat_, live_, roots.rbegin()->first};
+#ifdef TON_BENCH_LIVE_LATENCY
+  live_latency::mark(first, "history_write");
+#endif
   auto result = co_await persist(connection_.get(), work).wrap();
   if (result.is_error()) {
     LOG(FATAL) << "Cannot commit history starting at " << first << ": " << result.error();
   }
+#ifdef TON_BENCH_LIVE_LATENCY
+  live_latency::mark(first, "history_commit");
+#endif
   if (live_) td::actor::send_closure(live_->progress, &ProgressTracker::notify);
   for (auto& task : tasks) task.promise_.set_result(inserted);
   done.set_result(td::Unit{});

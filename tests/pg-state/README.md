@@ -109,6 +109,47 @@ its own committed ranges. A targeted scan of the committed addresses in
 another database can cross-check those rows independently. Only a full
 run with both scanner flags can initialize the watermark.
 
+## Live latency on a fixed MC range
+
+Use a Linux Release build, a mainnet node with the requested blocks and cells,
+and two scratch PostgreSQL servers with pgton. Run from the repository root
+with the same libpq credentials as the live tests. Use a new prefix per run.
+
+```bash
+cmake --build build -j4 --target bench-live-latency
+export TON_DB=/var/ton-work/db OUT="$PWD/build/live-latency"
+export PGHOST=127.0.0.1 PGUSER=postgres PGPORT=5000 STATE_PORT=5020
+export A=111866200 B=111867199 WARMUP=100
+tests/pg-state/latency.sh run1
+tests/pg-state/latency.sh run2
+python3 tests/pg-state/latency.py --compare "$OUT/run1" "$OUT/run2"
+```
+
+The script creates `<prefix>_hot` and `<prefix>_state`, mounts the node read-only
+and runs the classifier with five worker threads. Override `BENCH_BIN` to compare
+instrumented builds. The normal worker still treats `--to` as an archive bound.
+Only the separate benchmark target uses it to stop live replay. This target
+forces synchronized mode even for historical timestamps and replaces node tip
+notifications with one MC announcement at a time. Each announcement follows
+confirmation that the previous MC is finalized in PostgreSQL. There is no
+additional sleep between blocks.
+
+The warmup interval `[A-WARMUP, A)` populates caches, traces and state in the
+same process. Measurements cover `[A, B]` inclusive. The script requires one
+state and one history transaction per MC, checks stage order and both final
+watermarks, and saves `blocks.txt`, `latency.csv`, `summary.json` and the worker
+log in `$OUT/<prefix>`. Both databases remain available for inspection.
+
+All durations use a monotonic clock. `state_total` covers state preparation
+through COMMIT. `history_write` includes COMMIT and excludes the separately
+reported `wait_for_state`. State and history overlap. `publish` runs from the
+history COMMIT to confirmation of the finalized height F. `visible` runs from
+the synthetic announcement to that same confirmation on the primary. Network
+propagation to the node, replica lag and HTTP request processing are outside
+this measurement. Percentiles use nearest rank. The comparison checks the MC
+hashes including warmup, then computes the median of per-block differences
+(second run minus first). Repeat in reverse order to check for run-order effects.
+
 ## Isolated state writer
 
 Use a node with both snapshots and the blocks between them, an archive with

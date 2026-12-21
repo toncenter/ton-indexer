@@ -60,6 +60,16 @@ target_link_options(ton-index-postgres PUBLIC -rdynamic)
 
 install(TARGETS ton-index-postgres RUNTIME DESTINATION bin)
 
+# Only the benchmark binary compiles the fixed-height source and timing probes.
+add_executable(bench-live-latency EXCLUDE_FROM_ALL
+    src/main.cpp src/ClassificationTaskRunner.cpp ../index-engine/src/IndexScheduler.cpp
+    src/StateWriter.cpp src/HistoryWriter.cpp src/ProgressTracker.cpp)
+target_compile_definitions(bench-live-latency PRIVATE TON_BENCH_LIVE_LATENCY)
+target_include_directories(bench-live-latency PRIVATE test)
+target_link_libraries(bench-live-latency PRIVATE live-writer)
+target_link_options(bench-live-latency PRIVATE -rdynamic)
+add_dependencies(bench-live-latency ton-index-postgres-migrate)
+
 # Embed readable SQL in the binary, including for standalone deployment.
 foreach(name common state history cold hot state_indexes history_indexes)
     set(path "${CMAKE_CURRENT_SOURCE_DIR}/src/schema/${name}.sql")

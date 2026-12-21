@@ -16,6 +16,9 @@
 #include "Storage.h"
 #include "TraceAssembler.h"
 #include "ClassificationTaskRunner.h"
+#ifdef TON_BENCH_LIVE_LATENCY
+#include "LiveLatency.h"
+#endif
 
 #include <atomic>
 #include <charconv>
@@ -548,6 +551,16 @@ int main(int argc, char *argv[]) {
     LOG(ERROR) << "failed to parse options: " << S.move_as_error();
     std::_Exit(2);
   }
+#ifdef TON_BENCH_LIVE_LATENCY
+  if (!from_seqno || to_seqno < from_seqno || to_seqno > INT32_MAX || !db_event_fifo_path.empty() ||
+      enqueue_from || mch_task_mode || no_leader || force_index) {
+    LOG(ERROR) << "Live benchmark requires --from and --to, live leadership and no DB event FIFO";
+    return 2;
+  }
+  live_latency::first = from_seqno;
+  live_latency::last = to_seqno;
+  to_seqno = 0;  // Keep normal live startup, state and leadership.
+#endif
   if (state_pg && (state_pg->empty() || enqueue_from || mch_task_mode || to_seqno)) {
     LOG(ERROR) << "--state-pg requires a nonempty connection string and live indexing";
     return 2;

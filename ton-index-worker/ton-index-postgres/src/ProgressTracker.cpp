@@ -1,4 +1,7 @@
 #include "ProgressTracker.h"
+#ifdef TON_BENCH_LIVE_LATENCY
+#include "LiveLatency.h"
+#endif
 
 #include <algorithm>
 #include <charconv>
@@ -80,6 +83,18 @@ td::actor::Task<std::int32_t> ProgressTracker::advance() {
     if (PQgetisnull(update.result.get(), 0, 0)) continue;
     auto next = value(update);
     if (next.is_error()) co_return next.move_as_error();
+#ifdef TON_BENCH_LIVE_LATENCY
+    if (next.ok() > first) {
+      CHECK(next.ok() == first + 1 && next.ok() <= live_latency::last);
+      live_latency::mark(next.ok(), "finalized");
+      if (next.ok() == live_latency::last) {
+        live_latency::release = {};
+        live_latency::finished = true;
+      } else {
+        live_latency::release(next.ok() + 1);
+      }
+    }
+#endif
     if (next.ok() < last || first == last) co_return next.ok();
   }
 }

@@ -1,4 +1,7 @@
 #include "IndexScheduler.h"
+#ifdef TON_BENCH_LIVE_LATENCY
+#include "LiveLatency.h"
+#endif
 #include "BlockInterfacesDetector.h"
 #include "AccountDeltas.h"
 #include "Deployments.h"
@@ -118,6 +121,9 @@ void IndexScheduler::alarm() {
 
     request_insert_queue_state();
 
+#ifdef TON_BENCH_LIVE_LATENCY
+    return;  // Only the benchmark can announce new blocks.
+#endif
     if (!event_driven) {
         auto P = td::PromiseCreator::lambda([SelfId = actor_id(this)](td::Result<ton::BlockSeqno> R){
             if (R.is_error()) {
@@ -430,6 +436,16 @@ void IndexScheduler::start_from_seqno(ton::BlockSeqno seqno, bool reset_trace_as
     LOG(INFO) << "Starting indexing from seqno: " << read_from_seqno_;
 
     td::actor::send_closure(trace_assembler_, &TraceAssembler::set_expected_seqno, seqno);
+#ifdef TON_BENCH_LIVE_LATENCY
+    CHECK(seqno == live_latency::first);
+    live_latency::release = [id = actor_id(this)](std::uint32_t next) {
+        live_latency::mark(next, "release");
+        td::actor::send_closure(id, &IndexScheduler::got_newest_mc_seqno, next);
+        td::actor::send_closure(id, &IndexScheduler::request_insert_queue_state);
+    };
+    is_in_sync_ = true;
+    live_latency::release(seqno);
+#endif
     if (!db_event_fifo_path_.empty() && db_event_listener_.empty()) {
         LOG(INFO) << "Starting DB events listener on " << db_event_fifo_path_;
         db_event_listener_ = td::actor::create_actor<DbEventListener>("DbEventListener", db_event_fifo_path_,
@@ -457,6 +473,9 @@ void IndexScheduler::note_indexed_block_utime(std::int32_t block_gen_utime) {
 }
 
 void IndexScheduler::update_sync_state() {
+#ifdef TON_BENCH_LIVE_LATENCY
+    return;  // Historical block timestamps must not enable catch-up batching.
+#endif
     if (last_indexed_block_utime_ == 0) {
         return;
     }
@@ -556,6 +575,10 @@ void IndexScheduler::got_newest_mc_seqno(std::uint32_t newest_mc_seqno) {
 }
 
 void IndexScheduler::schedule_seqno(std::uint32_t mc_seqno) {
+#ifdef TON_BENCH_LIVE_LATENCY
+    CHECK(is_in_sync_);
+    live_latency::mark(mc_seqno, "fetch");
+#endif
     LOG(DEBUG) << "Scheduled seqno " << mc_seqno;
 
     processing_seqnos_.insert(mc_seqno);
@@ -972,6 +995,14 @@ void IndexScheduler::maybe_finish_warmup() {
 
 void IndexScheduler::maybe_finish_run() {
     maybe_finish_warmup();
+#ifdef TON_BENCH_LIVE_LATENCY
+    if (live_latency::finished && contiguous_indexed_seqno_ == live_latency::last) {
+        if (run_done_) run_done_.set_value(std::move(run_report_));
+        watcher_.reset();
+        stop();
+    }
+    return;
+#endif
     if (!is_bounded_archive_range() && !(run_ && run_->mode == mch::RunMode::task && to_seqno_ > 0)) {
         return;
     }

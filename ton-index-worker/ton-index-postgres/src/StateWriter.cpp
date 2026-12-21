@@ -1,5 +1,8 @@
 #include "StateWriter.h"
 #include "StateDelta.h"
+#ifdef TON_BENCH_LIVE_LATENCY
+#include "LiveLatency.h"
+#endif
 
 #include <limits>
 
@@ -134,12 +137,19 @@ state::Blocks StateWriter::select_range() {
 Task<td::Unit> StateWriter::drain() {
   while (error_.is_ok() && pending_.contains(selected_ + 1)) {
     auto range = select_range();
+#ifdef TON_BENCH_LIVE_LATENCY
+    CHECK(range.size() == 1);
+    live_latency::mark(selected_, "state_prepare");
+#endif
     auto batch = co_await spawn_actor("PrepareState", state::prepare_delta(std::move(range), options_)).wrap();
     if (error_.is_error()) break;
     if (batch.is_error()) {
       cancel(batch.move_as_error());
       break;
     }
+#ifdef TON_BENCH_LIVE_LATENCY
+    live_latency::mark(selected_, "state_write");
+#endif
     auto result = co_await persist(db_.get(), batch.ok(), head_, selected_).wrap();
     if (error_.is_error()) break;
     if (result.is_error()) {
@@ -147,6 +157,9 @@ Task<td::Unit> StateWriter::drain() {
       break;
     }
     head_.watermark = selected_;
+#ifdef TON_BENCH_LIVE_LATENCY
+    live_latency::mark(selected_, "state_commit");
+#endif
     if (baseline_) baseline_->state_watermark.store(selected_);
     while (!waiters_.empty() && waiters_.begin()->first <= head_.watermark) {
       auto waiter = waiters_.extract(waiters_.begin());
