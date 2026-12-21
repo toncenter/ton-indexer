@@ -16,7 +16,6 @@ type RequestSettings struct {
 	DebugRequest         bool
 	NoAddressBook        bool
 	NoMetadata           bool
-	UseCache             bool
 	DnsSelfAssignedOnly  bool
 }
 

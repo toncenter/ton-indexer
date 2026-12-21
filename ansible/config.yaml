@@ -33,8 +33,6 @@ services:
       --enable-classifier --pg-manage-partitions --pg-partition-retention-mc-seqnos 0
   index_clickhouse:
     additional_args: --working-dir /var/ton-index-clickhouse/ --db /var/ton-work/db --from 29000000
-  metadata_fetcher:
-    additional_args: -pg postgresql://{{ pg_master_user }}:{{ pg_master_password }}@localhost:5432/{{ pg_database }}?application_name={{ service_name }}
   emulate_api:
     additional_args: -prefork
   trace_task_emulator:

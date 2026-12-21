@@ -117,8 +117,11 @@ API не индексирует данные самостоятельно. Ег�
 
 ### Metadata
 
-Metadata fetcher получает off-chain данные NFT и Jettons. API читает `address_metadata` из базы со state.
-Эти процессы совершают внешние HTTP/IPFS запросы и должны разворачиваться с учётом сетевой безопасности.
+API читает `address_metadata` из `standalone` или `state` и ставит задачи
+обновления в `_background_tasks`. Для регулярного обновления метаданных
+нужен внешний сервис с поддержкой PostgreSQL 1.4.
+[Разовый импорт](runbooks/procedures/shard-state-bootstrap.md#метаданные-адресов)
+копирует уже собранные данные.
 
 ### Emulation API
 

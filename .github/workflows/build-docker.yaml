@@ -36,10 +36,6 @@ jobs:
             context: .
             dockerfile: Dockerfile
             target: index-worker
-          - image-name: ton-indexer-metadata-fetcher
-            context: .
-            dockerfile: Dockerfile
-            target: metadata-fetcher
           - image-name: ton-indexer-emulate-api
             context: .
             dockerfile: Dockerfile
@@ -75,7 +71,6 @@ jobs:
         image:
           - ton-indexer-api
           - ton-indexer-worker
-          - ton-indexer-metadata-fetcher
           - ton-indexer-emulate-api
     steps:
       - name: Login to DockerHub

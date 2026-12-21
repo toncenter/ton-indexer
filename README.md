@@ -18,15 +18,18 @@ TON Indexer stack consists of following services:
 2. `index-api` - [Fiber](https://github.com/gofiber/fiber)-based server with convenient endpoints to access the database with REST API.
 3. `index-worker` - TON Index worker to read and parse data from TON node database. Must run on the same machine as a functioning TON full node. With `--enable-classifier` it classifies completed traces in process and commits actions and account links in the same transaction as the block history. See [classifier operations](docs/runbooks/procedures/action-classifier.md) for explicit reclassification.
 4. `run-migrations` -  Initializes the database schema and runs all required migrations.
-5. `metadata-fetcher` - Indexes offchain metadata for Jettons and NFTs, optional service.
-6. `imgproxy` - Proxies images from Jetton and NFT metadata, optional service.
-7. `emulate-task-emulator` - emulates trace for given external message and classifies it into Actions in process.
-8. `emulate-api` - API for emulation services.
+5. `imgproxy` - Proxies images from Jetton and NFT metadata, optional service.
+6. `emulate-task-emulator` - emulates trace for given external message and classifies it into Actions in process.
+7. `emulate-api` - API for emulation services.
+
+The API reads `address_metadata` from PostgreSQL. Continuous off-chain metadata
+updates require a separate service. To copy existing metadata once, see the
+[import procedure](docs/runbooks/procedures/shard-state-bootstrap.md#метаданные-адресов).
 
 Webhook delivery of transactions and jetton transfers is a separate optional service deployed outside this stack: see [ton-webhooks](ton-webhooks/README.md).
 
 > [!IMPORTANT]
-> Metadata fetcher and imgproxy services perform requests to external links, such requests may expose your IP, strongly recommended to run this services on a separate machine and set up `IMGPROXY_KEY` and `IMGPROXY_SALT` variables.
+> imgproxy fetches external images and can expose your IP address. Run it on a separate host and set `IMGPROXY_KEY` and `IMGPROXY_SALT`.
 
 ## Gramstat analytics
 

@@ -168,29 +168,7 @@ func applyNsfwTransform(row models.TokenInfo) models.TokenInfo {
 	return row
 }
 
-func applyMetadataImageTransforms(metadata models.Metadata) {
-	for address, addressMetadata := range metadata {
-		for i := range addressMetadata.TokenInfo {
-			row := addressMetadata.TokenInfo[i]
-			if row.Valid == nil || !*row.Valid || row.Type == nil || *row.Type == "jetton_wallets" {
-				continue
-			}
-			addressMetadata.TokenInfo[i] = applyNsfwTransform(row)
-		}
-		metadata[address] = addressMetadata
-	}
-}
-
 func QueryMetadataImpl(addr_list []models.AccountAddress, conn SQLQueryer, settings models.RequestSettings) (models.Metadata, error) {
-	if settings.UseCache {
-		metadata, err := services.AddressInfoCacheClient.GetMetadata(addr_list)
-		if err != nil {
-			log.Println("Error getting metadata from cache: ", err)
-		} else {
-			applyMetadataImageTransforms(metadata)
-			return metadata, nil
-		}
-	}
 	token_info_map := map[models.AccountAddress][]models.TokenInfo{}
 
 	ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
@@ -323,14 +301,6 @@ func SubstituteImgproxyBaseUrl(metadata *models.Metadata, base_url string) {
 }
 
 func QueryAddressBookImpl(addr_list []models.AccountAddress, conn SQLQueryer, settings models.RequestSettings) (models.AddressBook, error) {
-	if settings.UseCache {
-		book, err := services.AddressInfoCacheClient.GetAddressBook(addr_list)
-		if err != nil {
-			log.Println("Error getting address book from cache: ", err)
-		} else {
-			return book, nil
-		}
-	}
 	query := `SELECT a.account, las.account IS NOT NULL, las.code_hash, cm.methods, dns.domain
 		FROM unnest($1::tonaddr[]) AS a(account)
 		LEFT JOIN latest_account_states las ON las.account = a.account

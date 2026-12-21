@@ -69,14 +69,14 @@ curl -fsS http://localhost:8081/api/v3/masterchainInfo
 
 ## Дополнительные профили
 
-- `docker compose --profile metadata up -d --build` включает metadata-fetcher
-  и imgproxy. Задайте `IMGPROXY_KEY` и `IMGPROXY_SALT`. Учитывайте внешние
-  запросы к адресам из метаданных.
+- `docker compose --profile metadata up -d --build` запускает только imgproxy в дополнение к основному стеку.
+  Задайте `IMGPROXY_KEY` и `IMGPROXY_SALT`. Сервис обращается к внешним адресам изображений.
 - `docker compose --profile emulate up -d --build` запускает эмуляцию
   с отдельным Redis.
-- Профиль `cache` запускает metadata-cache. Подготовьте Redis и подключение
-  для логической репликации PostgreSQL, задайте `TON_METADATA_CACHE_REDIS`
-  и `TON_METADATA_CACHE_PG_REPL`.
+
+Для обновления метаданных нужен отдельный сервис, который пишет в
+`address_metadata` в PostgreSQL. Существующие данные можно
+[скопировать один раз](procedures/shard-state-bootstrap.md#метаданные-адресов).
 
 Для внешнего PostgreSQL см. [README](../../README.md#how-to-point-ton-index-worker-to-existing-postgresql-instance).
 Остальные варианты размещения описаны в [руководстве по развёртыванию](../deployment.md).

@@ -116,28 +116,6 @@ services:
       options:
         max-size: 4G
 
-# additional: offchain metadata indexer
-  metadata-fetcher:
-    profiles: [metadata]
-    image: toncenter/ton-indexer-metadata-fetcher:v1.4.0
-    build:
-      context: .
-      dockerfile: Dockerfile
-      target: metadata-fetcher
-    depends_on:
-      postgres:
-        condition: service_healthy
-      run-migrations:
-        condition: service_completed_successfully
-    restart: unless-stopped
-    secrets:
-      - postgres_password
-    networks:
-      internal:
-    environment:
-      <<: *index-pg-access
-    command: ["-imgproxy-salt", "${IMGPROXY_SALT:-}", "-imgproxy-key", "${IMGPROXY_KEY:-}", "-processes", "8"]
-
   imgproxy:
     profiles: [metadata]
     image: ghcr.io/imgproxy/imgproxy:v3.29
@@ -223,32 +201,6 @@ services:
       TON_INDEXER_EMULATE_REDIS_DSN: redis://emulate-redis:6379
       TON_INDEXER_IS_TESTNET: ${TON_INDEXER_IS_TESTNET:-0}
       TON_INDEXER_IMGPROXY_BASEURL: ${TON_INDEXER_IMGPROXY_BASEURL:-}
-    restart: unless-stopped
-    networks:
-      internal:
-
-  metadata-cache:
-    profiles: [cache]
-    image: toncenter/ton-metadata-cache:v1.4.0
-    build:
-      context: .
-      dockerfile: Dockerfile
-      target: metadata-cache
-    depends_on:
-      postgres:
-        condition: service_healthy
-      run-migrations:
-        condition: service_completed_successfully
-    secrets:
-      - postgres_password
-    ports:
-      - target: 8000
-        published: ${TON_METADATA_CACHE_PORT:-18082}
-    environment:
-      <<: *index-pg-access
-      TON_INDEXER_IS_TESTNET: ${TON_INDEXER_IS_TESTNET:-0}
-      TON_METADATA_CACHE_PG_REPL: ${TON_METADATA_CACHE_PG_REPL:-}
-      TON_METADATA_CACHE_REDIS: ${TON_METADATA_CACHE_REDIS:-}
     restart: unless-stopped
     networks:
       internal:
