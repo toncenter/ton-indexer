@@ -2,12 +2,12 @@
 
 Run from a configured Release build on Linux. Install the PostgreSQL client headers,
 Python 3.9+ and the server tools (`pg_config`, `initdb`, `pg_ctl`, `psql`) before
-configuring CMake. Install [pgton 0.2](../../pgton/README.md) for that server.
+configuring CMake. Install [pgton 1.0](../../pgton/README.md) for that server.
 Run as a regular user.
 
 ```bash
 pg=ton-index-worker/ton-index-postgres
-cmake --build build -j4 --target ton-index-postgres ton-index-postgres-migrate test-gramstat-postgres \
+cmake --build build -j4 --target ton-index-postgres ton-index-postgres-migrate test-gramstat-postgres test-pgton \
     classifier-failure-test test-pg-connection-actor test-archive-history test-state-writer test-live-state
 ctest --test-dir "build/$pg" --output-on-failure
 ```

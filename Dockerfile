@@ -154,12 +154,12 @@ ENTRYPOINT ["/usr/local/bin/test-endpoint"]
 
 ## postgresql service image base
 FROM postgres:18-bookworm AS postgres-pgton
-COPY --from=pgton-builder /app/build/pgton.so /usr/lib/postgresql/18/lib/
+COPY --from=pgton-builder /app/build/pgton-1.0.so /usr/lib/postgresql/18/lib/
 COPY --from=pgton-builder /app/build/pgton.control /usr/share/postgresql/18/extension/
-COPY ton-index-worker/pgton/pgton--0.2.sql /usr/share/postgresql/18/extension/
-RUN chmod 0755 /usr/lib/postgresql/18/lib/pgton.so \
+COPY ton-index-worker/pgton/pgton--1.0.sql /usr/share/postgresql/18/extension/
+RUN chmod 0755 /usr/lib/postgresql/18/lib/pgton-1.0.so \
     && chmod 0644 /usr/share/postgresql/18/extension/pgton.control \
-                   /usr/share/postgresql/18/extension/pgton--0.2.sql
+                   /usr/share/postgresql/18/extension/pgton--1.0.sql
 
 
 ## patroni postgresql service image

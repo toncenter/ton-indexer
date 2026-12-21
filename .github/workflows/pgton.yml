@@ -6,6 +6,7 @@ on:
       - 'ton-index-worker/pgton/**'
       - 'ton-index-worker/cmake/**'
       - 'tests/pgton/**'
+      - 'ton-index-go/index/models/testdata/pgton.txt'
       - 'Dockerfile'
       - '.github/workflows/pgton.yml'
   push:
@@ -14,6 +15,7 @@ on:
       - 'ton-index-worker/pgton/**'
       - 'ton-index-worker/cmake/**'
       - 'tests/pgton/**'
+      - 'ton-index-go/index/models/testdata/pgton.txt'
       - 'Dockerfile'
       - '.github/workflows/pgton.yml'
 

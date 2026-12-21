@@ -72,12 +72,20 @@ func addressHexValue(c byte) int {
 	}
 }
 
+func parseWorkchain(value string) (int32, error) {
+	if strings.HasPrefix(value, "+") {
+		return 0, fmt.Errorf("invalid workchain %q", value)
+	}
+	wc, err := strconv.ParseInt(value, 10, 32)
+	return int32(wc), err
+}
+
 func parseAddressBitLen(value string) (int32, error) {
-	bitLen, err := strconv.ParseInt(value, 10, 32)
+	bitLen, err := strconv.ParseUint(value, 10, 32)
 	if err != nil {
 		return 0, err
 	}
-	if bitLen < 0 || bitLen > tonAddressMaxBits {
+	if bitLen > tonAddressMaxBits {
 		return 0, fmt.Errorf("invalid address bit length: %d", bitLen)
 	}
 	return int32(bitLen), nil
@@ -152,7 +160,7 @@ func ParseAccountAddressStruct(value string) (*AccountAddressStruct, error) {
 			return nil, fmt.Errorf("invalid address format: %s", value)
 		}
 
-		workchain, err := strconv.ParseInt(parts[0], 10, 32)
+		workchain, err := parseWorkchain(parts[0])
 		if err != nil {
 			return nil, err
 		}
@@ -166,21 +174,35 @@ func ParseAccountAddressStruct(value string) (*AccountAddressStruct, error) {
 		}
 		return &AccountAddressStruct{
 			Kind:      AddressVar,
-			Workchain: int32(workchain),
+			Workchain: workchain,
 			AddrLen:   addrLen,
 			Addr:      addrHex,
 		}, nil
 	}
 
-	// parse std address
+	if wc, raw, ok := strings.Cut(value, ":"); ok {
+		workchain, err := parseWorkchain(wc)
+		if err != nil {
+			return nil, err
+		}
+		// These values identify none, variable and external addresses on the wire.
+		tag := uint32(workchain)
+		if tag == 0x80000000 || tag>>16 == 0x8001 || tag>>16 == 0x8002 {
+			return nil, fmt.Errorf("reserved workchain %d", workchain)
+		}
+		data, err := normalizeAddressHex(raw, 256)
+		if err != nil {
+			return nil, err
+		}
+		return &AccountAddressStruct{Kind: AddressStd, Workchain: workchain, Addr: data}, nil
+	}
+
+	// User-friendly addresses are accepted only at the HTTP boundary.
 	addr, err := address.ParseAddr(value)
 	if err != nil {
 		value_url := strings.Replace(value, "+", "-", -1)
 		value_url = strings.Replace(value_url, "/", "_", -1)
 		addr, err = address.ParseAddr(value_url)
-	}
-	if err != nil {
-		addr, err = address.ParseRawAddr(value)
 	}
 	if err != nil {
 		return nil, err
@@ -341,16 +363,16 @@ func ParseHashBytes(value string) ([]byte, error) {
 		}
 	}
 	if len(value) == 43 || len(value) == 44 {
-		for _, encoding := range []*base64.Encoding{
-			base64.StdEncoding,
-			base64.URLEncoding,
-			base64.RawStdEncoding,
-			base64.RawURLEncoding,
-		} {
-			bytes, err := encoding.DecodeString(value)
-			if err == nil && len(bytes) == 32 {
-				return bytes, nil
-			}
+		encoding := base64.StdEncoding
+		if strings.ContainsAny(value, "-_") {
+			encoding = base64.URLEncoding
+		}
+		if len(value) == 43 {
+			encoding = encoding.WithPadding(base64.NoPadding)
+		}
+		data, err := encoding.Strict().DecodeString(value)
+		if err == nil && len(data) == 32 {
+			return data, nil
 		}
 	}
 	return nil, fmt.Errorf("expected 32-byte hash in hex, base64, or base64url format")

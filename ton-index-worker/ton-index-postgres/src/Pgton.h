@@ -6,7 +6,7 @@
 
 namespace storage {
 
-inline constexpr char pgton_version[] = "0.2";
+inline constexpr char pgton_version[] = "1.0";
 
 inline void require_pgton(pqxx::dbtransaction& txn) {
   const auto count = txn.query_value<int>(R"SQL(

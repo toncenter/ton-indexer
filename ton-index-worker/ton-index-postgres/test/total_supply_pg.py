@@ -90,12 +90,12 @@ def main():
                 assert result.returncode and reason in result.stderr, result.stderr
 
             if sql("SELECT current_setting('extension_control_path', true) IS NOT NULL") == "t":
-                reject(scratch + f" options='-c extension_control_path={root}'", "Install pgton 0.2")
+                reject(scratch + f" options='-c extension_control_path={root}'", "Install pgton 1.0")
                 assert sql("SELECT to_regclass('ton_db_version') IS NULL", scratch) == "t"
             sql("CREATE DOMAIN tonhash AS char(44)", scratch)
             reject(scratch, "TON types without pgton")
             sql("DROP DOMAIN tonhash; CREATE EXTENSION pgton; ALTER EXTENSION pgton DROP TYPE tonbytes", scratch)
-            reject(scratch, "Expected pgton 0.2")
+            reject(scratch, "Expected pgton 1.0")
             assert sql("SELECT to_regclass('ton_db_version') IS NULL", scratch) == "t"
 
             for role in ("hot", "cold", "state", "standalone"):
@@ -109,15 +109,16 @@ def main():
                 preview = run(*args, "--dry-run").stdout
                 assert ("CREATE EXTENSION pgton" in preview) == (role != "cold")
                 installed = "SELECT extversion FROM pg_extension WHERE extname='pgton'"
-                assert sql(installed, db) == ("0.2" if role == "cold" else "")
+                assert sql(installed, db) == ("1.0" if role == "cold" else "")
                 assert sql("SELECT to_regclass('ton_db_version') IS NULL", db) == "t"
                 run(*args, "--no-create-indexes")
-                assert sql(installed, db) == "0.2"
+                assert sql(installed, db) == "1.0"
                 if role == "standalone":
                     # Simulate an older catalog in this private initdb cluster.
-                    sql("UPDATE pg_extension SET extversion='0.1' WHERE extname='pgton'", db)
-                    reject(db, "Expected pgton 0.2")
-                    sql("UPDATE pg_extension SET extversion='0.2' WHERE extname='pgton'", db)
+                    for version in ("0.1", "0.2"):
+                        sql(f"UPDATE pg_extension SET extversion='{version}' WHERE extname='pgton'", db)
+                        reject(db, "Expected pgton 1.0")
+                    sql("UPDATE pg_extension SET extversion='1.0' WHERE extname='pgton'", db)
                     assert sql("SELECT to_regclass('pq_key_publications_wallet_lt_idx') IS NULL", db) == "t"
                 run(*args)
                 run(migrate, "--pg", db, "--role", role)

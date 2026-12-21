@@ -10,7 +10,7 @@
 
 Для одной базы задайте `ROLE=standalone` и `HISTORY_PG=$PG`. При раздельном
 хранении задайте `ROLE=cold` и `HISTORY_PG=$COLD_PG`. Отдельную базу
-`state` создайте мигратором с `--role state`. Установите pgton 0.2 на всех узлах
+`state` создайте мигратором с `--role state`. Установите pgton 1.0 на всех узлах
 и укажите пароль в `PGPASSFILE`.
 
 ```bash

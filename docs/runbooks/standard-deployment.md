@@ -144,15 +144,15 @@ sudo cmake --install . --verbose
 не выбрал другую major-версию из `PATH`. Install rules расширения используют
 пути, возвращённые этим `pg_config`, и устанавливают:
 
-- `pgton.so` в PostgreSQL `pkglibdir`;
-- `pgton.control` и `pgton--0.2.sql` в `sharedir/extension`.
+- `pgton-1.0.so` в PostgreSQL `pkglibdir`;
+- `pgton.control` и `pgton--1.0.sql` в `sharedir/extension`.
 
-Установите файлы на всех узлах, включая реплики. Мигратор создаёт pgton 0.2
+Установите файлы на всех узлах, включая реплики. Мигратор создаёт pgton 1.0
 на пустой базе при наличии прав. Если у роли мигратора нет таких прав,
 создайте расширение на primary от имени администратора до запуска мигратора.
 
 ```bash
-sudo -u postgres psql -d ton_index -c "CREATE EXTENSION pgton WITH SCHEMA public VERSION '0.2';"
+sudo -u postgres psql -d ton_index -c "CREATE EXTENSION pgton WITH SCHEMA public VERSION '1.0';"
 ```
 
 Проверить, что PostgreSQL видит расширение:

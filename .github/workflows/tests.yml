@@ -131,7 +131,7 @@ jobs:
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
     - name: Build C++ libraries
-      run: touch suppression_mappings.txt && cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} --target ton-index-postgres ton-index-postgres-migrate ton-index-clickhouse test-gramstat test-gramstat-postgres test-pg-connection-actor test-archive-history test-state-writer test-live-state test-scanner-snapshot ton-smc-scanner test-elector-rounds test-memoized-parsers test-state-update-reader test-index-stage-retry ton-trace-emulator ton-trace-task-emulator ton-index-go ton-streaming-go ton-webhooks ton-mch-engine classifier-failure-test task-emulator-with-actions-test test-ton-trace-processor ton-abi-test ton-dex-snapshots-test ton-dex-snapshots-backfill --parallel $(nproc)
+      run: touch suppression_mappings.txt && cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} --target ton-index-postgres ton-index-postgres-migrate ton-index-clickhouse test-gramstat test-gramstat-postgres test-pgton test-pg-connection-actor test-archive-history test-state-writer test-live-state test-scanner-snapshot ton-smc-scanner test-elector-rounds test-memoized-parsers test-state-update-reader test-index-stage-retry ton-trace-emulator ton-trace-task-emulator ton-index-go ton-streaming-go ton-webhooks ton-mch-engine classifier-failure-test task-emulator-with-actions-test test-ton-trace-processor ton-abi-test ton-dex-snapshots-test ton-dex-snapshots-backfill --parallel $(nproc)
 
     - name: Test Gramstat
       run: ctest --test-dir ${{github.workspace}}/build -R '^gramstat_' --output-on-failure
@@ -140,7 +140,7 @@ jobs:
       run: ctest --test-dir ${{github.workspace}}/build --no-tests=error -R '^pg_connection_actor$' --output-on-failure
 
     - name: Test PostgreSQL archive, live writers and scanner
-      run: ctest --test-dir ${{github.workspace}}/build --no-tests=error -j2 -R '^(archive_history|live_history|state_writer|live_state|leader_handoff|scanner_snapshot)$' --output-on-failure
+      run: ctest --test-dir ${{github.workspace}}/build --no-tests=error -j2 -R '^(archive_history|live_history|state_writer|live_state|leader_handoff|scanner_snapshot|pgton_writer)$' --output-on-failure
 
     - name: Show ccache statistics
       if: always()

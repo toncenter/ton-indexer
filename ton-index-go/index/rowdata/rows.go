@@ -38,7 +38,7 @@ const JettonTransfersColumns = `T.tx_hash, T.tx_lt, T.tx_now, T.tx_aborted, T.qu
 		T.forward_ton_amount, T.forward_payload, T.trace_id`
 
 func RegisterTONTypes(ctx context.Context, conn *pgx.Conn) error {
-	const version = "0.2"
+	const version = "1.0"
 	rows, err := conn.Query(ctx, `
 		SELECT t.typname, t.oid, t.typarray
 		FROM pg_extension e

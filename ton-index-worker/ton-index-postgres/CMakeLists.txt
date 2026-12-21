@@ -99,6 +99,11 @@ target_link_libraries(classifier-failure-test PRIVATE pqxx tdutils)
 enable_testing()
 add_test(NAME classifier_failure COMMAND classifier-failure-test)
 
+add_executable(test-pgton EXCLUDE_FROM_ALL test/pgton.cpp)
+target_link_libraries(test-pgton PRIVATE tondb-scanner pqxx)
+add_test(NAME pgton_writer COMMAND test-pgton
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../ton-index-go/index/models/testdata/pgton.txt)
+
 add_executable(test-gramstat-postgres EXCLUDE_FROM_ALL test/total_supply.cpp src/GramstatPostgres.cpp src/TokenStatesPostgres.cpp src/ValidatorRoundResultsPostgres.cpp src/PartitionManagerPostgres.cpp)
 target_include_directories(test-gramstat-postgres PRIVATE src)
 target_link_libraries(test-gramstat-postgres PRIVATE tondb-scanner pqxx)

@@ -22,7 +22,7 @@ ton-index-postgres --pg "$PG" --db "$TON_DB" --working-dir "$WORK" \
   --pg-partition-retention-mc-seqnos 0
 ```
 
-Install [pgton 0.2](pgton/README.md) on each PostgreSQL server before migration.
+Install [pgton 1.0](pgton/README.md) on each PostgreSQL server before migration.
 The migrator creates the extension on a fresh database if needed.
  A quick start only tracks accounts touched since `N`.
 To start with all accounts, [prepare a snapshot](../docs/runbooks/procedures/shard-state-bootstrap.md)

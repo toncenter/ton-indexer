@@ -490,7 +490,7 @@ def main():
         print("invalid database roles rejected OK")
         standalone.execute("ALTER EXTENSION pgton DROP TYPE tonbytes")
         p = subprocess.run([API, "-bind", "127.0.0.1:0", "-pg", single], capture_output=True, timeout=5)
-        assert p.returncode != 0 and b"expected pgton 0.2" in p.stderr, p.stderr
+        assert p.returncode != 0 and b"expected pgton 1.0" in p.stderr, p.stderr
         print("incomplete pgton rejected OK")
 
 

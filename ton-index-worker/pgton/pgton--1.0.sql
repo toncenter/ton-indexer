@@ -27,7 +27,7 @@ CREATE TYPE tonhash (
    send = tonhash_send,
    receive = tonhash_recv,
    internallength = 32,
-   alignment = int4
+   alignment = char
 );
 
 CREATE FUNCTION tonhash_lt(tonhash, tonhash) RETURNS bool
@@ -126,28 +126,29 @@ CREATE TYPE tonaddr (
    send = tonaddr_send,
    receive = tonaddr_recv,
    internallength = variable,
-   storage = plain,
+   storage = main,
    alignment = int4
 );
 
+-- Address storage is canonical and ordered bytewise, including signed workchains.
 CREATE FUNCTION tonaddr_lt(tonaddr, tonaddr) RETURNS bool
-   AS 'MODULE_PATHNAME', 'tonaddr_lt' LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+   AS 'bytealt' LANGUAGE internal IMMUTABLE STRICT PARALLEL SAFE;
 CREATE FUNCTION tonaddr_le(tonaddr, tonaddr) RETURNS bool
-   AS 'MODULE_PATHNAME', 'tonaddr_le' LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+   AS 'byteale' LANGUAGE internal IMMUTABLE STRICT PARALLEL SAFE;
 CREATE FUNCTION tonaddr_eq(tonaddr, tonaddr) RETURNS bool
-   AS 'MODULE_PATHNAME', 'tonaddr_eq' LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+   AS 'byteaeq' LANGUAGE internal IMMUTABLE STRICT PARALLEL SAFE;
 CREATE FUNCTION tonaddr_ne(tonaddr, tonaddr) RETURNS bool
-   AS 'MODULE_PATHNAME', 'tonaddr_ne' LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+   AS 'byteane' LANGUAGE internal IMMUTABLE STRICT PARALLEL SAFE;
 CREATE FUNCTION tonaddr_gt(tonaddr, tonaddr) RETURNS bool
-   AS 'MODULE_PATHNAME', 'tonaddr_gt' LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+   AS 'byteagt' LANGUAGE internal IMMUTABLE STRICT PARALLEL SAFE;
 CREATE FUNCTION tonaddr_ge(tonaddr, tonaddr) RETURNS bool
-   AS 'MODULE_PATHNAME', 'tonaddr_ge' LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+   AS 'byteage' LANGUAGE internal IMMUTABLE STRICT PARALLEL SAFE;
 CREATE FUNCTION tonaddr_cmp(tonaddr, tonaddr) RETURNS int4
-   AS 'MODULE_PATHNAME', 'tonaddr_cmp' LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+   AS 'byteacmp' LANGUAGE internal IMMUTABLE STRICT PARALLEL SAFE;
 CREATE FUNCTION tonaddr_hash(tonaddr) RETURNS int4
-   AS 'MODULE_PATHNAME', 'tonaddr_hash' LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+   AS 'hashbytea' LANGUAGE internal IMMUTABLE STRICT PARALLEL SAFE;
 CREATE FUNCTION tonaddr_hash_extended(tonaddr, int8) RETURNS int8
-   AS 'MODULE_PATHNAME', 'tonaddr_hash_extended' LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+   AS 'hashbyteaextended' LANGUAGE internal IMMUTABLE STRICT PARALLEL SAFE;
 
 CREATE OPERATOR < (
    leftarg = tonaddr, rightarg = tonaddr, procedure = tonaddr_lt,
@@ -211,13 +212,11 @@ CREATE FUNCTION tonbytes_out(tonbytes)
 
 CREATE FUNCTION tonbytes_recv(internal)
    RETURNS tonbytes
-   AS 'MODULE_PATHNAME', 'tonbytes_recv'
-   LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+   AS 'bytearecv' LANGUAGE internal IMMUTABLE STRICT PARALLEL SAFE;
 
 CREATE FUNCTION tonbytes_send(tonbytes)
    RETURNS bytea
-   AS 'MODULE_PATHNAME', 'tonbytes_send'
-   LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+   AS 'byteasend' LANGUAGE internal IMMUTABLE STRICT PARALLEL SAFE;
 
 
 CREATE TYPE tonbytes (
@@ -230,24 +229,30 @@ CREATE TYPE tonbytes (
    alignment = int4
 );
 
+CREATE CAST (tonbytes AS bytea) WITHOUT FUNCTION;
+CREATE CAST (bytea AS tonbytes) WITHOUT FUNCTION;
+
+CREATE FUNCTION tonbytes_sortsupport(internal) RETURNS void
+   AS 'bytea_sortsupport' LANGUAGE internal IMMUTABLE STRICT PARALLEL SAFE;
+
 CREATE FUNCTION tonbytes_lt(tonbytes, tonbytes) RETURNS bool
-   AS 'MODULE_PATHNAME', 'tonbytes_lt' LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+   AS 'bytealt' LANGUAGE internal IMMUTABLE STRICT PARALLEL SAFE;
 CREATE FUNCTION tonbytes_le(tonbytes, tonbytes) RETURNS bool
-   AS 'MODULE_PATHNAME', 'tonbytes_le' LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+   AS 'byteale' LANGUAGE internal IMMUTABLE STRICT PARALLEL SAFE;
 CREATE FUNCTION tonbytes_eq(tonbytes, tonbytes) RETURNS bool
-   AS 'MODULE_PATHNAME', 'tonbytes_eq' LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+   AS 'byteaeq' LANGUAGE internal IMMUTABLE STRICT PARALLEL SAFE;
 CREATE FUNCTION tonbytes_ne(tonbytes, tonbytes) RETURNS bool
-   AS 'MODULE_PATHNAME', 'tonbytes_ne' LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+   AS 'byteane' LANGUAGE internal IMMUTABLE STRICT PARALLEL SAFE;
 CREATE FUNCTION tonbytes_gt(tonbytes, tonbytes) RETURNS bool
-   AS 'MODULE_PATHNAME', 'tonbytes_gt' LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+   AS 'byteagt' LANGUAGE internal IMMUTABLE STRICT PARALLEL SAFE;
 CREATE FUNCTION tonbytes_ge(tonbytes, tonbytes) RETURNS bool
-   AS 'MODULE_PATHNAME', 'tonbytes_ge' LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+   AS 'byteage' LANGUAGE internal IMMUTABLE STRICT PARALLEL SAFE;
 CREATE FUNCTION tonbytes_cmp(tonbytes, tonbytes) RETURNS int4
-   AS 'MODULE_PATHNAME', 'tonbytes_cmp' LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+   AS 'byteacmp' LANGUAGE internal IMMUTABLE STRICT PARALLEL SAFE;
 CREATE FUNCTION tonbytes_hash(tonbytes) RETURNS int4
-   AS 'MODULE_PATHNAME', 'tonbytes_hash' LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+   AS 'hashbytea' LANGUAGE internal IMMUTABLE STRICT PARALLEL SAFE;
 CREATE FUNCTION tonbytes_hash_extended(tonbytes, int8) RETURNS int8
-   AS 'MODULE_PATHNAME', 'tonbytes_hash_extended' LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+   AS 'hashbyteaextended' LANGUAGE internal IMMUTABLE STRICT PARALLEL SAFE;
 
 CREATE OPERATOR < (
    leftarg = tonbytes, rightarg = tonbytes, procedure = tonbytes_lt,
@@ -288,7 +293,8 @@ CREATE OPERATOR CLASS tonbytes_ops
         OPERATOR        3       = ,
         OPERATOR        4       >= ,
         OPERATOR        5       > ,
-        FUNCTION        1       tonbytes_cmp(tonbytes, tonbytes);
+        FUNCTION        1       tonbytes_cmp(tonbytes, tonbytes),
+        FUNCTION        2       tonbytes_sortsupport(internal);
 
 CREATE OPERATOR CLASS tonbytes_hash_ops
     DEFAULT FOR TYPE tonbytes USING hash AS

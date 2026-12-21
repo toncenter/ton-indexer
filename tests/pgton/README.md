@@ -14,7 +14,7 @@ in a disposable builder to run `pg_regress basic`, then tests the production ima
 using a private Unix socket with networking disabled. The database and container
 are removed on exit. Use a local Docker daemon with access to the temporary directory.
 
-All checks are mandatory for pgton 0.2. The CI job runs the
+All checks are mandatory for pgton 1.0. The CI job runs the
 contract suite on changes to the extension, Dockerfile, CMake helpers or tests.
 
 The independent COPY fixtures cover network byte order, exact text and binary
@@ -24,6 +24,11 @@ with sorted rows, index scans with sequential scans, and check hashes, typed
 parameters, hash and merge joins, min/max, parallel plans and all six operator
 classes. Mixed text/varchar comparisons must fail with SQLSTATE 42883 at
 prepare time. Cast parameters to the native scalar or array type.
+
+[Shared vectors](../../ton-index-go/index/models/testdata/pgton.txt) contain the
+type, input, canonical output and binary payload in hex, separated by `|`. A dash
+in the output marks invalid input. The SQL and Go tests cover input validation.
+The C++ `pgton_writer` test checks the canonical output of typed values.
 
 ## Synthetic measurements
 
@@ -63,3 +68,27 @@ PGDATABASE=i101c_solo_standalone PGPORT=5010 \
 PostgreSQL 18 `EXPLAIN (ANALYZE, SERIALIZE ...)` measures server output
 conversion for message bodies with hashes and for account addresses with
 code and data hashes. It excludes network transfer and client decoding.
+
+## Compare storage on mainnet rows
+
+Use an unused directory on the same Linux machine. Obtain the old server image
+before changing the extension. The export uses libpq settings and one read-only
+snapshot of the reference above. The two replays use private Docker instances.
+Only replay a trusted export, as it contains schema and index definitions.
+
+```bash
+out="$PWD/build/pgton"
+mkdir -p "$out"
+PGDATABASE=i101c_solo_standalone PGPORT=5010 \
+  python3 tests/pgton/storage.py "$out/sample"
+tests/pgton/replay.sh "$OLD_IMAGE" "$out/sample" "$out/before"
+tests/pgton/replay.sh "$(docker build -q --target postgres-pgton .)" "$out/sample" "$out/after"
+```
+
+Both versions load the same binary COPY files into fresh heaps. Transactions
+and messages use one heap each, without partition overhead. Re-export in primary
+key order must match each file's SHA-256. The report includes table sizes with
+TOAST, separate index sizes, average row widths and server serialization timings.
+The TOAST comparison uses BOCs of at least 2 KiB, four measured passes after
+warmup, shared buffer accesses (hits plus reads), and backend CPU time from
+Linux `/proc/self/schedstat`. This measures warm scans, not physical disk latency.

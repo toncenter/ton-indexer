@@ -38,18 +38,20 @@ def addresses():
     yield "addr_none", bytes.fromhex("80000000")
     for kind in ("ext", "std", "var"):
         if kind == "std":
-            for wc in (-1001, -1, 0, 1, 2147483647):
+            for wc in (-2147483647, -2147418113, -2147287040, -1001, -2, -1, 0, 1, 2147483647):
                 for data in (bytes(32), bytes(range(32)), b"\xff" * 32):
                     yield f"{wc}:{data.hex().upper()}", struct.pack("!i", wc) + data
             continue
-        for n in range(512):
-            size = (n + 7) // 8
-            data = (((1 << n) - 1) << (size * 8 - n)).to_bytes(size, "big")
-            digits = data.hex().upper()[:(n + 3) // 4]
-            if kind == "ext":
-                yield f"ext${n}:{digits}", struct.pack("!HH", 0x8002, n) + data
-            else:
-                yield f"var$-2:{n}:{digits}", struct.pack("!HHi", 0x8001, n, -2) + data
+        workchains = (None,) if kind == "ext" else (-2147483648, -2, -1, 0, 1, 2147483647)
+        for wc in workchains:
+            for n in range(512):
+                size = (n + 7) // 8
+                data = (((1 << n) - 1) << (size * 8 - n)).to_bytes(size, "big")
+                digits = data.hex().upper()[:(n + 3) // 4]
+                if wc is None:
+                    yield f"ext${n}:{digits}", struct.pack("!HH", 0x8002, n) + data
+                else:
+                    yield f"var${wc}:{n}:{digits}", struct.pack("!HHi", 0x8001, n, wc) + data
 
 
 def check_io(db):
@@ -125,7 +127,56 @@ def check_inputs(db):
                  (None, bytes.fromhex("80020005af")), (None, bytes.fromhex("8001000700000000ad"))]:
         payload = binary_copy([(bytes(4), h, a, None)])
         expect_error(lambda: copy_in(db, "decoded", payload, "binary"), {"22P03"})
+    for value in (b"", b"abc", bytes(1 << 20), bytes.fromhex("8000000000"),
+                  bytes.fromhex("80020000ff"), bytes.fromhex("80020001ff"),
+                  bytes.fromhex("80010000"), bytes.fromhex("8001020000000000") + bytes(64)):
+        payload = binary_copy([(bytes(4), None, value, None)])
+        expect_error(lambda: copy_in(db, "decoded", payload, "binary"), {"22P03"})
     print("PASS input aliases, malformed text, binary sizes and unused bits")
+
+
+def check_storage(db):
+    fixture = Path(__file__).resolve().parents[2] / "ton-index-go/index/models/testdata/pgton.txt"
+    for line in fixture.read_text().splitlines():
+        typ, value, expected, wire = line.split("|")
+        assert typ in ("tonaddr", "tonhash", "tonbytes")
+        if expected == "-":
+            assert not scalar(db, "SELECT pg_input_is_valid(%s,%s)", (value, typ)), line
+        else:
+            result = db.execute(f"SELECT v::text, {typ}_send(v) FROM (SELECT %s::{typ} v) q", (value,)).fetchone()
+            assert result == (expected, bytes.fromhex(wire)), line
+
+    db.execute("CREATE TABLE packed AS SELECT true AS flag,a,h,b FROM samples")
+    assert db.execute("""
+        SELECT min(pg_column_size(a)), max(pg_column_size(a))
+        FROM packed WHERE a::text ~ '^(-1|0):'
+    """).fetchone() == (34, 34)
+    assert scalar(db, "SELECT typalign='c' FROM pg_type WHERE oid='tonhash'::regtype")
+    assert scalar(db, """
+        SELECT bool_and(a=a::text::tonaddr AND tonaddr_hash(a)=tonaddr_hash(a::text::tonaddr)
+                   AND a=ANY(ARRAY[a,NULL]) AND h=ANY(ARRAY[h,NULL])
+                   AND b::bytea=tonbytes_send(b) AND b::bytea::tonbytes=b)
+        FROM packed
+    """)
+    for col in ("h", "a", "b"):
+        ordered = f"SELECT {col} FROM packed ORDER BY {col}"
+        assert copy_out(db, ordered, "binary") == copy_out(
+            db, f"SELECT {col} FROM samples ORDER BY {col}", "binary")
+    assert scalar(db, """
+        SELECT count(*)=2 FROM pg_cast WHERE castmethod='b' AND castcontext='e' AND
+            (castsource,casttarget) IN (('tonbytes'::regtype,'bytea'::regtype),('bytea'::regtype,'tonbytes'::regtype))
+    """)
+    db.execute("CREATE TABLE toasted (b tonbytes)")
+    for mode in ("EXTENDED", "EXTERNAL"):
+        db.execute(f"ALTER TABLE toasted ALTER COLUMN b SET STORAGE {mode}")
+        db.execute("INSERT INTO toasted VALUES (decode(repeat('abc0',65536),'hex')::tonbytes)")
+    assert scalar(db, "SELECT count(pg_column_compression(b)) FROM toasted") == 1
+    assert scalar(db, """
+        SELECT bool_and(x.b=y.b AND tonbytes_hash(x.b)=tonbytes_hash(y.b) AND x.b<>''::tonbytes
+                   AND x.b::bytea=tonbytes_send(y.b) AND x.b::text::tonbytes=x.b)
+        FROM toasted x CROSS JOIN toasted y
+    """)
+    print("PASS shared vectors, packed and unaligned attributes, binary casts and TOAST")
 
 
 def plan(db, query):
@@ -229,7 +280,7 @@ def check_catalog(db):
 def check_errors(db):
     invalid = {
         "tonaddr": ["!", "0:" + "X" * 64, "ext$1:F", "var$0:8:ZZ"],
-        "tonbytes": ["!", "AQ==Ag==", "AR==", "AA=A", "A==="],
+        "tonbytes": ["!", "AQ==Ag==", "AR==", "AA=A", "A===", "    ", "AABB    CCDD"],
         "tonhash": ["!", "A" * 42 + "B=", "Z" * 64],
     }
     for typ, values in invalid.items():
@@ -257,9 +308,10 @@ def main():
         db.execute("CREATE EXTENSION pgton")
         version = scalar(db, "SELECT extversion FROM pg_extension WHERE extname='pgton'")
         print(f"PostgreSQL {db.info.server_version}, pgton {version}, {args.image}")
-        assert version == "0.2"
+        assert version == "1.0"
         check_io(db)
         check_inputs(db)
+        check_storage(db)
         check_queries(db)
         check_catalog(db)
         check_errors(db)
