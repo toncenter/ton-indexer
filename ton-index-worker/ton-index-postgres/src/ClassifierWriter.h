@@ -8,20 +8,31 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
-// Writes live results or task replacements in a caller-owned transaction.
+// Writes live results in a caller-owned transaction.
 // Live batches take non-blocking seqno advisory locks and write via chunked
 // bulk inserts, falling back to per-block/per-trace isolation on data errors.
 namespace mch {
 
-void classify_lock_blocks(pqxx::dbtransaction &txn, const std::vector<std::uint32_t> &seqnos);
+struct ReclassificationDeferred : std::runtime_error {
+  enum class Scope { target, block, batch };
+  Scope scope;
+  explicit ReclassificationDeferred(const std::string &reason, Scope scope = Scope::target)
+      : std::runtime_error(reason), scope(scope) {}
+};
+
+// Returns a fresh transaction holding both destination locks. Only lock acquisition is retried.
+std::unique_ptr<pqxx::work> begin_reclassification(pqxx::connection &db, const std::vector<std::uint32_t> &seqnos, bool archive);
 void record_block_issue(pqxx::dbtransaction &txn, std::uint32_t mc_seqno, const std::string &reason);
 void record_pending_blocks(pqxx::dbtransaction &txn, const std::vector<std::uint32_t> &seqnos);
+inline constexpr std::chrono::seconds kPendingBlockMaxAge{45};
 bool has_fresh_pending_blocks(pqxx::dbtransaction &txn, const std::vector<std::uint32_t> &seqnos,
-                              std::chrono::seconds max_age = std::chrono::seconds{45});
+                              std::chrono::seconds max_age = kPendingBlockMaxAge);
 std::optional<std::uint32_t> find_recent_pending_seqno(
     pqxx::dbtransaction &txn, std::uint32_t min_seqno, std::uint32_t max_seqno,
     std::chrono::seconds max_age = std::chrono::seconds{600});
@@ -47,16 +58,5 @@ void classify_live_write(pqxx::dbtransaction &txn, std::uint32_t mc_seqno,
                          const BlockClassification &bc, ClassifierWriterStats &st);
 void classify_live_batch(pqxx::dbtransaction &txn, const std::vector<LiveBlockWrite> &blocks,
                          ClassifierWriterStats &st, const LiveBatchOptions &opts = {});
-
-struct TaskWrite {
-  std::uint32_t mc_seqno;
-  const BlockClassification *bc;
-  bool whole_seqno;
-  std::vector<std::int32_t> task_ids;
-};
-
-enum class TaskWriteResult { done, ineligible };
-
-TaskWriteResult classify_task_replace(pqxx::dbtransaction &txn, const TaskWrite &w, ClassifierWriterStats &st);
 
 }  // namespace mch

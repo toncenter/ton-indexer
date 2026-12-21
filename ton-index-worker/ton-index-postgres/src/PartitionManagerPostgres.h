@@ -5,6 +5,7 @@
 
 namespace pqxx {
 class connection;
+class transaction_base;
 }
 
 struct PartitionManagerConfig {
@@ -20,7 +21,10 @@ class PartitionManagerPostgres {
 public:
   explicit PartitionManagerPostgres(PartitionManagerConfig config) : config_(config) {}
 
-  static std::pair<std::uint32_t, std::uint32_t> get_action_seqno_bounds(pqxx::connection& c);
+  // Serializes the final route check and write against partition creation/removal.
+  [[nodiscard]] static bool try_lock_classification_partitions(pqxx::transaction_base &txn);
+  static std::pair<std::uint32_t, std::uint32_t> classification_bounds(
+      pqxx::transaction_base &txn, bool require_numbered);
 
   void ensure_partitions(pqxx::connection& c, std::uint32_t min_seqno, std::uint32_t max_seqno) const;
   void drop_old_partitions(pqxx::connection& c) const;

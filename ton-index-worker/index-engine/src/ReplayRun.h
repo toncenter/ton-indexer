@@ -44,6 +44,7 @@ struct TraceInventory {
   std::uint32_t mc_seqno_start;
   std::uint32_t mc_seqno_end;
   std::uint32_t nodes;
+  bool operator==(const TraceInventory &) const = default;
 };
 
 struct ReplayRun {
@@ -57,8 +58,9 @@ struct ReplayRun {
   // Live mode: seqnos below this are processed without any insert (replay).
   // `resume.next_seqno` at start-up (the insert manager already applied the Kvrocks rewind).
   std::uint32_t no_insert_below = 0;
-  // Task mode trace task: classify only this trace id; empty = every trace.
-  std::optional<td::Bits256> classify_filter;
+  // Manual replay returns only MCH results for exact entries in expected.
+  // An empty selection still produces a report for every requested block.
+  bool selected_only = false;
   // Task mode: the traces whose rows this run replaces (seqno task: every
   // trace completing in the window; trace task: one entry).
   std::vector<TraceInventory> expected;
@@ -78,23 +80,5 @@ bool snapshot_usable(const SnapshotInfo &snapshot, std::uint32_t next_seqno,
 
 ReplayRun live_bounds(std::uint32_t next_seqno, std::uint32_t pg_next_seqno,
                       std::uint32_t oldest_available, std::optional<SnapshotInfo> snapshot);
-
-struct TaskPlanInput {
-  std::uint32_t from, to;
-  std::vector<TraceInventory> inventory;
-  std::uint32_t oldest_available;
-  std::pair<std::uint32_t, std::uint32_t> partitioned;
-  std::uint32_t live_frontier;
-  std::optional<td::Bits256> trace_filter;
-};
-
-enum class TaskPlanRefusal { none, no_partition, inside_live_window, history_unavailable };
-
-struct TaskPlan {
-  ReplayRun run;
-  TaskPlanRefusal refusal;
-};
-
-TaskPlan plan_task_run(const TaskPlanInput &in, const ClassifyPolicy &policy);
 
 }  // namespace mch
