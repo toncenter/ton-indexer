@@ -193,6 +193,29 @@ Task<AccountRows> prepare_part(std::shared_ptr<const Delta> delta, std::size_t p
   co_return rows;
 }
 
+struct VersionedTable {
+  const char* name;
+  const char* key = "address";
+};
+
+constexpr VersionedTable versioned_tables[] = {
+    {"latest_account_states", "account"}, {"jetton_masters"}, {"jetton_wallets"}, {"nft_collections"},
+    {"nft_items"}, {"getgems_nft_sales"}, {"getgems_nft_auctions"}, {"multisig"}, {"multisig_orders"},
+    {"vesting_contracts"}, {"telemint_nft_items"}, {"dex_pools"}, {"nominator_pools"},
+    {"dns_entries", "nft_item_address"}, {"vesting_whitelist", "vesting_contract_address"}};
+
+std::string prune_sql() {
+  // Each DELETE touches a different table and reads the same set of changed addresses.
+  std::string sql;
+  for (const auto& [table, key] : versioned_tables) {
+    sql += sql.empty() ? "WITH " : ", ";
+    sql += std::string("prune_") + table + " AS (DELETE FROM " + table +
+           " t USING pg_temp.state_changes c WHERE t." + key + "=c.address AND t.source_mc_seqno<c.seqno)";
+  }
+  return sql + " DELETE FROM dns_wallet_writers d USING pg_temp.state_changes c "
+               "WHERE d.nft_item_address=c.address AND c.clear_dns";
+}
+
 void prepare_changes(PreparedCopyBatch& batch, const Delta& delta) {
   CopyTextRows changed;
   std::vector<InterfaceRow> interfaces;
@@ -216,13 +239,10 @@ void prepare_changes(PreparedCopyBatch& batch, const Delta& delta) {
   }
 
   auto sql = [&](std::string query) { batch.commands.push_back({std::move(query), {}}); };
-  sql("CREATE TEMP TABLE IF NOT EXISTS state_changes (address tonaddr PRIMARY KEY, seqno int, clear_dns bool) "
-      "ON COMMIT DELETE ROWS");
   batch.append("pg_temp.state_changes", "address,seqno,clear_dns", "", changed.take());
 
   // Remember old links before upserts. A market can disappear or switch
   // to another NFT without either item itself changing in the range.
-  sql("CREATE TEMP TABLE IF NOT EXISTS affected_items (address tonaddr) ON COMMIT DELETE ROWS");
   const std::string links = R"SQL(
       INSERT INTO pg_temp.affected_items
       SELECT s.nft_address FROM pg_temp.state_changes c JOIN getgems_nft_sales s USING (address)
@@ -234,17 +254,8 @@ void prepare_changes(PreparedCopyBatch& batch, const Delta& delta) {
   // Only the surviving rows were refreshed to the address's own height.
   // This also drops stale interfaces after destruction and recreation,
   // without DELETE+INSERT of surviving rows (and their pagination IDs).
-  auto prune = [&](std::string table, std::string key = "address") {
-    sql("DELETE FROM " + table + " t USING pg_temp.state_changes c WHERE t." + key +
-        "=c.address AND t.source_mc_seqno<c.seqno");
-  };
-  prune("latest_account_states", "account");
-  for (const auto* table : {"jetton_masters", "jetton_wallets", "nft_collections", "nft_items",
-                            "getgems_nft_sales", "getgems_nft_auctions", "multisig", "multisig_orders",
-                            "vesting_contracts", "telemint_nft_items", "dex_pools", "nominator_pools"}) prune(table);
-  prune("dns_entries", "nft_item_address");
-  prune("vesting_whitelist", "vesting_contract_address");
-  sql("DELETE FROM dns_wallet_writers d USING pg_temp.state_changes c WHERE d.nft_item_address=c.address AND c.clear_dns");
+  static const auto prune = prune_sql();
+  sql(prune);
   writers.finish();
 
   sql(links);
@@ -265,10 +276,23 @@ void prepare_changes(PreparedCopyBatch& batch, const Delta& delta) {
 }
 }  // namespace
 
+std::string init_session_sql() {
+  std::string sql = R"SQL(DO $init$ BEGIN
+    CREATE TEMP TABLE state_changes (address tonaddr PRIMARY KEY, seqno int, clear_dns bool) ON COMMIT DELETE ROWS;
+    CREATE TEMP TABLE affected_items (address tonaddr) ON COMMIT DELETE ROWS;
+  )SQL";
+  auto stage = [&](const std::string& table) {
+    sql += "CREATE TEMP TABLE stage_" + table + " ON COMMIT DELETE ROWS AS SELECT * FROM " + table + " WITH NO DATA;\n";
+  };
+  for (const auto& table : versioned_tables) stage(table.name);
+  for (const auto* table : {"account_codes", "contract_methods", "dns_wallet_writers"}) stage(table);
+  return sql + "END $init$";
+}
+
 Task<PreparedCopyBatch> prepare_delta(Blocks blocks, WriterOptions options) {
   auto delta = std::make_shared<Delta>();
   delta->input = std::move(blocks);
-  PreparedCopyBatch batch;
+  PreparedCopyBatch batch{.session_staging = true};
   try {
     fold(*delta);
     if (delta->changes.empty()) co_return batch;
@@ -278,7 +302,7 @@ Task<PreparedCopyBatch> prepare_delta(Blocks blocks, WriterOptions options) {
     for (std::size_t i = 0; i < parts; ++i) {
       jobs.push_back(spawn_actor("PrepareStateAccounts", prepare_part(delta, i, parts, options.max_data_depth)));
     }
-    PreparedCopyBatch links;
+    PreparedCopyBatch links{.session_staging = true};
     prepare_changes(links, *delta);
     std::vector<AccountRows> accounts;
     for (auto& job : jobs) accounts.push_back(co_await std::move(job));

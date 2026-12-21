@@ -219,9 +219,11 @@ void prepare_vesting(PreparedCopyBatch& batch, const std::vector<InterfaceRow>& 
   )SQL", {}});
   auto rows = whitelist.take();
   if (!rows) return;
-  batch.commands.push_back({"CREATE TEMP TABLE IF NOT EXISTS stage_vesting_whitelist ON COMMIT DELETE ROWS "
-                            "AS SELECT source_mc_seqno, vesting_contract_address, wallet_address "
-                            "FROM vesting_whitelist WITH NO DATA", {}});
+  if (!batch.session_staging) {
+    batch.commands.push_back({"CREATE TEMP TABLE IF NOT EXISTS stage_vesting_whitelist ON COMMIT DELETE ROWS "
+                              "AS SELECT source_mc_seqno, vesting_contract_address, wallet_address "
+                              "FROM vesting_whitelist WITH NO DATA", {}});
+  }
   batch.commands.push_back({"COPY pg_temp.stage_vesting_whitelist FROM STDIN", std::move(rows)});
   batch.commands.push_back({R"SQL(
     INSERT INTO vesting_whitelist (source_mc_seqno, vesting_contract_address, wallet_address)

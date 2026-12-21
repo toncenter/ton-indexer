@@ -78,12 +78,15 @@ across batch schedules, including deletions, interface changes, marketplace
 links, DNS authors and empty blocks. A lazy tree with a shared subtree checks
 that parallel prefetch preserves the exact BOC bytes in PostgreSQL. The test
 fills a 256-block range and checks that a one-block tail commits immediately.
+It checks that the same staging tables survive successive commits, that
+a retry of the first transaction recreates them after rollback, and that
+an idle disconnect creates a fresh set on the next connection.
 It also checks the data depth limit, a failed cell read, rollback, retry, an
 epoch change during COPY and a lost COMMIT reply. History stays empty.
 
 To repeat the database scenarios with pgton, provide libpq credentials and a
 fresh prefix. This command creates `demo_state` and `demo_standalone`.
-The dropped reply test runs only on the private CTest cluster.
+The dropped reply and idle disconnect tests run only on the private CTest cluster.
 
 ```bash
 PGPORT=5020 python3 ton-index-worker/ton-index-postgres/test/state_writer.py demo

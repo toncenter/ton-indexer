@@ -306,8 +306,9 @@ class Test final : public Actor {
         blocks = co_await read_node(path_, from_, to_);
       }
       std::mt19937 random(42);
+      const bool single = mode_ == "single" || mode_ == "reconnect";
       for (auto next = from_; next <= to_;) {
-        const unsigned length = mode_ == "single" ? 1 : mode_ == "random" ? 1 + random() % 7 : 64;
+        const unsigned length = single ? 1 : mode_ == "random" ? 1 + random() % 7 : 64;
         const unsigned high = std::min(to_, next + length - 1);
         auto complete = ask(writer, &StateWriter::wait_until_committed, high);
         auto first = ask(writer, &StateWriter::wait_until_committed, next);
@@ -315,6 +316,10 @@ class Test final : public Actor {
         for (auto i = high; i >= next; --i) CHECK(co_await ask(writer, &StateWriter::push, i, blocks.at(i)));
         co_await std::move(first);
         co_await std::move(complete);
+        if (mode_ == "reconnect" && next == from_) {
+          // Let the poll actor observe EOF between the two transactions.
+          co_await coro_sleep(td::Timestamp::in(0.5));
+        }
         CHECK(co_await ask(writer, &StateWriter::push, high, blocks.at(high)));
         co_await ask(writer, &StateWriter::wait_until_committed, high);
         next = high + 1;

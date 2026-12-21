@@ -138,6 +138,7 @@ void PgConnectionActor::connect_step(Connection connection, PostgresPollingStatu
         return fail(td::Status::Error(ConnectionLost, std::string(PQerrorMessage(conn))));
       }
       if (subscribe(td::PollFlags::ReadWrite())) {
+        op_->reply.new_connection = true;
         alarm_timestamp() = op_->deadline;
         send_query();
       }

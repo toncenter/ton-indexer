@@ -56,6 +56,14 @@ async def fault(binary, env, mode, drop_count=1, *, client_mode=None):
             pump = asyncio.create_task(forward())
             while True:
                 msg = await frame(server)
+                if mode == "idle-disconnect" and msg[:1] == b"C" and msg[5:] == b"COMMIT\0" and not injected.is_set():
+                    writer.write(msg)
+                    while msg[:1] != b"Z":
+                        msg = await frame(server)
+                        writer.write(msg)
+                    await writer.drain()
+                    injected.set()
+                    return
                 if mode == "partial-error" and msg[:1] == b"E" and not injected.is_set():
                     writer.write(msg)
                     await writer.drain()

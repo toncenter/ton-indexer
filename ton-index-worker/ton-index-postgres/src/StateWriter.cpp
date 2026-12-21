@@ -9,7 +9,10 @@ using Db = ActorId<pg::PgConnectionActor>;
 using Kind = pg::Request::Kind;
 
 Task<td::Unit> apply(Db db, std::uint64_t tx, const PreparedCopyBatch& batch,
-                     const state::Head& head, std::uint32_t last) {
+                     const state::Head& head, std::uint32_t last, bool initialize) {
+  if (initialize) {
+    co_await ask(db, &pg::PgConnectionActor::execute, pg::Request{.sql = state::init_session_sql(), .transaction = tx});
+  }
   for (const auto& command : batch.commands) {
     pg::Request request{.kind = command.chunks ? Kind::Copy : Kind::Query,
                         .sql = command.sql, .chunks = command.chunks, .transaction = tx};
@@ -26,10 +29,13 @@ Task<td::Unit> apply(Db db, std::uint64_t tx, const PreparedCopyBatch& batch,
 }
 
 Task<td::Unit> persist(Db db, const PreparedCopyBatch& batch, const state::Head& head, std::uint32_t last) {
+  bool initialize = false;
   for (unsigned attempt = 0; ; ++attempt) {
     auto begin = co_await ask(db, &pg::PgConnectionActor::execute, pg::Request{.kind = Kind::Begin});
     const auto tx = begin.transaction;
-    auto applied = co_await apply(db, tx, batch, head, last).wrap();
+    // The first transaction on a connection also rolls back its temporary tables on retry.
+    initialize |= begin.new_connection;
+    auto applied = co_await apply(db, tx, batch, head, last, initialize).wrap();
     if (applied.is_ok()) {
       // Never replay an ambiguous COMMIT under the old generation.
       co_await ask(db, &pg::PgConnectionActor::execute, pg::Request{.kind = Kind::Commit, .transaction = tx});

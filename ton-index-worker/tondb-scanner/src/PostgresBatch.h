@@ -19,6 +19,7 @@ struct PreparedCopyBatch {
     std::shared_ptr<const Chunks> chunks;
   };
   std::vector<Command> commands;
+  bool session_staging = false;
 
   // SQL fragments come from static writer code.
   // Values always travel as COPY data, including those used for upserts.
@@ -34,10 +35,15 @@ struct PreparedCopyBatch {
     // the leased connection. COMMIT clears it, ROLLBACK undoes the COPY.
     auto stage = "stage_" + table;
     std::replace(stage.begin(), stage.end(), '.', '_');
-    commands.push_back({"CREATE TEMP TABLE IF NOT EXISTS " + stage +
-                        " ON COMMIT DELETE ROWS AS SELECT " + columns + " FROM " + table + " WITH NO DATA", {}});
-    commands.push_back({"COPY pg_temp." + stage + " FROM STDIN", std::move(chunks)});
-    auto select = "SELECT * FROM pg_temp." + stage + " WHERE true";
+    if (!session_staging) {
+      commands.push_back({"CREATE TEMP TABLE IF NOT EXISTS " + stage +
+                          " ON COMMIT DELETE ROWS AS SELECT " + columns + " FROM " + table + " WITH NO DATA", {}});
+    }
+    // Session staging tables can contain extra columns, e.g. generated pagination IDs.
+    auto projection = session_staging ? columns : "*";
+    auto fields = session_staging ? " (" + columns + ")" : "";
+    commands.push_back({"COPY pg_temp." + stage + fields + " FROM STDIN", std::move(chunks)});
+    auto select = "SELECT " + projection + " FROM pg_temp." + stage + " WHERE true";
     if (!order_by.empty()) select += " ORDER BY " + order_by;
     commands.push_back({"INSERT INTO " + table + " (" + columns + ") " + select + conflict, {}});
   }

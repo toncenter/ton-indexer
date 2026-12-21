@@ -43,12 +43,13 @@ def exercise(binary, migrate, env, psql, prefix, pgton, role):
     subprocess.run([migrate, "--pg", "dbname=" + db["PGDATABASE"], "--role", role,
                     *(["--custom-types"] if pgton else [])], env=db, check=True)
     sql(f"""INSERT INTO _ton_state_watermark(id,value,writer_epoch) VALUES(1,100,'{epoch}');
-        CREATE TABLE commits(mc int PRIMARY KEY, owners text, accounts int);
+        CREATE TABLE commits(mc int PRIMARY KEY, owners text, accounts int, stage oid);
         CREATE FUNCTION observe() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
           INSERT INTO commits SELECT NEW.value,
              (SELECT lower(string_agg(right(real_owner::text,1),'' ORDER BY address::text)) FROM nft_items),
-             (SELECT count(*) FROM latest_account_states);
+             (SELECT count(*) FROM latest_account_states),
+             to_regclass('pg_temp.stage_jetton_wallets')::oid;
           RETURN NEW;
         END $$;
         CREATE TRIGGER observe AFTER UPDATE OF value ON _ton_state_watermark FOR EACH ROW EXECUTE FUNCTION observe()""")
@@ -64,13 +65,21 @@ def exercise(binary, migrate, env, psql, prefix, pgton, role):
     check_empty()
 
     expected = None
-    for mode in ("single", "batch", "random", "stream"):
+    modes = ["single", "batch", "random", "stream"]
+    if not pgton:
+        modes.append("reconnect")
+    for mode in modes:
         reset()
-        run(mode)
+        if mode == "reconnect":
+            asyncio.run(fault(binary, db, "idle-disconnect", client_mode=mode))
+        else:
+            run(mode)
         assert sql("SELECT value,writer_epoch FROM _ton_state_watermark") == "106|" + epoch
-        if mode == "single":
+        if mode in ("single", "reconnect"):
             assert sql("SELECT mc,owners FROM commits ORDER BY mc").splitlines() == [
                 "101|34c", "102|ab", "103|3ba", "104|34a", "105|343", "106|343"]
+            assert sql("SELECT count(stage),count(DISTINCT stage) FROM commits") == (
+                "6|2" if mode == "reconnect" else "6|1")
         if mode == "batch":
             assert sql("SELECT mc FROM commits") == "106"
         assert sql("SELECT count(*) FROM latest_account_states") == "5"

@@ -34,6 +34,7 @@ struct Reply {
   // Opaque lease local to this actor. Pass it back until Commit or Rollback.
   std::uint64_t transaction = 0;
   std::size_t write_waits = 0;
+  bool new_connection = false;
 };
 
 enum Error {
