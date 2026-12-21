@@ -1,5 +1,6 @@
 """Run StateWriter against an isolated cluster or new pgton scratch databases."""
 import asyncio
+import base64
 import os
 from pathlib import Path
 import re
@@ -51,6 +52,16 @@ def exercise(binary, migrate, env, psql, prefix, pgton, role):
           RETURN NEW;
         END $$;
         CREATE TRIGGER observe AFTER UPDATE OF value ON _ton_state_watermark FOR EACH ROW EXECUTE FUNCTION observe()""")
+
+    data_boc = "SELECT data_boc::text FROM latest_account_states WHERE account::text LIKE '0:888%'"
+    expected_boc = subprocess.check_output([binary, "prefetch"], env=db, timeout=30).strip()
+    assert base64.b64decode(sql(data_boc), validate=True) == base64.b64decode(expected_boc, validate=True)
+    reset()
+    run("depth")
+    assert sql("SELECT count(*) FROM latest_account_states WHERE account::text LIKE '0:888%' AND data_boc IS NULL") == "1"
+    reset()
+    run("read-error")
+    check_empty()
 
     expected = None
     for mode in ("single", "batch", "random", "stream"):

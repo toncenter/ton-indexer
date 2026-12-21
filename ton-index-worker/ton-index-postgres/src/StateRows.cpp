@@ -75,7 +75,7 @@ void AccountRows::add(const ContractCode& code) {
 
 void AccountRows::add(const schema::AccountState& a, std::uint32_t seqno, std::int32_t max_depth) {
   std::optional<std::string> data;
-  if (max_depth >= 0 && a.data.not_null() && (!max_depth || a.data->get_depth() <= max_depth)) data = boc(a.data);
+  if (store_account_data(a, max_depth)) data = boc(a.data);
   accounts.write(std::make_tuple(seqno, a.account, a.hash, a.balance.grams, currencies(a.balance.extra_currencies),
       a.account_status, a.timestamp, a.last_trans_hash, a.last_trans_lt, a.frozen_hash, a.data_hash, a.code_hash, std::move(data)));
 }

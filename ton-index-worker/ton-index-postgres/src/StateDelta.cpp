@@ -5,6 +5,7 @@
 #include "parse_contract_methods.h"
 #include "postgresql_tools.h"
 #include "smc-interfaces/Tokens.h"
+#include "td/utils/HashSet.h"
 
 #include <algorithm>
 #include <unordered_map>
@@ -106,6 +107,65 @@ void fold(Delta& delta) {
   for (auto& [_, change] : changes) delta.changes.push_back(change);
   delta.codes.reserve(codes.size());
   for (auto& [_, code] : codes) delta.codes.push_back(std::move(code));
+}
+
+using Cells = std::vector<td::Ref<vm::Cell>>;
+
+Task<td::Unit> load_cells(std::shared_ptr<const Cells> cells, std::size_t part, std::size_t parts) {
+  constexpr std::size_t reads_per_turn = 64;
+  std::size_t reads = 0;
+  for (std::size_t i = part; i < cells->size(); i += parts) {
+    co_await (*cells)[i]->load_cell();
+    if (++reads == reads_per_turn) {
+      co_await yield_on_current();
+      reads = 0;
+    }
+  }
+  co_return td::Unit{};
+}
+
+Task<td::Unit> prefetch_data(const Delta& delta, const WriterOptions& options) {
+  constexpr unsigned min_depth = 10;
+  constexpr std::size_t min_parallel_reads = 16;
+  if (options.parallelism < 2) co_return td::Unit{};
+
+  Cells level;
+  for (const auto& change : delta.changes) {
+    const auto& a = *change.account;
+    if (a.account_status != "nonexist" && store_account_data(a, options.max_data_depth) &&
+        a.data->get_depth() >= min_depth) {
+      level.push_back(a.data);
+    }
+  }
+
+  // Warm the original lazy cells. The BOC serializer still walks the original references.
+  td::HashSet<vm::CellHash> seen;
+  Cells next, missing;
+  while (!level.empty()) {
+    missing.clear();
+    for (const auto& cell : level) {
+      if (!cell->is_loaded()) missing.push_back(cell);
+    }
+    if (missing.size() >= min_parallel_reads) {
+      auto cells = std::make_shared<const Cells>(std::move(missing));
+      const auto parts = std::min(options.parallelism, cells->size());
+      std::vector<StartedTask<td::Unit>> jobs;
+      for (std::size_t i = 0; i < parts; ++i) {
+        jobs.push_back(spawn_actor("PrefetchCells", load_cells(cells, i, parts)));
+      }
+      for (auto& job : jobs) co_await std::move(job);
+    }
+    next.clear();
+    for (const auto& cell : level) {
+      auto loaded = co_await cell->load_cell();
+      for (unsigned i = 0; i < loaded.data_cell->size_refs(); ++i) {
+        auto child = loaded.data_cell->get_ref(i);
+        if (seen.insert(child->get_hash()).second) next.push_back(std::move(child));
+      }
+    }
+    level.swap(next);
+  }
+  co_return td::Unit{};
 }
 
 Task<AccountRows> prepare_part(std::shared_ptr<const Delta> delta, std::size_t part, std::size_t parts, int depth) {
@@ -212,6 +272,7 @@ Task<PreparedCopyBatch> prepare_delta(Blocks blocks, WriterOptions options) {
   try {
     fold(*delta);
     if (delta->changes.empty()) co_return batch;
+    co_await prefetch_data(*delta, options);
     const auto parts = std::min(options.parallelism, 1 + (delta->changes.size() - 1) / options.chunk_size);
     std::vector<StartedTask<AccountRows>> jobs;
     for (std::size_t i = 0; i < parts; ++i) {

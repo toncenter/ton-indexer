@@ -3,8 +3,13 @@
 #include "ActionDetector.h"
 #include "BlockInterfacesDetector.h"
 #include "smc-fixture.h"
+#include "td/utils/base64.h"
+#include "vm/boc.h"
+#include "vm/cells/ExtCell.h"
 #include "vm/cp0.h"
 
+#include <atomic>
+#include <iostream>
 #include <random>
 
 namespace {
@@ -17,6 +22,50 @@ Address address(char ch) {
 
 td::Bits256 hash(unsigned id) {
   return vm::CellBuilder{}.store_long(id, 32).finalize()->get_hash().bits();
+}
+
+struct Reads {
+  std::atomic<unsigned> branches{0};
+  std::atomic<unsigned> before_shared{0};
+  bool fail = false;
+};
+
+struct LazyCell {
+  td::Ref<vm::DataCell> value;
+  std::shared_ptr<Reads> reads;
+
+  static td::Result<td::Ref<vm::DataCell>> load_data_cell(const vm::Cell&, const LazyCell& extra) {
+    auto& reads = *extra.reads;
+    if (extra.value->size_refs()) {
+      ++reads.branches;
+      if (reads.fail) return td::Status::Error("Injected prefetch failure");
+    } else {
+      reads.before_shared = reads.branches.load();
+    }
+    return extra.value;
+  }
+};
+
+td::Ref<vm::Cell> large_data(std::shared_ptr<Reads> reads = {}) {
+  auto cell = [&](td::Ref<vm::DataCell> data) -> td::Ref<vm::Cell> {
+    if (!reads) return data;
+    td::uint8 depth[2];
+    vm::DataCell::store_depth(depth, data->get_depth());
+    return vm::ExtCell<LazyCell, LazyCell>::create(
+        {data->get_level_mask(), data->get_hash().as_slice(), td::Slice(depth, 2)}, {data, reads}).move_as_ok();
+  };
+  auto shared = cell(vm::CellBuilder().store_long(42, 8).finalize());
+  std::vector<td::Ref<vm::Cell>> level;
+  for (unsigned i = 0; i < 1024; ++i) {
+    level.push_back(cell(vm::CellBuilder().store_long(i, 16).store_ref(shared).finalize()));
+  }
+  while (level.size() > 1) {
+    for (std::size_t i = 0; i < level.size(); i += 2) {
+      level[i / 2] = vm::CellBuilder().store_ref(level[i + 1]).store_ref(level[i]).finalize();
+    }
+    level.resize(level.size() / 2);
+  }
+  return level.front();
 }
 
 ParsedBlockPtr fixture(unsigned seqno) {
@@ -185,13 +234,35 @@ class Test final : public Actor {
   Task<td::Unit> scenario() {
     state::WriterOptions options;
     options.chunk_size = 2;
+    if (mode_ == "depth") options.max_data_depth = 8;
     if (mode_ == "limits") {
       options.buffer_blocks = 1;
       options.max_blocks = 2;
       options.max_changes = 2;
     }
     auto writer = create_actor<StateWriter>("StateWriter", options, state::Head{from_ - 1, epoch_});
-    if (mode_ == "limits") {
+    if (mode_ == "prefetch" || mode_ == "depth" || mode_ == "read-error") {
+      auto reads = std::make_shared<Reads>();
+      reads->fail = mode_ == "read-error";
+      auto block = fixture(101);
+      auto& account = block->account_states_.back();
+      account.data = large_data(reads);
+      account.data_hash = account.data->get_hash().bits();
+      CHECK(co_await ask(writer, &StateWriter::push, 101u, std::move(block)));
+      auto result = co_await ask(writer, &StateWriter::wait_until_committed, 101u).wrap();
+      if (reads->fail) {
+        CHECK(result.is_error() && reads->branches > 0);
+      } else {
+        result.ensure();
+        if (mode_ == "depth") {
+          CHECK(reads->branches == 0);
+        } else {
+          // A plain depth-first serialization reaches the shared child after just one branch.
+          CHECK(reads->before_shared == 1024);
+          std::cout << td::base64_encode(vm::std_boc_serialize(large_data()).move_as_ok()) << std::endl;
+        }
+      }
+    } else if (mode_ == "limits") {
       CHECK(co_await ask(writer, &StateWriter::push, 102u, fixture(102)));
       CHECK(!(co_await ask(writer, &StateWriter::push, 103u, fixture(103))));
       CHECK(co_await ask(writer, &StateWriter::push, 101u, fixture(101)));

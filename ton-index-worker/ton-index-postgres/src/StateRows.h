@@ -33,6 +33,10 @@ struct AccountRows {
   void add(const schema::AccountState& account, std::uint32_t seqno, std::int32_t max_depth);
 };
 
+inline bool store_account_data(const schema::AccountState& a, std::int32_t max_depth) {
+  return max_depth >= 0 && a.data.not_null() && (!max_depth || a.data->get_depth() <= max_depth);
+}
+
 void append_accounts(PreparedCopyBatch& batch, std::vector<AccountRows> parts);
 
 struct InterfaceRow {
