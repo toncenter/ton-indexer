@@ -118,7 +118,7 @@ def run_suite(env, binary, migrate, worker, psql):
     run(migrate, "--role", "cold", db="election")
     sql("INSERT INTO _ton_indexer_progress(id,finalized_mc_seqno) VALUES(1,99); "
         "CREATE FUNCTION slow_mch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
-        "PERFORM pg_sleep(22); RETURN NEW; END $$; CREATE TRIGGER slow_mch "
+        "PERFORM pg_sleep(32); RETURN NEW; END $$; CREATE TRIGGER slow_mch "
         "BEFORE INSERT ON actions FOR EACH ROW WHEN (NEW.trace_mc_seqno_end=100) EXECUTE FUNCTION slow_mch()",
         "election")
     restart = "Postgres leader or resume frontier changed"

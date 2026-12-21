@@ -38,11 +38,14 @@ Task<pg::Reply> send(PgId db, pg::Request req) {
 struct Tx {
   PgId db;
   std::uint64_t lease;
-  std::chrono::steady_clock::time_point deadline;
+  std::optional<std::chrono::steady_clock::time_point> deadline;
 
   Task<pg::Result> exec(std::string sql, Params params = {}) const {
-    const auto remaining = std::chrono::duration<double>(deadline - std::chrono::steady_clock::now()).count();
-    if (remaining <= 0) co_return td::Status::Error(pg::Timeout, "Classification budget expired");
+    std::optional<double> remaining;
+    if (deadline) {
+      remaining = std::chrono::duration<double>(*deadline - std::chrono::steady_clock::now()).count();
+      if (*remaining <= 0) co_return td::Status::Error(pg::Timeout, "Classification budget expired");
+    }
     auto r = co_await send(db, {.sql = std::move(sql), .params = std::move(params),
                                 .transaction = lease, .timeout = remaining});
     co_return std::move(r.result);
@@ -340,7 +343,7 @@ Task<TaskWriteResult> transaction(PgId db, const PreparedActions& blocks, const 
 }  // namespace
 
 Task<td::Unit> write_actions(PgId db, std::uint64_t lease, const PreparedActions& blocks, bool force) {
-  Tx tx{db, lease, std::chrono::steady_clock::now() + std::chrono::seconds(30)};
+  Tx tx{db, lease, std::nullopt};
   if (force) {
     std::vector<std::uint32_t> seqnos;
     for (const auto& [seqno, _] : blocks) seqnos.push_back(seqno);

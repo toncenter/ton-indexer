@@ -27,8 +27,9 @@ v1.3 reference, see [cold archive checks](../../../tests/pg-archive/README.md).
 
 The live test checks startup roles, explicit archive initialization, leader
 fencing, per-block versus global body deduplication, and progress after
-out-of-order commits. Two workers exercise idle lease expiry, an action insert
-longer than the lease, takeover with the next block, and fencing
+out-of-order commits. Two workers exercise idle lease expiry, a 32-second
+action insert exceeding both the lease and the default request timeout,
+takeover with the next block, and fencing
 of the returning worker. A separate test kills a writer during a stalled
 progress update and reconciles without new blocks.
 It also exercises concurrent updates, transient errors and the window limit.
@@ -104,7 +105,8 @@ handles one request at a time. Use `Kind::Begin` and pass the returned
 60 seconds by default (the constructor's third argument). Expiry closes the
 connection, rolls back the transaction and invalidates its token. The request
 deadline defaults to 30 seconds. `HistoryWriter` and `StateWriter` disable it for
-the SQL and COPY commands in a prepared batch.
+the SQL and COPY commands in a prepared batch, including action writes.
+Explicit reclassification tasks retain a 30-second budget for their SQL.
 Use `Kind::Query` for single SQL statements with nullable text
 parameters and `Kind::Copy` for prepared COPY FROM STDIN chunks. The caller
 retains the chunks and decides when to retry. Use an explicit transaction for
