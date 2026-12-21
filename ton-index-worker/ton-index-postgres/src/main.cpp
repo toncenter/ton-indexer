@@ -56,7 +56,6 @@ int main(int argc, char *argv[]) {
   mch::ClassifyPolicy mch_policy;
   bool force_index = false;
   bool no_leader = false;
-  bool custom_types = false;
   bool create_indexes = true;
   bool run_migrations = true;
   std::optional<std::string> state_pg;

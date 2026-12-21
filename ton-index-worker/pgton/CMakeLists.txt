@@ -5,9 +5,9 @@ list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_LIST_DIR}/../cmake)
 
 find_package(PostgreSQL REQUIRED)
 add_postgresql_extension(pgton
-  VERSION 0.1
+  VERSION 0.2
   SOURCES pgton.c
-  SCRIPTS pgton--0.1.sql
+  SCRIPTS pgton--0.2.sql
   REGRESS basic)
 
 enable_testing()

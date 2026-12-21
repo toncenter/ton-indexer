@@ -185,7 +185,7 @@ func (db *DbClient) QueryMultisigs(
 			"address, multisig_address, order_seqno, threshold, sent_for_execution, approvals_mask, approvals_num, expiration_date, " +
 			"order_boc, signers, last_transaction_lt, code_hash, data_hash " +
 			"FROM multisig_orders m " +
-			"WHERE multisig_address = ANY($1) AND NOT m.destroyed " +
+			"WHERE multisig_address = ANY($1::tonaddr[]) AND NOT m.destroyed " +
 			"ORDER BY id")
 		orders, err := queryMultisigOrderImpl(ordersQuery, conn, settings, addresses)
 		if err != nil {

@@ -38,7 +38,7 @@ def database(role):
     with psycopg.connect(dbname="postgres", port=port, autocommit=True) as admin:
         admin.execute(f"CREATE DATABASE {name}")
         try:
-            subprocess.run([MIGRATE, "--pg", dsn, "--role", role, "--custom-types"], check=True)
+            subprocess.run([MIGRATE, "--pg", dsn, "--role", role], check=True)
             with psycopg.connect(dsn, autocommit=True) as db:
                 yield db, dsn
         finally:
@@ -488,6 +488,10 @@ def main():
             p = subprocess.run([API, "-bind", "127.0.0.1:0", *args], capture_output=True, timeout=5)
             assert p.returncode != 0 and b"expected schema" in p.stderr, args
         print("invalid database roles rejected OK")
+        standalone.execute("ALTER EXTENSION pgton DROP TYPE tonbytes")
+        p = subprocess.run([API, "-bind", "127.0.0.1:0", "-pg", single], capture_output=True, timeout=5)
+        assert p.returncode != 0 and b"expected pgton 0.2" in p.stderr, p.stderr
+        print("incomplete pgton rejected OK")
 
 
 if __name__ == "__main__":

@@ -7,7 +7,6 @@ external PostgreSQL server or submodule checkout is needed for the isolated runs
 ```bash
 python3 -m pip install 'psycopg[binary]>=3.2,<4'
 tests/pgton/run.sh
-tests/pgton/run.sh --strict
 ```
 
 The script uses the repository's PostgreSQL 18 Docker stages. It installs pgton
@@ -15,18 +14,16 @@ in a disposable builder to run `pg_regress basic`, then tests the production ima
 using a private Unix socket with networking disabled. The database and container
 are removed on exit. Use a local Docker daemon with access to the temporary directory.
 
-Any unexpected failure stops the test. For the current 0.1 release, `GAP` lines
-report known deviations from the target contract. The strict run must fail until
-all of them are fixed. Every subsequent extension version automatically uses
-strict behavior. Remove each allowance as its fix lands. The CI job runs the
+All checks are mandatory for pgton 0.2. The CI job runs the
 contract suite on changes to the extension, Dockerfile, CMake helpers or tests.
 
 The independent COPY fixtures cover network byte order, exact text and binary
 output, 0..511-bit external and variable addresses, extended workchains, hash
 aliases, empty values, NULL and a 1 MiB value. Tests compare raw byte order
 with sorted rows, index scans with sequential scans, and check hashes, typed
-parameters, joins and planner metadata. A mixed array parameter must either
-work or be rejected by the SQL type checker. An internal index error is a gap.
+parameters, hash and merge joins, min/max, parallel plans and all six operator
+classes. Mixed text/varchar comparisons must fail with SQLSTATE 42883 at
+prepare time. Cast parameters to the native scalar or array type.
 
 ## Synthetic measurements
 
@@ -47,7 +44,7 @@ are independent. Indexes are dropped before the next load. Neither network
 transfer nor worker-side row preparation contributes to these measurements.
 
 One warmup per format is followed by four measured pairs with alternating order.
-The JSON contains settings, raw measurements, medians, image ID and contract gaps.
+The JSON contains settings, raw measurements, medians and image ID.
 Compare the same PostgreSQL version and settings on the same host. Use a fixed
 block replay for end-to-end performance, see the [live scenario](../pg-state/README.md#live-latency-on-a-fixed-mc-range).
 

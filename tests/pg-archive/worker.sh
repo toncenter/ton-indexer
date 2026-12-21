@@ -27,5 +27,5 @@ worker() {
 }
 init() {
   createdb "$PGDATABASE"
-  "$binary-migrate" --pg "$dsn" --role "${ROLE:-cold}" --custom-types > "$out/migrate.log" 2>&1
+  "$binary-migrate" --pg "$dsn" --role "${ROLE:-cold}" > "$out/migrate.log" 2>&1
 }

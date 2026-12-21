@@ -115,7 +115,8 @@
             path: "{{ builddir.path }}"
             state: absent
 
-# Prepare the schema and pgpass as described in docs/runbooks/standard-deployment.md.
+# Install pgton 0.2 on every PostgreSQL node and prepare the schema and pgpass
+# before deploying workers. See docs/runbooks/standard-deployment.md.
 - name: Deploy ton-index-postgres service
   hosts: "{{ stack_name }}__worker_nodes"
   become: true

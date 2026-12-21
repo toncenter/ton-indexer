@@ -5,6 +5,7 @@
 #include "td/utils/OptionParser.h"
 #include "td/utils/port/signals.h"
 #include "GramstatSchema.h"
+#include "Pgton.h"
 #include "Schema.h"
 #include "TokenStatesSchema.h"
 #include "ValidatorRoundResultsSchema.h"
@@ -15,7 +16,6 @@ namespace {
 struct Options {
   std::string connection;
   std::string role = "standalone";
-  bool custom_types = false;
   bool indexes = true;
   bool dry_run = false;
 };
@@ -42,10 +42,6 @@ bool needs_bootstrap(pqxx::work& txn, const Options& options) {
   if (txn.query_value<std::string>("SELECT role FROM ton_db_version WHERE id = 1") != options.role) {
     throw std::runtime_error("Database role does not match --role " + options.role);
   }
-  const bool pgton = txn.query_value<bool>("SELECT EXISTS (SELECT FROM pg_extension WHERE extname = 'pgton')");
-  if (pgton != options.custom_types) {
-    throw std::runtime_error("Database types do not match --custom-types");
-  }
   return false;
 }
 
@@ -64,11 +60,22 @@ void migrate(const Options& options) {
   };
   const bool state = options.role == "state" || options.role == "standalone";
   const bool history = options.role != "state";
-  if (needs_bootstrap(txn, options)) {
-    apply(options.custom_types ? "CREATE EXTENSION IF NOT EXISTS pgton;"
-                               : "CREATE DOMAIN tonhash AS char(44);\n"
-                                 "CREATE DOMAIN tonaddr AS varchar;\n"
-                                 "CREATE DOMAIN tonbytes AS text;");
+  const bool bootstrap = needs_bootstrap(txn, options);
+  const bool installed = txn.query_value<bool>("SELECT EXISTS (SELECT FROM pg_extension WHERE extname = 'pgton')");
+  const bool create_pgton = bootstrap && !installed;
+  if (create_pgton) {
+    if (txn.query_value<bool>("SELECT EXISTS (SELECT FROM pg_type WHERE typnamespace = 'public'::regnamespace "
+                              "AND typname IN ('tonhash', 'tonaddr', 'tonbytes'))")) {
+      throw std::runtime_error("Found TON types without pgton. Reindex into a fresh database.");
+    }
+    if (!txn.query_value<bool>("SELECT EXISTS (SELECT FROM pg_available_extension_versions "
+                               "WHERE name = 'pgton' AND version = $1)", pqxx::params{storage::pgton_version})) {
+      throw std::runtime_error(std::string("Install pgton ") + storage::pgton_version + " on the PostgreSQL server.");
+    }
+    apply("CREATE EXTENSION pgton WITH SCHEMA public VERSION " + txn.quote(storage::pgton_version) + ";");
+  }
+  if (!create_pgton || !options.dry_run) storage::require_pgton(txn);
+  if (bootstrap) {
     apply(schema::common);
     if (state) apply(schema::state);
     if (history) {
@@ -111,8 +118,6 @@ int main(int argc, char* argv[]) {
                     [&](td::Slice value) { options.connection = value.str(); });
   parser.add_option('\0', "role", "Database role: standalone (default), hot, cold or state",
                     [&](td::Slice value) { options.role = value.str(); });
-  parser.add_option('\0', "custom-types", "Use the pgton extension instead of text domains",
-                    [&] { options.custom_types = true; });
   parser.add_option('\0', "no-create-indexes", "Defer secondary indexes",
                     [&] { options.indexes = false; });
   parser.add_option('\0', "dry-run", "Validate the target and print SQL without applying it",

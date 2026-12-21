@@ -38,31 +38,36 @@ const JettonTransfersColumns = `T.tx_hash, T.tx_lt, T.tx_now, T.tx_aborted, T.qu
 		T.forward_ton_amount, T.forward_payload, T.trace_id`
 
 func RegisterTONTypes(ctx context.Context, conn *pgx.Conn) error {
-	text_type_names := []string{
-		"tonaddr",
-		"tonhash",
-		"tonbytes",
+	const version = "0.2"
+	rows, err := conn.Query(ctx, `
+		SELECT t.typname, t.oid, t.typarray
+		FROM pg_extension e
+		JOIN pg_depend d ON d.refclassid = 'pg_extension'::regclass AND d.refobjid = e.oid
+		                AND d.classid = 'pg_type'::regclass AND d.deptype = 'e'
+		JOIN pg_type t ON t.oid = d.objid AND t.typnamespace = e.extnamespace
+		WHERE e.extname = 'pgton' AND e.extversion = $1 AND e.extnamespace = 'public'::regnamespace
+		  AND t.typtype = 'b' AND (t.typname, t.typlen) IN (('tonhash', 32), ('tonaddr', -1), ('tonbytes', -1))`, version)
+	if err != nil {
+		return fmt.Errorf("load pgton types: %w", err)
 	}
-	for _, type_name := range text_type_names {
-		var oid uint32
-		err := conn.QueryRow(ctx, "select $1::text::regtype::oid", type_name).Scan(&oid)
-		if err != nil {
-			return fmt.Errorf("failed to load type '%s': %v", type_name, err)
-		}
-		conn.TypeMap().RegisterType(&pgtype.Type{Name: type_name, OID: oid, Codec: &pgtype.TextFormatOnlyCodec{Codec: pgtype.TextCodec{}}})
-	}
-
-	data_type_names := []string{
-		"_tonaddr",
-		"_tonhash",
-		"_tonbytes",
-	}
-	for _, name := range data_type_names {
-		t, err := conn.LoadType(ctx, name)
-		if err != nil {
+	defer rows.Close()
+	count := 0
+	for rows.Next() {
+		var name string
+		var oid, arrayOID uint32
+		if err := rows.Scan(&name, &oid, &arrayOID); err != nil {
 			return err
 		}
-		conn.TypeMap().RegisterType(t)
+		elem := &pgtype.Type{Name: name, OID: oid, Codec: &pgtype.TextFormatOnlyCodec{Codec: pgtype.TextCodec{}}}
+		conn.TypeMap().RegisterType(elem)
+		conn.TypeMap().RegisterType(&pgtype.Type{Name: "_" + name, OID: arrayOID, Codec: &pgtype.ArrayCodec{ElementType: elem}})
+		count++
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if count != 3 {
+		return fmt.Errorf("expected pgton %s with native tonaddr, tonhash and tonbytes in public", version)
 	}
 	return nil
 }

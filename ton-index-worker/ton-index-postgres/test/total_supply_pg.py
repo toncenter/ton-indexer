@@ -82,16 +82,42 @@ def main():
             assert sql("SELECT count(*) FROM jetton_wallet_states") == "4"
             assert sql("SELECT to_regclass('public.actions') IS NULL") == "t"
 
+            sql("CREATE DATABASE incompatible")
+            scratch = connection.replace("dbname=postgres", "dbname=incompatible")
+
+            def reject(db, reason):
+                result = subprocess.run([migrate, "--pg", db], capture_output=True, text=True, timeout=90)
+                assert result.returncode and reason in result.stderr, result.stderr
+
+            if sql("SELECT current_setting('extension_control_path', true) IS NOT NULL") == "t":
+                reject(scratch + f" options='-c extension_control_path={root}'", "Install pgton 0.2")
+                assert sql("SELECT to_regclass('ton_db_version') IS NULL", scratch) == "t"
+            sql("CREATE DOMAIN tonhash AS char(44)", scratch)
+            reject(scratch, "TON types without pgton")
+            sql("DROP DOMAIN tonhash; CREATE EXTENSION pgton; ALTER EXTENSION pgton DROP TYPE tonbytes", scratch)
+            reject(scratch, "Expected pgton 0.2")
+            assert sql("SELECT to_regclass('ton_db_version') IS NULL", scratch) == "t"
+
             for role in ("hot", "cold", "state", "standalone"):
                 sql(f"CREATE DATABASE {role};")
                 db = connection.replace("dbname=postgres", f"dbname={role}")
                 args = [migrate, "--pg", db]
                 if role != "standalone":
                     args.extend(["--role", role])
-                run(*args, "--dry-run")
+                if role == "cold":
+                    sql("CREATE EXTENSION pgton", db)
+                preview = run(*args, "--dry-run").stdout
+                assert ("CREATE EXTENSION pgton" in preview) == (role != "cold")
+                installed = "SELECT extversion FROM pg_extension WHERE extname='pgton'"
+                assert sql(installed, db) == ("0.2" if role == "cold" else "")
                 assert sql("SELECT to_regclass('ton_db_version') IS NULL", db) == "t"
                 run(*args, "--no-create-indexes")
+                assert sql(installed, db) == "0.2"
                 if role == "standalone":
+                    # Simulate an older catalog in this private initdb cluster.
+                    sql("UPDATE pg_extension SET extversion='0.1' WHERE extname='pgton'", db)
+                    reject(db, "Expected pgton 0.2")
+                    sql("UPDATE pg_extension SET extversion='0.2' WHERE extname='pgton'", db)
                     assert sql("SELECT to_regclass('pq_key_publications_wallet_lt_idx') IS NULL", db) == "t"
                 run(*args)
                 run(migrate, "--pg", db, "--role", role)
@@ -105,9 +131,9 @@ def main():
                     assert sql("SELECT to_regclass('blocks') IS NULL", db) == ("t" if role == "state" else "f")
                     assert sql("SELECT to_regclass('mintless_jetton_masters') "
                                "IS NULL AND to_regclass('account_codes') IS NOT NULL", db) == "t"
-                    sql("INSERT INTO jetton_wallets(address,source_mc_seqno) VALUES ('0:A',1),('0:B',1);"
-                        "UPDATE jetton_wallets SET balance=3,source_mc_seqno=2 WHERE address='0:A';", db)
-                    assert sql("SELECT address FROM jetton_wallets ORDER BY id", db).splitlines() == ["0:A", "0:B"]
+                    sql(f"INSERT INTO jetton_wallets(address,source_mc_seqno) VALUES ('{a}',1),('{b}',1);"
+                        f"UPDATE jetton_wallets SET balance=3,source_mc_seqno=2 WHERE address='{a}';", db)
+                    assert sql("SELECT address FROM jetton_wallets ORDER BY id", db).splitlines() == [a, b]
                     if role == "state":
                         continue
                 assert sql("SELECT to_regclass('latest_account_states') IS NOT NULL", db) == (
@@ -130,7 +156,15 @@ def main():
                            "('advance_ton_indexer_progress','advance_ton_indexer_progress_func'))", db) == "t"
                 run(binary, db, "partitions")
 
-            fixture = (Path(__file__).resolve().parents[2] / "tondb-scanner/test/jetton-wallet-history.sql").read_text()
+            def history_fixture(name):
+                # Expand the symbolic addresses in the shared ClickHouse/PostgreSQL fixtures.
+                path = Path(__file__).resolve().parents[2] / "tondb-scanner/test" / name
+                contents = path.read_text()
+                for alias, addr in (("A", a), ("B", b), ("X", c), ("Y", d), ("never", e), ("uninitialized", e)):
+                    contents = contents.replace(f"'0:{alias}'", f"'{addr}'")
+                return contents
+
+            fixture = history_fixture("jetton-wallet-history.sql")
             sql("TRUNCATE jetton_wallet_states; TRUNCATE blocks;\n" + fixture)
             sql("INSERT INTO jetton_wallet_states (account,mc_seqno,gen_utime,last_tx_lt,existing,balance) "
                 "SELECT account,mc_seqno,gen_utime,last_tx_lt,existing,balance FROM jetton_wallet_states "
@@ -145,24 +179,24 @@ def main():
             daily = ["2026-09-01\t2\t2\t1\t0", "2026-09-02\t4\t\t\t1", "2026-09-03\t5\t\t\t1",
                      "2026-09-04\t6\t1\t0\t0", "2026-09-05\t7\t1\t1\t0"]
             assert points.splitlines() == daily, points
-            sql("UPDATE jetton_wallet_states SET existing=true,balance=30 WHERE account='0:A' AND mc_seqno=3;")
+            sql(f"UPDATE jetton_wallet_states SET existing=true,balance=30 WHERE account='{a}' AND mc_seqno=3;")
             sql("REFRESH MATERIALIZED VIEW CONCURRENTLY jetton_wallet_counts_daily;")
             points = sql("SELECT * FROM jetton_wallet_counts_daily ORDER BY day;")
             assert points.splitlines() == [daily[0], "2026-09-02\t4\t2\t2\t0", "2026-09-03\t5\t2\t2\t0", *daily[3:]], points
             print("PostgreSQL jetton history and documented optional MV/concurrent refresh: OK")
-            fixture = (Path(__file__).resolve().parents[2] / "tondb-scanner/test/nft-item-history.sql").read_text()
+            fixture = history_fixture("nft-item-history.sql")
             sql("TRUNCATE nft_item_states; TRUNCATE blocks;\n" + fixture)
             sql("INSERT INTO nft_item_states SELECT * FROM nft_item_states ON CONFLICT (account,mc_seqno) DO NOTHING;")
             assert sql("SELECT count(*) FROM nft_item_states") == "11"
-            owners = sql("PREPARE nft_owner(tonaddr) AS " + nft_owner + "\nEXECUTE nft_owner('0:X');")
-            assert owners.splitlines() == ["0:A", "0:B"], owners
+            owners = sql("PREPARE nft_owner(tonaddr) AS " + nft_owner + f"\nEXECUTE nft_owner('{c}');")
+            assert owners.splitlines() == [a, b], owners
             sql(nft_daily)
             sql("REFRESH MATERIALIZED VIEW nft_item_counts_daily;")
             points = sql("SET TIME ZONE 'Pacific/Honolulu'; SELECT * FROM nft_item_counts_daily ORDER BY day;")
             daily = ["2026-09-01\t2\t2\t0", "2026-09-02\t4\t\t1", "2026-09-03\t5\t\t1",
                      "2026-09-04\t6\t1\t0", "2026-09-05\t7\t1\t0"]
             assert points.splitlines() == daily, points
-            sql("INSERT INTO nft_item_states VALUES ('0:A',3,1788307200,30,true,'0:Z') "
+            sql(f"INSERT INTO nft_item_states VALUES ('{a}',3,1788307200,30,true,'{e}') "
                 "ON CONFLICT (account,mc_seqno) DO UPDATE SET existing=EXCLUDED.existing,owner=EXCLUDED.owner;")
             sql("REFRESH MATERIALIZED VIEW CONCURRENTLY nft_item_counts_daily;")
             points = sql("SELECT * FROM nft_item_counts_daily ORDER BY day;")

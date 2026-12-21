@@ -2,12 +2,9 @@ name: Test pull request
 
 on:
   pull_request:
-    # TEMPORARY: v1.3 is here so that pull requests targeting the release branch
-    # are tested too. Drop it once v1.3 has been merged into master.
-    branches: [ "master", "v1.3" ]
+    branches: [ "master", "v1.3", "v1.4" ]
   push:
-    # Warm caches for pull requests targeting either branch.
-    branches: [ "master", "v1.3" ]
+    branches: [ "master", "v1.3", "v1.4" ]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -91,7 +88,18 @@ jobs:
     - name: Install system libraries
       run: |
         sudo apt-get update
-        sudo apt-get install -y build-essential clang-20 ccache git cmake ninja-build zlib1g-dev libcurl4-openssl-dev libsecp256k1-dev libmicrohttpd-dev libsodium-dev liblz4-dev libjemalloc-dev libhiredis-dev python3-yaml postgresql
+        sudo apt-get install -y build-essential clang-20 ccache git cmake ninja-build zlib1g-dev libcurl4-openssl-dev libsecp256k1-dev libmicrohttpd-dev libsodium-dev liblz4-dev libjemalloc-dev libhiredis-dev python3-yaml postgresql-common
+        if ! apt-cache show postgresql-18 >/dev/null 2>&1; then
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+        fi
+        sudo apt-get install -y postgresql-18 postgresql-server-dev-18
+
+    - name: Install pgton for the private test clusters
+      run: |
+        cmake -S ton-index-worker/pgton -B build-pgton -DCMAKE_BUILD_TYPE=Release \
+          -DPG_CONFIG=/usr/lib/postgresql/18/bin/pg_config
+        cmake --build build-pgton
+        sudo cmake --install build-pgton
 
     - name: Restore ccache
       id: ccache
@@ -114,6 +122,7 @@ jobs:
       run: |
         cmake -S . -B build \
           -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
+          -DGRAMSTAT_PG_CONFIG=/usr/lib/postgresql/18/bin/pg_config \
           -DPORTABLE=1 \
           -DTON_ARCH=x86-64 \
           -DCMAKE_C_COMPILER="$CC" \
@@ -122,7 +131,7 @@ jobs:
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
     - name: Build C++ libraries
-      run: touch suppression_mappings.txt && cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} --target ton-index-postgres ton-index-postgres-migrate ton-index-clickhouse test-gramstat test-gramstat-postgres test-pg-connection-actor test-archive-history test-elector-rounds test-memoized-parsers test-state-update-reader test-index-stage-retry ton-trace-emulator ton-trace-task-emulator ton-index-go ton-streaming-go ton-webhooks ton-mch-engine classifier-failure-test task-emulator-with-actions-test test-ton-trace-processor ton-abi-test ton-dex-snapshots-test ton-dex-snapshots-backfill --parallel $(nproc)
+      run: touch suppression_mappings.txt && cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} --target ton-index-postgres ton-index-postgres-migrate ton-index-clickhouse test-gramstat test-gramstat-postgres test-pg-connection-actor test-archive-history test-state-writer test-live-state test-scanner-snapshot ton-smc-scanner test-elector-rounds test-memoized-parsers test-state-update-reader test-index-stage-retry ton-trace-emulator ton-trace-task-emulator ton-index-go ton-streaming-go ton-webhooks ton-mch-engine classifier-failure-test task-emulator-with-actions-test test-ton-trace-processor ton-abi-test ton-dex-snapshots-test ton-dex-snapshots-backfill --parallel $(nproc)
 
     - name: Test Gramstat
       run: ctest --test-dir ${{github.workspace}}/build -R '^gramstat_' --output-on-failure
@@ -130,8 +139,8 @@ jobs:
     - name: Test PostgreSQL connection actor
       run: ctest --test-dir ${{github.workspace}}/build --no-tests=error -R '^pg_connection_actor$' --output-on-failure
 
-    - name: Test PostgreSQL archive and live writers
-      run: ctest --test-dir ${{github.workspace}}/build --no-tests=error -R '^(archive_history|live_history)$' --output-on-failure
+    - name: Test PostgreSQL archive, live writers and scanner
+      run: ctest --test-dir ${{github.workspace}}/build --no-tests=error -j2 -R '^(archive_history|live_history|state_writer|live_state|leader_handoff|scanner_snapshot)$' --output-on-failure
 
     - name: Show ccache statistics
       if: always()

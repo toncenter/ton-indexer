@@ -145,13 +145,14 @@ sudo cmake --install . --verbose
 пути, возвращённые этим `pg_config`, и устанавливают:
 
 - `pgton.so` в PostgreSQL `pkglibdir`;
-- `pgton.control` и `pgton--0.1.sql` в `sharedir/extension`.
+- `pgton.control` и `pgton--0.2.sql` в `sharedir/extension`.
 
-После установки файлов создать extension в базе `ton_index` от имени
-PostgreSQL superuser:
+Установите файлы на всех узлах, включая реплики. Мигратор создаёт pgton 0.2
+на пустой базе при наличии прав. Если у роли мигратора нет таких прав,
+создайте расширение на primary от имени администратора до запуска мигратора.
 
 ```bash
-sudo -u postgres psql -d ton_index -c 'CREATE EXTENSION pgton;'
+sudo -u postgres psql -d ton_index -c "CREATE EXTENSION pgton WITH SCHEMA public VERSION '0.2';"
 ```
 
 Проверить, что PostgreSQL видит расширение:
@@ -161,9 +162,9 @@ sudo -u postgres psql -d ton_index \
   -c "select extname, extversion from pg_extension where extname = 'pgton';"
 ```
 
-`pgton` должен быть установлен и создан в базе до первого запуска миграций.
-Установка extension поверх уже созданной domain-based схемы не переводит
-существующие колонки на custom types автоматически.
+Мигратор проверяет версию и принадлежность типов расширению при каждом
+запуске. Для базы с доменами или pgton 0.1 создайте новую базу
+и переиндексируйте данные.
 
 <a id="prepare-ton-node-host"></a>
 
@@ -206,7 +207,7 @@ sudo chmod 600 /etc/ton-indexer/pgpass
 sudo -u validator env PGPASSFILE=/etc/ton-indexer/pgpass \
   /usr/local/bin/ton-index-postgres-migrate \
   --pg postgresql://ton_indexer@<POSTGRES_PRIVATE_IP>:5432/ton_index \
-  --custom-types --role standalone
+  --role standalone
 ```
 
 Эта команда создаст необходимые таблицы и индексы.

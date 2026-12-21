@@ -8,7 +8,7 @@ writable working directory and a read-only view of the node database.
 
 ```bash
 pg=build/ton-index-worker/ton-index-postgres/ton-index-postgres
-"$pg-migrate" --pg "dbname=$PGDATABASE" --role cold --custom-types
+"$pg-migrate" --pg "dbname=$PGDATABASE" --role cold
 "$pg" --pg "dbname=$PGDATABASE" --db "$TON_DB" --working-dir "$WORK" \
   --from "$A" --to "$B" --no-leader
 ```

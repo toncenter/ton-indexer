@@ -1,9 +1,9 @@
 # PGTON extension
 
-The v1.4 release requires pgton on every PostgreSQL server, including replicas.
-The current 0.1 implementation is the baseline for the changes below. The
-[contract tests](../../tests/pgton/README.md) report its outstanding gaps.
-Build a fresh database when changing an incompatible type representation.
+TON Indexer 1.4 requires pgton 0.2 in the public schema for standalone,
+hot, cold and state. Install the same build on each server, including replicas.
+Start with an empty database when moving from 0.1 or an old schema using domains.
+See the [contract tests](../../tests/pgton/README.md).
 
 ## Value contract
 
@@ -16,7 +16,7 @@ Build a fresh database when changing an incompatible type representation.
 SQL `NULL`, `addr_none` and zero-length bytes are different values. Omit leading
 zeroes in canonical decimal output. Hex data has exactly `ceil(bits / 4)` digits.
 Unused low bits are zero. Base64 padding belongs at the end and unused bits must
-be zero. The latter rules are targets for strict input validation in 1.0.
+be zero.
 
 ## Binary protocol
 
@@ -44,14 +44,21 @@ unused bits. In particular, `ext$5:A8` has payload `80 02 00 05 A8`.
 Bind native parameters or cast the parameter to the column type, e.g.
 `account = ANY($1::tonaddr[])` and `hash = $1::tonhash`. A driver that encodes
 strings first can use `$1::text[]::tonhash[]`. Mixed operator families with
-`text` and `varchar` are being retired. Clients must preserve byte ordering
+`text` and `varchar` are unsupported. Clients must preserve byte ordering
 when merging results or resuming a cursor. HTTP formats remain unchanged.
 
 ## Build extension
 
-For the current 0.1 baseline, build against the installed PostgreSQL server.
-* Install dependencies: `sudo apt update && sudo apt install postgresql-server-dev-all cmake`.
-* Create build directory: `mkdir build && cd build`.
-* Configure and build: `cmake -DPGTON=ON -DCMAKE_BUILD_TYPE=Release -GNinja .. && ninja pgton`.
-* Install binaries: `cd build/ton-index-worker/pgton && sudo cmake --install .`.
-* Run `ton-index-postgres-migrate --custom-types` on an empty database with the matching extension installed.
+Build against the PostgreSQL server major version on the target host. From the
+repository root with PostgreSQL 18 server headers and CMake installed, run
+
+```bash
+cmake -S ton-index-worker/pgton -B build-pgton -DCMAKE_BUILD_TYPE=Release \
+  -DPG_CONFIG=/usr/lib/postgresql/18/bin/pg_config
+cmake --build build-pgton
+sudo cmake --install build-pgton
+```
+
+The migrator creates the extension before creating tables. If the migration
+role lacks permission, have the database administrator run
+`CREATE EXTENSION pgton WITH SCHEMA public VERSION '0.2'` first.

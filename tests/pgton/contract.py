@@ -90,7 +90,7 @@ def check_io(db):
         assert scalar(db, f"""
             SELECT bool_and(x <= y AND y >= x AND (x < y) = (y > x)
                        AND {typ}_cmp(x,y)<=0 AND {typ}_cmp(y,x)>=0
-                       AND (x=y)=({typ}_cmp(x,y)=0) AND (x=y)=({typ}_send(x)={typ}_send(y)))
+                       AND (x<>y)=({typ}_cmp(x,y)<>0) AND (x=y)=({typ}_cmp(x,y)=0) AND (x=y)=({typ}_send(x)={typ}_send(y)))
             FROM (SELECT {col} x,lead({col}) OVER (ORDER BY {col},id) y FROM samples) q
         """), typ
     print(f"PASS text/binary COPY, ordering and hash consistency: {len(rows)} rows including NULL and 1 MiB BOC-sized data")
@@ -134,7 +134,7 @@ def plan(db, query):
 
 def check_queries(db):
     db.execute("CREATE TABLE probe AS SELECT * FROM samples WHERE id>1")
-    db.execute("ANALYZE probe")
+    db.execute("VACUUM ANALYZE probe")
     db.execute("SET plan_cache_mode=force_generic_plan")
     db.execute("SET enable_seqscan=off")
     for col, typ in [("a", "tonaddr"), ("h", "tonhash"), ("b", "tonbytes")]:
@@ -160,106 +160,90 @@ def check_queries(db):
             assert db.execute(sequential).fetchall() == [(10,)]
         db.execute(f"PREPARE scalar_{col} AS SELECT id FROM probe WHERE {col}=$1")
         assert scalar(db, f"EXECUTE scalar_{col}('{key}')") == 10
+        db.execute(f"PREPARE strings_{col}(text[]) AS SELECT id FROM probe WHERE {col}=ANY($1::{typ}[])")
+        query = f"EXECUTE strings_{col}(ARRAY['{key}',NULL])"
+        assert f"{col}_btree" in plan(db, query)
+        assert db.execute(query).fetchall() == [(10,)]
+        for condition in (f"'{key}'={col}", f"{col} IN ('{key}','{key}',NULL)"):
+            assert db.execute("SELECT id FROM probe WHERE " + condition).fetchall() == [(10,)]
+        for other in ("text", "varchar"):
+            for expr in (f"{col}=$1::{other}", f"$1::{other}={col}", f"{col}=ANY($1::{other}[])"):
+                expect_error(lambda: db.execute("PREPARE bad AS SELECT id FROM probe WHERE " + expr), {"42883"})
         ordered = f"SELECT {col} FROM probe ORDER BY {col}"
-        assert f"{col}_btree" in plan(db, ordered)
+        assert f"Index Only Scan using {col}_btree" in plan(db, ordered)
         assert copy_out(db, ordered, "binary") == copy_out(
             db, f"SELECT {col} FROM samples WHERE id>1 ORDER BY {col}", "binary")
+        if typ != "tonbytes":
+            assert scalar(db, f"""
+                SELECT min({col}) = ({ordered} LIMIT 1) AND max({col}) = ({ordered} DESC LIMIT 1)
+                FROM probe
+            """)
     db.execute("RESET enable_seqscan")
-    assert scalar(db, "SELECT count(DISTINCT a) FROM probe") == scalar(db, "SELECT count(*) FROM probe")
-    with db.transaction():
-        db.execute("SET LOCAL enable_nestloop=off")
-        db.execute("SET LOCAL enable_mergejoin=off")
-        query = "SELECT count(*) FROM probe l JOIN probe r ON l.h=r.h"
-        assert "Hash Join" in plan(db, query)
-        assert scalar(db, query) == scalar(db, "SELECT count(*) FROM probe")
-    print("PASS typed prepared statements, ANY, B-tree/hash indexes, sequential scans, DISTINCT and hash join")
+    for col in ("a", "h", "b"):
+        counts = [row[0] for row in db.execute(f"SELECT count(*) FROM probe GROUP BY {col}")]
+        assert scalar(db, f"SELECT count(DISTINCT {col}) FROM probe") == len(counts)
+        for disabled, expected in (("mergejoin", "Hash Join"), ("hashjoin", "Merge Join")):
+            with db.transaction():
+                db.execute("SET LOCAL enable_nestloop=off")
+                db.execute(f"SET LOCAL enable_{disabled}=off")
+                query = f"SELECT count(*) FROM probe l JOIN probe r ON l.{col}=r.{col}"
+                assert expected in plan(db, query)
+                assert scalar(db, query) == sum(n * n for n in counts)
+    print("PASS typed parameters, IN/ANY, mixed type rejection, B-tree/hash, index-only and sequential scans")
+    print("PASS min/max, GROUP BY, DISTINCT, hash and merge joins")
 
 
-def check_gaps(db):
-    # Only the exact 0.1 deficiencies below are allowed during the transition.
-    gaps = []
+def check_catalog(db):
     classes = dict(db.execute("""
         SELECT c.opcname,amvalidate(c.oid) FROM pg_opclass c
         WHERE opcintype IN ('tonhash'::regtype,'tonaddr'::regtype,'tonbytes'::regtype)
     """))
+    assert len(classes) == 6 and all(classes.values()), classes
     for typ in ("tonhash", "tonaddr", "tonbytes"):
-        for name in [typ + "_ops", typ + "_hash_ops"]:
-            if not classes[name]:
-                assert typ != "tonbytes", name
-                gaps.append("amvalidate " + name)
-        eq = db.execute("""
-            SELECT oprcanmerge,oprnegate<>0,oprcanhash FROM pg_operator
-            WHERE oprleft=%s::regtype AND oprright=oprleft AND oprname='='
-        """, (typ,)).fetchone()
-        assert eq and eq[2], typ
-        if not eq[0]:
-            gaps.append(typ + " MERGES")
-        if not eq[1]:
-            gaps.append(typ + " <> negator")
-        if typ != "tonbytes" and not scalar(db, f"""
-            SELECT to_regprocedure('min({typ})') IS NOT NULL AND to_regprocedure('max({typ})') IS NOT NULL
-        """):
-            gaps.append(typ + " min/max")
-        try:
-            assert not scalar(db, "SELECT pg_input_is_valid('!', %s)", (typ,))
-        except psycopg.errors.InvalidTextRepresentation:
-            gaps.append(typ + " soft input errors")
-
+        assert scalar(db, """
+            SELECT count(*)=6 AND bool_and(c.oprcom=o.oid AND n.oprnegate=o.oid
+                       AND o.oprrest<>0 AND o.oprjoin<>0
+                       AND (o.oprname<>'=' OR (o.oprcanmerge AND o.oprcanhash)))
+            FROM pg_operator o JOIN pg_operator c ON c.oid=o.oprcom JOIN pg_operator n ON n.oid=o.oprnegate
+            WHERE o.oprleft=%s::regtype AND o.oprright=o.oprleft
+        """, (typ,)), typ
     unsafe = scalar(db, """
         SELECT count(*) FROM pg_proc p JOIN pg_depend d ON d.objid=p.oid AND d.classid='pg_proc'::regclass
         JOIN pg_extension e ON e.oid=d.refobjid AND d.refclassid='pg_extension'::regclass
         WHERE e.extname='pgton' AND d.deptype='e' AND p.proparallel<>'s'
     """)
-    if unsafe:
-        assert unsafe <= 56
-        gaps.append(f"parallel safety ({unsafe} functions)")
-    with db.transaction():
-        db.execute("SET LOCAL enable_nestloop=off")
-        db.execute("SET LOCAL enable_hashjoin=off")
-        query = "SELECT count(*) FROM probe l JOIN probe r ON l.a=r.a"
-        if "Merge Join" not in plan(db, query):
-            gaps.append("merge join plan")
-        else:
-            assert scalar(db, query) == scalar(db, "SELECT count(*) FROM probe")
+    assert unsafe == 0
     with db.transaction():
         db.execute("SET LOCAL min_parallel_table_scan_size=0")
         db.execute("SET LOCAL parallel_setup_cost=0")
         db.execute("SET LOCAL parallel_tuple_cost=0")
         db.execute("SET LOCAL enable_indexscan=off")
         db.execute("SET LOCAL enable_bitmapscan=off")
-        assert "Gather" in plan(db, "SELECT count(*) FROM probe WHERE id>1")
-        if "Gather" not in plan(db, "SELECT count(*) FROM probe WHERE a>'addr_none'"):
-            gaps.append("parallel scan plan")
+        query = "SELECT min(a),max(a),min(h),max(h) FROM probe WHERE a>'addr_none'"
+        assert "Gather" in plan(db, query) and "Partial Aggregate" in plan(db, query)
+        assert db.execute(query).fetchone() == db.execute(
+            "SELECT min(a),max(a),min(h),max(h) FROM samples WHERE id>1").fetchone()
+    print("PASS six operator classes, planner metadata and parallel aggregation")
 
-    for typ in ("text", "varchar"):
-        # Future releases may reject the uncast mixed comparison during parsing.
-        with db.transaction():
-            db.execute("SET LOCAL enable_seqscan=off")
-            try:
-                with db.transaction():
-                    db.execute(f"PREPARE mixed_{typ}({typ}[]) AS SELECT id FROM probe WHERE a=ANY($1)")
-                    result = db.execute(f"EXECUTE mixed_{typ}('{{ext$1:8,ext$2:C}}')")
-                    assert sorted(result.fetchall()) == [(2,), (3,)]
-            except psycopg.errors.UndefinedFunction:
-                pass
-            except psycopg.InternalError as exc:
-                if exc.sqlstate != "XX000" or "missing support function 1(" not in str(exc):
-                    raise
-                gaps.append(f"indexed tonaddr = ANY({typ}[])")
-    for typ, value in (("tonbytes", "AQ==Ag=="), ("tonbytes", "AR=="), ("tonhash", "A" * 42 + "B=")):
-        try:
-            db.execute(f"SELECT %s::{typ}", (value,))
-        except psycopg.errors.InvalidTextRepresentation:
-            continue
-        gaps.append(f"noncanonical {typ} input {value}")
-    return gaps
+
+def check_errors(db):
+    invalid = {
+        "tonaddr": ["!", "0:" + "X" * 64, "ext$1:F", "var$0:8:ZZ"],
+        "tonbytes": ["!", "AQ==Ag==", "AR==", "AA=A", "A==="],
+        "tonhash": ["!", "A" * 42 + "B=", "Z" * 64],
+    }
+    for typ, values in invalid.items():
+        for value in values:
+            assert not scalar(db, "SELECT pg_input_is_valid(%s,%s)", (value, typ))
+            assert scalar(db, "SELECT sql_error_code FROM pg_input_error_info(%s,%s)", (value, typ)) == "22P02"
+            expect_error(lambda: db.execute(f"SELECT %s::{typ}", (value,)), {"22P02"})
+    print("PASS invalid input, SQLSTATE and soft errors")
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("socket", type=Path)
     parser.add_argument("image")
-    parser.add_argument("--strict", action="store_true")
     parser.add_argument("--benchmark", type=int, metavar="ROWS")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
@@ -273,19 +257,16 @@ def main():
         db.execute("CREATE EXTENSION pgton")
         version = scalar(db, "SELECT extversion FROM pg_extension WHERE extname='pgton'")
         print(f"PostgreSQL {db.info.server_version}, pgton {version}, {args.image}")
+        assert version == "0.2"
         check_io(db)
         check_inputs(db)
         check_queries(db)
-        gaps = check_gaps(db)
-        for name in gaps:
-            print("GAP", name)
-        print(f"{len(gaps)} known contract gaps")
-        if gaps and (args.strict or version != "0.1"):
-            raise SystemExit("pgton contract incomplete")
+        check_catalog(db)
+        check_errors(db)
         if args.benchmark:
             from benchmark import benchmark
             db.execute("RESET ALL")
-            benchmark(db, args.benchmark, args.image, version, gaps, args.output)
+            benchmark(db, args.benchmark, args.image, version, args.output)
 
 
 if __name__ == "__main__":

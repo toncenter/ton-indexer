@@ -81,7 +81,7 @@ Once the stack is running, the REST API and interactive Swagger are available at
 
 ## How to point TON Index worker to existing PostgreSQL instance
 
-Create an empty database with the matching pgton extension installed. Set
+Create an empty database with [pgton 0.2](ton-index-worker/pgton/README.md) installed on each server. Set
 the PostgreSQL host, port, database, user and password file in `.env`. With
 the images built, run the migration once before starting the two services.
 

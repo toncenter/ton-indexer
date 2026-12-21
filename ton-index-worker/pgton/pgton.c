@@ -49,12 +49,70 @@ PG_FUNCTION_INFO_V1(tonhash_recv);
 PG_FUNCTION_INFO_V1(tonhash_lt);
 PG_FUNCTION_INFO_V1(tonhash_le);
 PG_FUNCTION_INFO_V1(tonhash_eq);
+PG_FUNCTION_INFO_V1(tonhash_ne);
 PG_FUNCTION_INFO_V1(tonhash_gt);
 PG_FUNCTION_INFO_V1(tonhash_ge);
 PG_FUNCTION_INFO_V1(tonhash_cmp);
 PG_FUNCTION_INFO_V1(tonhash_hash);
 PG_FUNCTION_INFO_V1(tonhash_hash_extended);
+PG_FUNCTION_INFO_V1(tonhash_smaller);
+PG_FUNCTION_INFO_V1(tonhash_larger);
 
+
+static int
+hex_value(char c) {
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+    }
+    if (c >= 'A' && c <= 'F') {
+        return c - 'A' + 10;
+    }
+    return -1;
+}
+
+static int
+data_len_from_hex_len(int hex_len) {
+    return (hex_len + 1) / 2;
+}
+
+static bool
+decode_hex_nibbles(const char *src, int hex_len, uint8 *dst) {
+    int data_len = data_len_from_hex_len(hex_len);
+
+    memset(dst, 0, data_len);
+    for (int i = 0; i < hex_len; ++i) {
+        int value = hex_value(src[i]);
+        if (value < 0) {
+            return false;
+        }
+        if ((i & 1) == 0) {
+            dst[i / 2] = (uint8) (value << 4);
+        } else {
+            dst[i / 2] |= (uint8) value;
+        }
+    }
+    return true;
+}
+
+// pg_b64_decode accepts interior padding and nonzero trailing bits.
+static bool
+valid_base64_padding(const char *src, int len) {
+    static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const char *pad;
+    const char *last;
+    int count;
+
+    if (len % 4 != 0) return false;
+    pad = memchr(src, '=', len);
+    if (!pad) return true;
+    count = len - (pad - src);
+    if (count > 2 || src[len - 1] != '=') return false;
+    last = strchr(alphabet, pad[-1]);
+    return last && ((last - alphabet) & (count == 1 ? 3 : 15)) == 0;
+}
 
 Datum tonhash_in(PG_FUNCTION_ARGS) {
     char *str = PG_GETARG_CSTRING(0);
@@ -62,15 +120,15 @@ Datum tonhash_in(PG_FUNCTION_ARGS) {
     TonHash *result;
 
     if (len == 0) {
-        ereport(ERROR, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+        ereturn(fcinfo->context, (Datum) 0, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
             errmsg("empty input is not allowed for type %s", "tonhash")));
     }
     result = (TonHash*) palloc(sizeof(TonHash));
 
     if (len == TON_HASH_HEX_SIZE) {
-        if (hex_decode(str, TON_HASH_HEX_SIZE, result->data) != TON_HASH_SIZE) {
+        if (!decode_hex_nibbles(str, TON_HASH_HEX_SIZE, (uint8*) result->data)) {
             pfree(result);
-            ereport(ERROR, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+            ereturn(fcinfo->context, (Datum) 0, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
                 errmsg("failed to decode 32-byte hex value for type %s", "tonhash")));
         }
         PG_RETURN_POINTER(result);
@@ -91,10 +149,11 @@ Datum tonhash_in(PG_FUNCTION_ARGS) {
         if (len < normalized_len) {
             normalized[len] = '=';
         }
-        if (pg_b64_decode(normalized, normalized_len, (uint8*) result->data, TON_HASH_SIZE) != TON_HASH_SIZE) {
+        if (!valid_base64_padding(normalized, normalized_len) ||
+            pg_b64_decode(normalized, normalized_len, (uint8*) result->data, TON_HASH_SIZE) != TON_HASH_SIZE) {
             pfree(normalized);
             pfree(result);
-            ereport(ERROR, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+            ereturn(fcinfo->context, (Datum) 0, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
                 errmsg("failed to decode 32-byte base64 value for type %s", "tonhash")));
         }
         pfree(normalized);
@@ -102,7 +161,7 @@ Datum tonhash_in(PG_FUNCTION_ARGS) {
     }
 
     pfree(result);
-    ereport(ERROR, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+    ereturn(fcinfo->context, (Datum) 0, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
         errmsg("invalid length of input for type %s: \"%d\" is not %d, %d or %d",
                "tonhash", len, pg_b64_enc_len(TON_HASH_SIZE) - 1,
                pg_b64_enc_len(TON_HASH_SIZE), TON_HASH_HEX_SIZE)));
@@ -127,7 +186,7 @@ Datum tonhash_recv(PG_FUNCTION_ARGS) {
     StringInfo buf = (StringInfo) PG_GETARG_POINTER(0);
     int len = buf->len - buf->cursor;
     TonHash *result;
-    
+
     if (len != TON_HASH_SIZE) {
         ereport(ERROR, (errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),
             errmsg("invalid binary representation for type %s: expected %d bytes, got %d",
@@ -173,6 +232,10 @@ Datum tonhash_eq(PG_FUNCTION_ARGS) {
     PG_RETURN_BOOL(tonhash_cmp_internal(a, b) == 0);
 }
 
+Datum tonhash_ne(PG_FUNCTION_ARGS) {
+    PG_RETURN_BOOL(!DatumGetBool(tonhash_eq(fcinfo)));
+}
+
 Datum tonhash_gt(PG_FUNCTION_ARGS) {
     TonHash *a = (TonHash*) PG_GETARG_POINTER(0);
     TonHash *b = (TonHash*) PG_GETARG_POINTER(1);
@@ -192,6 +255,16 @@ Datum tonhash_cmp(PG_FUNCTION_ARGS) {
     TonHash *b = (TonHash*) PG_GETARG_POINTER(1);
 
     PG_RETURN_INT32(tonhash_cmp_internal(a, b));
+}
+
+Datum tonhash_smaller(PG_FUNCTION_ARGS) {
+    int cmp = DatumGetInt32(tonhash_cmp(fcinfo));
+    PG_RETURN_DATUM(PG_GETARG_DATUM(cmp <= 0 ? 0 : 1));
+}
+
+Datum tonhash_larger(PG_FUNCTION_ARGS) {
+    int cmp = DatumGetInt32(tonhash_cmp(fcinfo));
+    PG_RETURN_DATUM(PG_GETARG_DATUM(cmp >= 0 ? 0 : 1));
 }
 
 Datum tonhash_hash(PG_FUNCTION_ARGS) {
@@ -240,26 +313,15 @@ PG_FUNCTION_INFO_V1(tonaddr_recv);
 PG_FUNCTION_INFO_V1(tonaddr_lt);
 PG_FUNCTION_INFO_V1(tonaddr_le);
 PG_FUNCTION_INFO_V1(tonaddr_eq);
+PG_FUNCTION_INFO_V1(tonaddr_ne);
 PG_FUNCTION_INFO_V1(tonaddr_gt);
 PG_FUNCTION_INFO_V1(tonaddr_ge);
 PG_FUNCTION_INFO_V1(tonaddr_cmp);
 PG_FUNCTION_INFO_V1(tonaddr_hash);
 PG_FUNCTION_INFO_V1(tonaddr_hash_extended);
+PG_FUNCTION_INFO_V1(tonaddr_smaller);
+PG_FUNCTION_INFO_V1(tonaddr_larger);
 
-
-static int
-tonaddr_hex_value(char c) {
-    if (c >= '0' && c <= '9') {
-        return c - '0';
-    }
-    if (c >= 'a' && c <= 'f') {
-        return c - 'a' + 10;
-    }
-    if (c >= 'A' && c <= 'F') {
-        return c - 'A' + 10;
-    }
-    return -1;
-}
 
 static int
 tonaddr_hex_len_from_bits(int bit_len) {
@@ -267,32 +329,8 @@ tonaddr_hex_len_from_bits(int bit_len) {
 }
 
 static int
-tonaddr_data_len_from_hex_len(int hex_len) {
-    return (hex_len + 1) / 2;
-}
-
-static int
 tonaddr_data_len_from_bits(int bit_len) {
-    return tonaddr_data_len_from_hex_len(tonaddr_hex_len_from_bits(bit_len));
-}
-
-static bool
-tonaddr_decode_hex_nibbles(const char *src, int hex_len, uint8 *dst) {
-    int data_len = tonaddr_data_len_from_hex_len(hex_len);
-
-    memset(dst, 0, data_len);
-    for (int i = 0; i < hex_len; ++i) {
-        int value = tonaddr_hex_value(src[i]);
-        if (value < 0) {
-            return false;
-        }
-        if ((i & 1) == 0) {
-            dst[i / 2] = (uint8) (value << 4);
-        } else {
-            dst[i / 2] |= (uint8) value;
-        }
-    }
-    return true;
+    return data_len_from_hex_len(tonaddr_hex_len_from_bits(bit_len));
 }
 
 static void
@@ -314,7 +352,7 @@ tonaddr_text_unused_bits_are_zero(const char *hex, int bit_len) {
     if (unused_bits == 0 || hex_len == 0) {
         return true;
     }
-    last_nibble = tonaddr_hex_value(hex[hex_len - 1]);
+    last_nibble = hex_value(hex[hex_len - 1]);
     return last_nibble >= 0 && (last_nibble & ((1 << unused_bits) - 1)) == 0;
 }
 
@@ -511,7 +549,7 @@ Datum tonaddr_in(PG_FUNCTION_ARGS) {
     long workchain;
 
     if (len == 0) {
-        ereport(ERROR, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+        ereturn(fcinfo->context, (Datum) 0, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
             errmsg("empty input is not allowed for type %s", "tonaddr")));
     }
     if (strcmp(str, "addr_none") == 0) {
@@ -529,18 +567,18 @@ Datum tonaddr_in(PG_FUNCTION_ARGS) {
         bit_len = strtol(str + 4, &addr_start, 10);
         if (addr_start == str + 4 || *addr_start != ':' || errno == ERANGE ||
             bit_len < 0 || bit_len > TON_ADDR_MAX_BITS) {
-            ereport(ERROR, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+            ereturn(fcinfo->context, (Datum) 0, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
                 errmsg("invalid external address length for type %s: \"%s\"", "tonaddr", str)));
         }
         addr_start++;
         hex_len = tonaddr_hex_len_from_bits((int) bit_len);
         if (len - (addr_start - str) != hex_len) {
-            ereport(ERROR, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+            ereturn(fcinfo->context, (Datum) 0, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
                 errmsg("wrong external address hex length for type %s: \"%ld\" != %d",
                        "tonaddr", len - (addr_start - str), hex_len)));
         }
         if (!tonaddr_text_unused_bits_are_zero(addr_start, (int) bit_len)) {
-            ereport(ERROR, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+            ereturn(fcinfo->context, (Datum) 0, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
                 errmsg("unused bits must be zero for type %s", "tonaddr")));
         }
 
@@ -548,9 +586,9 @@ Datum tonaddr_in(PG_FUNCTION_ARGS) {
         result = tonaddr_alloc(payload_len);
         data = (uint8*) VARDATA(result);
         tonaddr_write_tagged_len(data, TONADDR_EXT_TAG_PREFIX, (int) bit_len);
-        if (!tonaddr_decode_hex_nibbles(addr_start, hex_len, data + TONADDR_EXT_ADDR_OFFSET)) {
+        if (!decode_hex_nibbles(addr_start, hex_len, data + TONADDR_EXT_ADDR_OFFSET)) {
             pfree(result);
-            ereport(ERROR, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+            ereturn(fcinfo->context, (Datum) 0, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
                 errmsg("failed to decode hex value for type %s", "tonaddr")));
         }
         PG_RETURN_POINTER(result);
@@ -568,7 +606,7 @@ Datum tonaddr_in(PG_FUNCTION_ARGS) {
         workchain = strtol(str + 4, &addr_start, 10);
         if (addr_start == str + 4 || *addr_start != ':' || errno == ERANGE ||
             workchain < PG_INT32_MIN || workchain > PG_INT32_MAX) {
-            ereport(ERROR, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+            ereturn(fcinfo->context, (Datum) 0, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
                 errmsg("invalid variable address workchain for type %s: \"%s\"", "tonaddr", str)));
         }
         addr_start++;
@@ -576,18 +614,18 @@ Datum tonaddr_in(PG_FUNCTION_ARGS) {
         bit_len = strtol(addr_start, &len_start, 10);
         if (len_start == addr_start || *len_start != ':' || errno == ERANGE ||
             bit_len < 0 || bit_len > TON_ADDR_MAX_BITS) {
-            ereport(ERROR, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+            ereturn(fcinfo->context, (Datum) 0, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
                 errmsg("invalid variable address length for type %s: \"%s\"", "tonaddr", str)));
         }
         addr_start = len_start + 1;
         hex_len = tonaddr_hex_len_from_bits((int) bit_len);
         if (len - (addr_start - str) != hex_len) {
-            ereport(ERROR, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+            ereturn(fcinfo->context, (Datum) 0, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
                 errmsg("wrong variable address hex length for type %s: \"%ld\" != %d",
                        "tonaddr", len - (addr_start - str), hex_len)));
         }
         if (!tonaddr_text_unused_bits_are_zero(addr_start, (int) bit_len)) {
-            ereport(ERROR, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+            ereturn(fcinfo->context, (Datum) 0, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
                 errmsg("unused bits must be zero for type %s", "tonaddr")));
         }
 
@@ -596,9 +634,9 @@ Datum tonaddr_in(PG_FUNCTION_ARGS) {
         data = (uint8*) VARDATA(result);
         tonaddr_write_tagged_len(data, TONADDR_VAR_TAG_PREFIX, (int) bit_len);
         tonaddr_write_i32(data + TONADDR_VAR_WORKCHAIN_OFFSET, (int32) workchain);
-        if (!tonaddr_decode_hex_nibbles(addr_start, hex_len, data + TONADDR_VAR_ADDR_OFFSET)) {
+        if (!decode_hex_nibbles(addr_start, hex_len, data + TONADDR_VAR_ADDR_OFFSET)) {
             pfree(result);
-            ereport(ERROR, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+            ereturn(fcinfo->context, (Datum) 0, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
                 errmsg("failed to decode hex value for type %s", "tonaddr")));
         }
         PG_RETURN_POINTER(result);
@@ -608,26 +646,26 @@ Datum tonaddr_in(PG_FUNCTION_ARGS) {
     workchain = strtol(str, &end, 10);
     if (end == str || *end != ':' || errno == ERANGE ||
         workchain < PG_INT32_MIN || workchain > PG_INT32_MAX) {
-        ereport(ERROR, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+        ereturn(fcinfo->context, (Datum) 0, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
             errmsg("invalid workchain for type %s: \"%s\"", "tonaddr", str)));
     }
     addr_start = end + 1;
 
     if (len - (addr_start - str) != TON_ADDR_HEX_SIZE) {
-        ereport(ERROR, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+        ereturn(fcinfo->context, (Datum) 0, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
             errmsg("wrong address length for type %s: \"%ld\" != %d", "tonaddr", len - (addr_start - str), TON_ADDR_HEX_SIZE)));
     }
     if (tonaddr_std_workchain_is_reserved((int32) workchain)) {
-        ereport(ERROR, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+        ereturn(fcinfo->context, (Datum) 0, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
             errmsg("reserved workchain id for type %s: \"%ld\"", "tonaddr", workchain)));
     }
 
     TonAddr *result = tonaddr_alloc(TONADDR_STD_ADDR_OFFSET + TON_ADDR_SIZE);
     uint8 *data = (uint8*) VARDATA(result);
     tonaddr_write_i32(data + TONADDR_STD_WORKCHAIN_OFFSET, (int32) workchain);
-    if (hex_decode(addr_start, TON_ADDR_HEX_SIZE, (char*) data + TONADDR_STD_ADDR_OFFSET) != TON_ADDR_SIZE) {
+    if (!decode_hex_nibbles(addr_start, TON_ADDR_HEX_SIZE, data + TONADDR_STD_ADDR_OFFSET)) {
         pfree(result);
-        ereport(ERROR, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+        ereturn(fcinfo->context, (Datum) 0, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
             errmsg("failed to decode 32-byte hex value for type %s", "tonaddr")));
     }
     PG_RETURN_POINTER(result);
@@ -823,6 +861,10 @@ Datum tonaddr_eq(PG_FUNCTION_ARGS) {
     PG_RETURN_BOOL(result);
 }
 
+Datum tonaddr_ne(PG_FUNCTION_ARGS) {
+    PG_RETURN_BOOL(!DatumGetBool(tonaddr_eq(fcinfo)));
+}
+
 Datum tonaddr_gt(PG_FUNCTION_ARGS) {
     TonAddr *a = (TonAddr*) PG_GETARG_VARLENA_PP(0);
     TonAddr *b = (TonAddr*) PG_GETARG_VARLENA_PP(1);
@@ -851,6 +893,16 @@ Datum tonaddr_cmp(PG_FUNCTION_ARGS) {
     PG_FREE_IF_COPY(a, 0);
     PG_FREE_IF_COPY(b, 1);
     PG_RETURN_INT32(result);
+}
+
+Datum tonaddr_smaller(PG_FUNCTION_ARGS) {
+    int cmp = DatumGetInt32(tonaddr_cmp(fcinfo));
+    PG_RETURN_DATUM(PG_GETARG_DATUM(cmp <= 0 ? 0 : 1));
+}
+
+Datum tonaddr_larger(PG_FUNCTION_ARGS) {
+    int cmp = DatumGetInt32(tonaddr_cmp(fcinfo));
+    PG_RETURN_DATUM(PG_GETARG_DATUM(cmp >= 0 ? 0 : 1));
 }
 
 Datum tonaddr_hash(PG_FUNCTION_ARGS) {
@@ -892,6 +944,7 @@ PG_FUNCTION_INFO_V1(tonbytes_recv);
 PG_FUNCTION_INFO_V1(tonbytes_lt);
 PG_FUNCTION_INFO_V1(tonbytes_le);
 PG_FUNCTION_INFO_V1(tonbytes_eq);
+PG_FUNCTION_INFO_V1(tonbytes_ne);
 PG_FUNCTION_INFO_V1(tonbytes_gt);
 PG_FUNCTION_INFO_V1(tonbytes_ge);
 PG_FUNCTION_INFO_V1(tonbytes_cmp);
@@ -903,11 +956,12 @@ Datum tonbytes_in(PG_FUNCTION_ARGS) {
     int len = strlen(str);
     int max_decoded_len = pg_b64_dec_len(len);
     TonBytes *result = (TonBytes*) palloc(VARHDRSZ + max_decoded_len);
-    int decoded_len = pg_b64_decode(str, len, (uint8*) VARDATA(result), max_decoded_len);
+    int decoded_len = valid_base64_padding(str, len)
+        ? pg_b64_decode(str, len, (uint8*) VARDATA(result), max_decoded_len) : -1;
 
     if (decoded_len < 0) {
         pfree(result);
-        ereport(ERROR, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+        ereturn(fcinfo->context, (Datum) 0, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
             errmsg("failed to decode base64 value for type %s", "tonbytes")));
     }
     SET_VARSIZE(result, VARHDRSZ + decoded_len);
@@ -985,6 +1039,10 @@ Datum tonbytes_eq(PG_FUNCTION_ARGS) {
     PG_FREE_IF_COPY(a, 0);
     PG_FREE_IF_COPY(b, 1);
     PG_RETURN_BOOL(result);
+}
+
+Datum tonbytes_ne(PG_FUNCTION_ARGS) {
+    PG_RETURN_BOOL(!DatumGetBool(tonbytes_eq(fcinfo)));
 }
 
 Datum tonbytes_gt(PG_FUNCTION_ARGS) {

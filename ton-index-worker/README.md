@@ -22,8 +22,9 @@ ton-index-postgres --pg "$PG" --db "$TON_DB" --working-dir "$WORK" \
   --pg-partition-retention-mc-seqnos 0
 ```
 
-For native pgton types install the extension and add `--custom-types` to
-the first migration. A quick start only tracks accounts touched since `N`.
+Install [pgton 0.2](pgton/README.md) on each PostgreSQL server before migration.
+The migrator creates the extension on a fresh database if needed.
+ A quick start only tracks accounts touched since `N`.
 To start with all accounts, [prepare a snapshot](../docs/runbooks/procedures/shard-state-bootstrap.md)
 before starting the worker. A [bounded archive import](../docs/runbooks/procedures/full-history.md)
 writes history only.

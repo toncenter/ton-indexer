@@ -1,6 +1,6 @@
 -- Relevant source schema based on ton-index-postgres/src/schema.
 -- Full transaction/message/state columns, enums, partitioning and real pgton.
-CREATE EXTENSION pgton;
+CREATE EXTENSION pgton WITH SCHEMA public VERSION '0.2';
 
 create type account_status_type as enum ('uninit', 'frozen', 'active', 'nonexist');
 

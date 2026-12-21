@@ -2,7 +2,8 @@
 
 Run from a configured Release build on Linux. Install the PostgreSQL client headers,
 Python 3.9+ and the server tools (`pg_config`, `initdb`, `pg_ctl`, `psql`) before
-configuring CMake. Run as a regular user.
+configuring CMake. Install [pgton 0.2](../../pgton/README.md) for that server.
+Run as a regular user.
 
 ```bash
 pg=ton-index-worker/ton-index-postgres
@@ -55,9 +56,10 @@ cold and standalone data. See the
 against a node.
 
 The tests start private PostgreSQL instances on Unix sockets. The schema test
-uses text domains to exercise the migrator without installing pgton. It tests
-all four schemas, rejects 1.3, and exercises the production partition manager.
-To repeat the partition tests with pgton, use **new, empty scratch databases**
+checks migration and repeated startup for all four roles. It rejects 1.3,
+legacy domains, incomplete extension membership and incompatible versions,
+then exercises the production partition manager.
+To repeat the partition tests on an external server, use **new, empty scratch databases**
 for hot and cold. The test inserts fixtures and drops old hot partitions.
 
 ```bash
@@ -65,7 +67,7 @@ for hot and cold. The test inserts fixtures and drops old hot partitions.
 for target in hot:5000 cold:5010; do
     export PGPORT=${target#*:} PGDATABASE=partition_test
     createdb "$PGDATABASE"
-    "build/$pg/ton-index-postgres-migrate" --role "${target%:*}" --custom-types
+    "build/$pg/ton-index-postgres-migrate" --role "${target%:*}"
     "build/$pg/test-gramstat-postgres" "port=$PGPORT" partitions
 done
 ```
@@ -85,7 +87,7 @@ an idle disconnect creates a fresh set on the next connection.
 It also checks the data depth limit, a failed cell read, rollback, retry, an
 epoch change during COPY and a lost COMMIT reply. History stays empty.
 
-To repeat the database scenarios with pgton, provide libpq credentials and a
+To repeat the database scenarios on an external server, provide libpq credentials and a
 fresh prefix. This command creates `demo_state` and `demo_standalone`.
 The dropped reply and idle disconnect tests run only on the private CTest cluster.
 

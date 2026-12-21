@@ -13,7 +13,7 @@ mkdir -p "$out"
 bin="$PWD/build/ton-index-worker"
 scanner="$bin/ton-smc-scanner/ton-smc-scanner"
 createdb "$PGDATABASE"
-"$bin/ton-index-postgres/ton-index-postgres-migrate" --pg "$dsn" --role "$2" --custom-types > "$out/migrate.log" 2>&1
+"$bin/ton-index-postgres/ton-index-postgres-migrate" --pg "$dsn" --role "$2" > "$out/migrate.log" 2>&1
 sql() { psql -XAtq -v ON_ERROR_STOP=1 -c "$1"; }
 owner=$(stat -c '%u:%g' "$TON_DB/archive")
 lib=$(ldd "$scanner" | awk '/libjemalloc.so.2/ {print $3}')

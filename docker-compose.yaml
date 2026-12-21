@@ -56,7 +56,7 @@ services:
       TON_WORKER_BINARY: ton-index-postgres-migrate
     networks:
       internal:
-    command: --pg postgresql://${POSTGRES_USER:-postgres}@${POSTGRES_HOST:-postgres}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-ton_index} --custom-types --role standalone
+    command: --pg postgresql://${POSTGRES_USER:-postgres}@${POSTGRES_HOST:-postgres}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-ton_index} --role standalone
 
   index-worker:
     image: toncenter/ton-indexer-worker:v1.4.0

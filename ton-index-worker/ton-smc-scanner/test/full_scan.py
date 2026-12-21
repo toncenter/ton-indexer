@@ -1,4 +1,4 @@
-"""Full snapshot, failed parse and recovery on a private PostgreSQL server or pgton."""
+"""Full snapshot, failed parse and recovery on PostgreSQL with pgton."""
 import os
 import re
 from pathlib import Path
@@ -40,7 +40,7 @@ def full_scan(binary, scanner, migrate, env, psql, prefix="snapshot", dns=None):
         else:
             db.pop("TEST_FULL_SCAN_WIDTH", None)
         dsn = "dbname=" + name
-        run(migrate, "--pg", dsn, "--role", role, *(["--custom-types"] if dns else []))
+        run(migrate, "--pg", dsn, "--role", role)
         publish(error="Expected a full scanner run")
         if role == "standalone":
             run(binary, "scan-corrupt", error="Account address does not match")

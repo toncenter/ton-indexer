@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pgton.h"
 #include "version.h"
 
 #include <optional>
@@ -25,6 +26,7 @@ inline Role read_role(pqxx::dbtransaction& txn) {
   if (Version{major, minor, patch} != latest_version) {
     throw std::runtime_error("PostgreSQL schema version must be " + latest_version.str());
   }
+  require_pgton(txn);
   if (role == "standalone") return Role::Standalone;
   if (role == "hot") return Role::Hot;
   if (role == "cold") return Role::Cold;

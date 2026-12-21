@@ -391,7 +391,7 @@ int main(int argc, char** argv) {
     {
         pqxx::work txn(connection);
         // The ordinary migrations create these domains before Gramstat's 1.3.2 DDL.
-        txn.exec0("CREATE DOMAIN tonaddr AS varchar; CREATE DOMAIN tonhash AS char(44);");
+        txn.exec0("CREATE EXTENSION pgton;");
         gramstat::postgres::ensure_schema(txn);
         gramstat::postgres::ensure_schema(txn);
         txn.exec0("CREATE TABLE blocks (workchain int, seqno bigint, shard bigint DEFAULT 0, "

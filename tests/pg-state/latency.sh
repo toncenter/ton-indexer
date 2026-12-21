@@ -22,8 +22,8 @@ dsn="postgresql://$PGUSER@$PGHOST:$PGPORT/$PGDATABASE"
 state="postgresql://$PGUSER@$PGHOST:$STATE_PORT/${prefix}_state"
 createdb "$PGDATABASE"
 createdb -p "$STATE_PORT" "${prefix}_state"
-"$pg/ton-index-postgres-migrate" --pg "$dsn" --role hot --custom-types > "$out/hot.log" 2>&1
-"$pg/ton-index-postgres-migrate" --pg "$state" --role state --custom-types > "$out/state.log" 2>&1
+"$pg/ton-index-postgres-migrate" --pg "$dsn" --role hot > "$out/hot.log" 2>&1
+"$pg/ton-index-postgres-migrate" --pg "$state" --role state > "$out/state.log" 2>&1
 
 worker latency "$first" live --to "$B" --state-pg "$state" --enable-classifier \
     --pg-manage-partitions --pg-partition-retention-mc-seqnos 0 --celldb-cache-size 5368709120

@@ -37,7 +37,7 @@ for marker in initial final; do
     if [[ $marker == final ]]; then height=$B; fi
     export PGDATABASE="${prefix}_$marker"
     createdb "$PGDATABASE"
-    "$pgbin/ton-index-postgres-migrate" --pg "dbname=$PGDATABASE" --role state --custom-types > "$out/$marker.migrate.log" 2>&1
+    "$pgbin/ton-index-postgres-migrate" --pg "dbname=$PGDATABASE" --role state > "$out/$marker.migrate.log" 2>&1
     execute scanner --db /tondb --pg "dbname=$PGDATABASE" --threads 5 --seqno "$height" --batch-size 150 \
         --accounts-file /accounts --account-states --interfaces
     echo "MC $height: $(sql 'SELECT count(*) FROM latest_account_states') accounts from scanner"

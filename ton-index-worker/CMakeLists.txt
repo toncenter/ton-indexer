@@ -12,7 +12,6 @@ if (WIN32)
     add_compile_definitions(WIN32_LEAN_AND_MEAN)
 endif()
 
-option(PGTON "Enable adding the pgton subdirectory" OFF)
 option(TON_USE_JEMALLOC "Use \"ON\" to enable JeMalloc." OFF)
 
 # Find jemalloc
@@ -112,8 +111,3 @@ add_subdirectory(ton-trace-emulator)
 add_subdirectory(ton-trace-task-emulator)
 add_subdirectory(celldb-migrate)
 add_subdirectory(index-engine)
-
-if (PGTON)
-    message("Building pgton")
-    add_subdirectory(pgton)
-endif()

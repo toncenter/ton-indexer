@@ -11,13 +11,13 @@
 Пример с установленным pgton.
 
 ```bash
-ton-index-postgres-migrate --pg "$HOT_PG" --role hot --custom-types
-ton-index-postgres-migrate --pg "$STATE_PG" --role state --custom-types
+ton-index-postgres-migrate --pg "$HOT_PG" --role hot
+ton-index-postgres-migrate --pg "$STATE_PG" --role state
 ```
 
 Если нужен архив, создайте также базу `cold` по
 [процедуре загрузки истории](full-history.md). Для быстрого старта без
-импорта выполните `ton-index-postgres-migrate --pg "$COLD_PG" --role cold --custom-types`.
+импорта выполните `ton-index-postgres-migrate --pg "$COLD_PG" --role cold`.
 
 ## Выбрать начальную точку
 

@@ -17,7 +17,7 @@ epoch = "aabbccdd-0000-4000-8000-000000000001"
 successor = "aabbccdd-0000-4000-8000-000000000002"
 
 
-def exercise(binary, migrate, env, psql, prefix, pgton, role):
+def exercise(binary, migrate, env, psql, prefix, external, role):
     if not re.fullmatch("[a-z][a-z0-9_]{0,32}", prefix):
         raise ValueError("invalid prefix")
     db = dict(env, PGDATABASE=prefix + "_" + role, WRITER_EPOCH=epoch)
@@ -40,8 +40,7 @@ def exercise(binary, migrate, env, psql, prefix, pgton, role):
             assert sql(f"SELECT count(*) FROM {table}") == "0", table
 
     subprocess.run(command + ["-c", "CREATE DATABASE " + db["PGDATABASE"]], env=env, check=True)
-    subprocess.run([migrate, "--pg", "dbname=" + db["PGDATABASE"], "--role", role,
-                    *(["--custom-types"] if pgton else [])], env=db, check=True)
+    subprocess.run([migrate, "--pg", "dbname=" + db["PGDATABASE"], "--role", role], env=db, check=True)
     sql(f"""INSERT INTO _ton_state_watermark(id,value,writer_epoch) VALUES(1,100,'{epoch}');
         CREATE TABLE commits(mc int PRIMARY KEY, owners text, accounts int, stage oid);
         CREATE FUNCTION observe() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -66,7 +65,7 @@ def exercise(binary, migrate, env, psql, prefix, pgton, role):
 
     expected = None
     modes = ["single", "batch", "random", "stream"]
-    if not pgton:
+    if not external:
         modes.append("reconnect")
     for mode in modes:
         reset()
@@ -164,7 +163,7 @@ def exercise(binary, migrate, env, psql, prefix, pgton, role):
     run("batch")
     assert sql("SELECT last_value FROM attempts") == "2"
     assert sql("SELECT mc FROM commits") == "106"
-    if not pgton:
+    if not external:
         reset()
         asyncio.run(fault(binary, db, "lost-commit", client_mode="lost"))
         assert sql("SELECT value FROM _ton_state_watermark") == "101"

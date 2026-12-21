@@ -69,8 +69,8 @@ mkdir -p "$OUT"
 PGPORT=5020 python3 tests/pg-state/dependencies.py deps_test --kvrocks
 ```
 
-The test runs DNS recovery against cold and state with pgton and standalone
-with plain domains. It covers missing history, wrong heights, missing bodies,
+The test runs DNS recovery against cold + state and standalone with pgton.
+It covers missing history, wrong heights, missing bodies,
 a newer destination row, dry runs, retries, metadata rollback across batches,
 CSV validation and unchanged progress. Set `MIGRATE` to override the migrator
 path. The optional `--kvrocks` test requires Docker and `redis-cli`. It starts
@@ -90,8 +90,8 @@ cmake --build build --target test-scanner-snapshot -j3
 ctest --test-dir build/ton-index-worker/ton-smc-scanner --output-on-failure
 ```
 
-CTest uses plain domains and 32 ranges on a private PostgreSQL server.
-The pgton run covers all 65,552 ranges at the production prefix width and
+CTest uses 32 ranges on a private PostgreSQL server with pgton.
+The full run covers all 65,552 ranges at the production prefix width and
 checks the archive block hash and DNS recovery. Use a new prefix on a
 scratch server. The script keeps both fresh databases for inspection.
 

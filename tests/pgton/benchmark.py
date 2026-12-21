@@ -55,7 +55,7 @@ def save(record, output):
     print("median", record["median"])
 
 
-def benchmark(db, rows, image, version, gaps, output):
+def benchmark(db, rows, image, version, output):
     db.execute("SET jit=off; SET max_parallel_workers_per_gather=0; SET max_parallel_maintenance_workers=0")
     db.execute("SET work_mem='128MB'; SET maintenance_work_mem='128MB'")
     db.execute("""CREATE TABLE bench(i integer, h tonhash, a tonaddr, b tonbytes)
@@ -71,7 +71,7 @@ def benchmark(db, rows, image, version, gaps, output):
     """)
     for fmt in ("text", "binary"):
         db.execute(f"COPY bench TO '/tmp/bench.{fmt}' (FORMAT {fmt})")
-    record = dict(rows=rows, image=image, pgton=version, settings=settings(db), gaps=gaps, text=[], binary=[])
+    record = dict(rows=rows, image=image, pgton=version, settings=settings(db), text=[], binary=[])
     signature = """
         SELECT count(*), sum(tonhash_hash_extended(h,i)::numeric),
                sum(tonaddr_hash_extended(a,i)::numeric), sum(tonbytes_hash_extended(b,i)::numeric)

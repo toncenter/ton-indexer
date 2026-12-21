@@ -29,7 +29,7 @@ bootstrap() {
 SELECT format('CREATE DATABASE %I', :'db')
 WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'db')\gexec
 SQL
-  PGDATABASE="$POSTGRES_DB" "$migrate" --pg "port=$port" --role "$role" --custom-types
+  PGDATABASE="$POSTGRES_DB" "$migrate" --pg "port=$port" --role "$role"
 }
 
 bootstrap hot 5000

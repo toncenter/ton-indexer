@@ -9,24 +9,6 @@ RUN apt-get update -y \
                    automake libjemalloc-dev lsb-release software-properties-common gnupg \
                    autoconf libtool \
     && rm -rf /var/lib/{apt,dpkg,cache,log}/
-RUN apt-get update \
- && apt-get install -y --no-install-recommends \
-      ca-certificates curl gnupg lsb-release \
- && install -d /usr/share/postgresql-common/pgdg \
- && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
-      -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
- && . /etc/os-release \
- && echo "Types: deb" > /etc/apt/sources.list.d/pgdg.sources \
- && echo "URIs: https://apt.postgresql.org/pub/repos/apt" >> /etc/apt/sources.list.d/pgdg.sources \
- && echo "Suites: ${VERSION_CODENAME}-pgdg" >> /etc/apt/sources.list.d/pgdg.sources \
- && echo "Components: main" >> /etc/apt/sources.list.d/pgdg.sources \
- && echo "Signed-By: /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc" >> /etc/apt/sources.list.d/pgdg.sources \
- && apt-get update \
- && apt-get install -y --no-install-recommends \
-      postgresql-18 \
-      postgresql-server-dev-18 \
-      postgresql-client-18 \
- && rm -rf /var/lib/apt/lists/*
 
 COPY ton-index-worker/ /app/
 # The mch engine generates its IR at build time from the indexer Python package.
@@ -36,8 +18,8 @@ WORKDIR /app/build
 ENV CC=clang-20
 ENV CXX=clang++-20
 ARG BUILD_JOBS
-RUN touch /app/suppression_mappings.txt && cmake -DPGTON=1 -DCMAKE_BUILD_TYPE=Release -DPORTABLE=1 -DMCH_INDEXER_ROOT=/indexer .. && make -j"${BUILD_JOBS:-$(nproc)}" ton-index-postgres ton-index-postgres-migrate ton-index-clickhouse ton-smc-scanner ton-dex-snapshots-backfill \
-     ton-integrity-checker ton-trace-emulator ton-finalized-streamer ton-trace-task-emulator ton-marker-cli ton-marker-core ton-marker pgton
+RUN touch /app/suppression_mappings.txt && cmake -DCMAKE_BUILD_TYPE=Release -DPORTABLE=1 -DMCH_INDEXER_ROOT=/indexer .. && make -j"${BUILD_JOBS:-$(nproc)}" ton-index-postgres ton-index-postgres-migrate ton-index-clickhouse ton-smc-scanner ton-dex-snapshots-backfill \
+     ton-integrity-checker ton-trace-emulator ton-finalized-streamer ton-trace-task-emulator ton-marker-cli ton-marker-core ton-marker
 
 
 ## Pure Go webhooks; native v3 parity tests run separately with integration_v3.
@@ -167,17 +149,17 @@ FROM webhooks AS webhooks-test-tools
 COPY --from=webhooks-builder /out/test-endpoint /usr/local/bin/
 COPY --from=webhooks-test-builder /out/webhooks-integration.test /usr/local/bin/
 COPY ton-webhooks/integration/source.sql /tests/ton-webhooks/integration/source.sql
-COPY ton-webhooks/integration/testdata /tests/ton-webhooks/integration/testdata
+COPY --chown=10001:10001 ton-webhooks/integration/testdata /tests/ton-webhooks/integration/testdata
 ENTRYPOINT ["/usr/local/bin/test-endpoint"]
 
 ## postgresql service image base
 FROM postgres:18-bookworm AS postgres-pgton
 COPY --from=pgton-builder /app/build/pgton.so /usr/lib/postgresql/18/lib/
 COPY --from=pgton-builder /app/build/pgton.control /usr/share/postgresql/18/extension/
-COPY ton-index-worker/pgton/pgton--0.1.sql /usr/share/postgresql/18/extension/
+COPY ton-index-worker/pgton/pgton--0.2.sql /usr/share/postgresql/18/extension/
 RUN chmod 0755 /usr/lib/postgresql/18/lib/pgton.so \
     && chmod 0644 /usr/share/postgresql/18/extension/pgton.control \
-                   /usr/share/postgresql/18/extension/pgton--0.1.sql
+                   /usr/share/postgresql/18/extension/pgton--0.2.sql
 
 
 ## patroni postgresql service image

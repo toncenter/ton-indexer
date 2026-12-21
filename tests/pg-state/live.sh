@@ -29,7 +29,7 @@ fi
 init
 if [[ $state != "$dsn" ]]; then
   createdb -p 5020 "${PGDATABASE}_state"
-  "$binary-migrate" --role state --pg "$state" --custom-types > "$out/state.log" 2>&1
+  "$binary-migrate" --role state --pg "$state" > "$out/state.log" 2>&1
 fi
 
 stop_worker() {
@@ -74,7 +74,7 @@ old_w=$(sql -d "$state" -c "SELECT value FROM _ton_state_watermark")
 original=$state
 state="postgresql://$PGUSER@$PGHOST:5020/${PGDATABASE}_restored"
 createdb -p 5020 "${PGDATABASE}_restored"
-"$binary-migrate" --role state --pg "$state" --custom-types >"$out/restored.log" 2>&1
+"$binary-migrate" --role state --pg "$state" >"$out/restored.log" 2>&1
 sql -d "$state" -c "INSERT INTO _ton_state_watermark(id,value,writer_epoch,incomplete,live_from)
                    VALUES(1,$A-1,gen_random_uuid(),true,$A)"
 sql -c "CREATE FUNCTION protect() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN

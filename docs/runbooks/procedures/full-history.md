@@ -10,12 +10,12 @@
 
 Для одной базы задайте `ROLE=standalone` и `HISTORY_PG=$PG`. При раздельном
 хранении задайте `ROLE=cold` и `HISTORY_PG=$COLD_PG`. Отдельную базу
-`state` создайте мигратором с `--role state`. Примеры предполагают доступное
-расширение pgton и пароль в `PGPASSFILE`.
+`state` создайте мигратором с `--role state`. Установите pgton 0.2 на всех узлах
+и укажите пароль в `PGPASSFILE`.
 
 ```bash
 ton-index-postgres-migrate --pg "$HISTORY_PG" --role "$ROLE" \
-  --custom-types --no-create-indexes
+  --no-create-indexes
 ```
 
 Если места достаточно, можно сразу создать индексы, убрав
@@ -49,7 +49,7 @@ ton-index-postgres --pg "$HISTORY_PG" --db "$TON_DB" --working-dir "$WORK" \
 до восстановления DNS и запуска API.
 
 ```bash
-ton-index-postgres-migrate --pg "$HISTORY_PG" --role "$ROLE" --custom-types
+ton-index-postgres-migrate --pg "$HISTORY_PG" --role "$ROLE"
 psql -X -d "$HISTORY_PG" -c 'ANALYZE'
 ```
 

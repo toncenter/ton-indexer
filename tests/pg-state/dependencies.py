@@ -35,12 +35,12 @@ def run(*cmd, stdin=None, error=None):
     return p.stdout.strip()
 
 
-def create(role, custom=True):
+def create(role):
     db = args.prefix + "_" + role
     run("createdb", db)
     dsn = "dbname=" + db
     if role != "legacy":
-        run(migrate, "--pg", dsn, "--role", role, *(["--custom-types"] if custom else []))
+        run(migrate, "--pg", dsn, "--role", role)
     return dsn
 
 
@@ -136,7 +136,7 @@ def check_kvrocks(target):
         run("docker", "stop", container)
 
 
-cold, state, standalone, legacy = create("cold"), create("state"), create("standalone", False), create("legacy")
+cold, state, standalone, legacy = create("cold"), create("state"), create("standalone"), create("legacy")
 check_dns(cold, state)
 check_dns(standalone, standalone)
 run(dns, "-pg", cold, "-seqno", "12", error="expected PostgreSQL schema")

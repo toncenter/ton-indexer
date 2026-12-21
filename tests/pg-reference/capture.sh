@@ -27,6 +27,7 @@ init_db() {
   db=$1
   dsn="postgresql://$PGUSER@$PGHOST:$PGPORT/$db"
   createdb "$db"
+  # Only the v1.3 reference binary needs this flag.
   "$pg-migrate" --pg "$dsn" --custom-types > "$run/$db.migrate.log" 2>&1
 }
 run_node() {
