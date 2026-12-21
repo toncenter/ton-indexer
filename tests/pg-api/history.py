@@ -1,5 +1,5 @@
 """HTTP regression for the v1.4 history reader. Uses disposable pgton databases."""
-from base64 import b64encode
+from base64 import b64decode, b64encode
 from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 from pathlib import Path
@@ -27,6 +27,8 @@ FEES = [None, 0, 2**63, 2**64, 2**120 - 1]
 
 
 def key(n):
+    if n == 100:  # Sorts first as Base64 and last as tonhash.
+        return b64encode(b"\xff" * 32).decode()
     return b64encode(sha256(str(n).encode()).digest()).decode()
 
 
@@ -248,6 +250,11 @@ def check_complete(get):
     tx, = get("transactions", hash=[key(101), key(103), key(104)], sort="asc", offset=1, limit=1)["transactions"]
     assert tx["hash"] == key(103)
     check_comment(tx["in_msg"])
+    hashes = [key(n) for n in (104, 100, 102, 101, 103)]
+    for direction in ("asc", "desc"):
+        expected = sorted(hashes, key=b64decode, reverse=direction == "desc")
+        rows = get("transactions", hash=hashes, sort=direction, offset=1, limit=2)["transactions"]
+        assert [row["hash"] for row in rows] == expected[1:3]
     for tx in page["transactions"]:
         n = tx["mc_block_seqno"]
         assert tx["now"] == 2**31 + n

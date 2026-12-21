@@ -1,6 +1,7 @@
 package crud
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log"
@@ -230,6 +231,29 @@ func txMergeKey(t *models.Transaction) txKey {
 	return txKey{t.Hash, int64(t.Lt)}
 }
 
+// Match PostgreSQL's byte order for tonhash when merging two pages.
+func sortTransactionsByHash(txs []models.Transaction, desc bool) error {
+	if len(txs) < 2 {
+		return nil
+	}
+	keys := make(map[models.HashType][]byte, len(txs))
+	for i := range txs {
+		h := txs[i].Hash
+		raw, err := models.ParseHashBytes(string(h))
+		if err != nil {
+			return err
+		}
+		keys[h] = raw
+	}
+	sort.Slice(txs, func(i, j int) bool {
+		if desc {
+			i, j = j, i
+		}
+		return bytes.Compare(keys[txs[i].Hash], keys[txs[j].Hash]) < 0
+	})
+	return nil
+}
+
 // txOrderKey returns the row's non-null router sort key.
 func txOrderKey(orderByNow bool) func(*models.Transaction) *uint64 {
 	if orderByNow {
@@ -352,13 +376,10 @@ func (db *DbClient) QueryTransactions(
 		txs, err = hotThenCold(fc, len(req.Hash),
 			func(conn *pgxpool.Conn) ([]models.Transaction, error) { return fetch(query, conn) },
 			txMergeKey, nil)
-		sort.Slice(txs, func(i, j int) bool {
-			if sortOrder == "desc" {
-				return txs[i].Hash > txs[j].Hash
-			}
-			return txs[i].Hash < txs[j].Hash
-		})
-		txs = slicePage(txs, offset, int(limit))
+		if err == nil {
+			err = sortTransactionsByHash(txs, sortOrder == "desc")
+			txs = slicePage(txs, offset, int(limit))
+		}
 	case fc.federated && len(req.MessageHash) > 0 && offset+int(limit) <= idMergeMaxRows:
 		w := routeWindow{
 			startLt: req.StartLt, endLt: req.EndLt,
