@@ -192,7 +192,7 @@ def run_suite(env, binary, migrate, worker, psql):
         assert sql("SELECT trace_mc_seqno_end FROM actions", role) == "12"
         statement = sql("SELECT statement FROM body_writes", role)
         if role == "hot":
-            assert statement.startswith("COPY message_contents_hot "), statement
+            assert statement.startswith("COPY message_contents_hot ") and "FORMAT binary" in statement, statement
             assert sql("SELECT count(*),count(DISTINCT hash) FROM message_contents_hot", role) == "4|2"
         else:
             assert "ORDER BY hash ON CONFLICT DO NOTHING" in statement, statement

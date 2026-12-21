@@ -2,7 +2,6 @@ package source
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"time"
@@ -203,8 +202,8 @@ func (s *transactionSession) Discover(parent context.Context, after domain.Curso
 	}
 	args := []any{int32(block)}
 	if !after.BlockComplete {
-		query += ` and (T.lt,T.hash)>($2,$3::text::tonhash)`
-		args = append(args, int64(after.LT), base64.StdEncoding.EncodeToString(after.Hash[:]))
+		query += ` and (T.lt,T.hash)>($2,$3::tonhash)`
+		args = append(args, int64(after.LT), after.Hash)
 	}
 	query += fmt.Sprintf(" order by T.lt,T.hash limit $%d", len(args)+1)
 	args = append(args, s.limit+1)
@@ -215,7 +214,7 @@ func (s *transactionSession) Discover(parent context.Context, after domain.Curso
 	defer rows.Close()
 	for rows.Next() {
 		var lt int64
-		var hash models.HashType
+		var hash [32]byte
 		var account models.AccountAddress
 		var opcode *int32
 		var kind string
@@ -226,12 +225,11 @@ func (s *transactionSession) Discover(parent context.Context, after domain.Curso
 		if kind == "ord" && incomingHash == nil {
 			return nil, fmt.Errorf("%w: missing incoming message", strict.ErrSourceNotReady)
 		}
-		raw, e := base64.StdEncoding.DecodeString(string(hash))
-		if e != nil || len(raw) != 32 || lt < 0 {
+		if lt < 0 {
 			return nil, fmt.Errorf("%w: invalid transaction position", strict.ErrSourceNotReady)
 		}
 		c := TransactionCandidate{Account: account, Position: domain.Cursor{Network: s.network, EventType: s.eventType, MCSeqno: int32(block), LT: uint64(lt)}}
-		copy(c.Position.Hash[:], raw)
+		c.Position.Hash = hash
 		if opcode != nil {
 			op := uint32(*opcode)
 			c.Opcode = &op

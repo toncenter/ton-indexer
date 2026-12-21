@@ -3,6 +3,7 @@
 #include <sstream>
 
 #include "convert-utils.h"
+#include "CopyBinaryRows.h"
 #include "postgresql_tools.h"
 #include "td/utils/misc.h"
 #include "vm/cells/CellBuilder.h"
@@ -31,6 +32,9 @@ std::string address_text(td::Slice wire) {
     td::Bits256 account;
     std::memcpy(account.data(), wire.data() + 4, 32);
     const block::StdAddress address(static_cast<int32_t>(tag), account);
+    CopyBinaryRows rows;
+    rows.write(address);
+    CHECK(rows.take().chunks->at(1).substr(6, 36) == wire.str());
     const auto text = pqxx::to_string(address);
     CHECK(text == convert::to_raw_address(address));
     return text;
@@ -64,9 +68,15 @@ int main(int argc, char** argv) {
       td::Bits256 hash;
       std::memcpy(hash.data(), wire.data(), 32);
       text = pqxx::to_string(hash);
+      CopyBinaryRows rows;
+      rows.write(hash);
+      CHECK(rows.take().chunks->at(1).substr(6, 32) == wire);
     } else {
       CHECK(type == "tonbytes");
       text = td::base64_encode(wire);
+      CopyBinaryRows rows;
+      rows.write(std::string_view(wire));
+      CHECK(rows.take().chunks->at(1).substr(6, wire.size()) == wire);
     }
     if (text != expected) {
       std::cerr << type << " expected " << expected << ", got " << text << '\n';

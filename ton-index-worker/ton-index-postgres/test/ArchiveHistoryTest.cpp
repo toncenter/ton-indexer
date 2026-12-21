@@ -5,6 +5,7 @@
 #include "convert-utils.h"
 #include "td/utils/base64.h"
 #include "vm/cells/CellBuilder.h"
+#include "vm/boc.h"
 
 namespace {
 const auto coins = td::dec_string_to_int256(std::string("1329227995784915872903807060280344575"));  // 2^120 - 1
@@ -27,7 +28,7 @@ schema::Message publication(int network, int id) {
   msg.created_lt = 51;
   msg.bounced = false;
   msg.body = body;
-  msg.body_boc = *convert::to_bytes(body).move_as_ok();
+  msg.body_boc = vm::std_boc_serialize(body, vm::BagOfCells::Mode::WithCRC32C).move_as_ok().as_slice().str();
   return msg;
 }
 

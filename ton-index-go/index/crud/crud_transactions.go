@@ -70,7 +70,7 @@ func (fc *fedConns) transactions(conn *pgxpool.Conn, settings models.RequestSett
 	slices.Sort(seqnos)
 	seqnos = slices.Compact(seqnos)
 	msgSQL := rowdata.TransactionMessages(fc.hotContents(conn)) +
-		` WHERE M.tx_hash = ANY($1::text[]::tonhash[]) AND M.mc_seqno = ANY($2::int[]) ORDER BY M.created_lt NULLS FIRST, M.msg_hash`
+		` WHERE M.tx_hash = ANY($1::tonhash[]) AND M.mc_seqno = ANY($2::int[]) ORDER BY M.created_lt NULLS FIRST, M.msg_hash`
 	msgs, err := rowdata.QueryMessages(ctx, conn, msgSQL, hashes, seqnos)
 	if err != nil {
 		return nil, err

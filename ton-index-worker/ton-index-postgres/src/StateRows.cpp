@@ -12,11 +12,17 @@
 namespace state {
 namespace {
 
-std::optional<std::string> boc(const td::Ref<vm::Cell>& cell) {
+std::optional<td::BufferSlice> serialize(const td::Ref<vm::Cell>& cell) {
   if (cell.is_null()) return std::nullopt;
   auto result = vm::std_boc_serialize(cell);
   if (result.is_error()) throw std::runtime_error(result.error().message().str());
-  return td::base64_encode(result.move_as_ok());
+  return result.move_as_ok();
+}
+
+std::optional<std::string> boc(const td::Ref<vm::Cell>& cell) {
+  auto bytes = serialize(cell);
+  if (!bytes) return std::nullopt;
+  return td::base64_encode(bytes->as_slice());
 }
 
 std::string without_nuls(std::string text) {
@@ -69,15 +75,15 @@ class StateTable : public PopulateTableStream {
 }  // namespace
 
 void AccountRows::add(const ContractCode& code) {
-  codes.write(std::make_tuple(code.hash, boc(code.code)));
-  if (code.methods) methods.write(std::make_tuple(code.hash, *code.methods));
+  codes.write(code.hash, serialize(code.code));
+  if (code.methods) methods.write(code.hash, *code.methods);
 }
 
 void AccountRows::add(const schema::AccountState& a, std::uint32_t seqno, std::int32_t max_depth) {
-  std::optional<std::string> data;
-  if (store_account_data(a, max_depth)) data = boc(a.data);
-  accounts.write(std::make_tuple(seqno, a.account, a.hash, a.balance.grams, currencies(a.balance.extra_currencies),
-      a.account_status, a.timestamp, a.last_trans_hash, a.last_trans_lt, a.frozen_hash, a.data_hash, a.code_hash, std::move(data)));
+  auto data = store_account_data(a, max_depth) ? serialize(a.data) : std::nullopt;
+  accounts.write(seqno, a.account, a.hash, a.balance.grams, CopyBinaryRows::Jsonb{currencies(a.balance.extra_currencies)},
+      a.account_status, std::uint64_t{a.timestamp}, a.last_trans_hash, a.last_trans_lt,
+      a.frozen_hash, a.data_hash, a.code_hash, data);
 }
 
 void append_accounts(PreparedCopyBatch& batch, std::vector<AccountRows> parts) {
@@ -93,14 +99,15 @@ void append_accounts(PreparedCopyBatch& batch, std::vector<AccountRows> parts) {
                      "latest_account_states.data_boc IS NOT NULL THEN latest_account_states.data_boc "
                      "ELSE EXCLUDED.data_boc END"}});
 
+  AccountRows rows;
   for (auto& part : parts) {
-    codes.append_prepared(std::move(part.codes));
-    methods.append_prepared(std::move(part.methods));
-    accounts.append_prepared(std::move(part.accounts));
+    rows.codes.append(std::move(part.codes));
+    rows.methods.append(std::move(part.methods));
+    rows.accounts.append(std::move(part.accounts));
   }
-  codes.finish();
-  methods.finish();
-  accounts.finish();
+  codes.finish_prepared(rows.codes.take());
+  methods.finish_prepared(rows.methods.take());
+  accounts.finish_prepared(rows.accounts.take());
 }
 
 namespace {
@@ -217,7 +224,7 @@ void prepare_vesting(PreparedCopyBatch& batch, const std::vector<InterfaceRow>& 
     DELETE FROM vesting_whitelist w USING pg_temp.stage_vesting_contracts s, vesting_contracts v
     WHERE w.vesting_contract_address = s.address AND v.address = s.address AND v.source_mc_seqno = s.source_mc_seqno
   )SQL", {}});
-  auto rows = whitelist.take();
+  auto rows = whitelist.take().chunks;
   if (!rows) return;
   if (!batch.session_staging) {
     batch.commands.push_back({"CREATE TEMP TABLE IF NOT EXISTS stage_vesting_whitelist ON COMMIT DELETE ROWS "

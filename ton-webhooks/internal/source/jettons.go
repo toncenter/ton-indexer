@@ -211,7 +211,7 @@ func (s *jettonSession) Discover(parent context.Context, after domain.Cursor) (*
  left join transactions S on S.mc_block_seqno=O.mc_seqno and S.lt=O.tx_lt and S.hash=O.tx_hash
  left join messages SI on SI.mc_seqno=S.mc_block_seqno and SI.tx_lt=S.lt and SI.tx_hash=S.hash and SI.direction='in'
  left join jetton_transfers J on J.mc_seqno=S.mc_block_seqno and J.tx_lt=S.lt and J.tx_hash=S.hash
- where R.mc_block_seqno=$1 and R.hash=any($2::text[]::tonhash[]) order by R.lt,R.hash`, scan.candidates[0].Position.MCSeqno, hashes)
+ where R.mc_block_seqno=$1 and R.hash=any($2::tonhash[]) order by R.lt,R.hash`, scan.candidates[0].Position.MCSeqno, hashes)
 	if err != nil {
 		return nil, err
 	}

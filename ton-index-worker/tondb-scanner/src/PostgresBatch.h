@@ -14,6 +14,10 @@
 // Immutable after preparation. A retry only copies shared pointers to COPY data.
 struct PreparedCopyBatch {
   using Chunks = std::vector<std::string>;
+  struct Data {
+    std::shared_ptr<const Chunks> chunks;
+    bool binary = false;
+  };
   struct Command {
     std::string sql;
     std::shared_ptr<const Chunks> chunks;
@@ -24,10 +28,11 @@ struct PreparedCopyBatch {
   // SQL fragments come from static writer code.
   // Values always travel as COPY data, including those used for upserts.
   void append(const std::string& table, const std::string& columns, const std::string& conflict,
-              std::shared_ptr<const Chunks> chunks, const std::string& order_by = {}) {
-    if (!chunks) return;
+              Data data, const std::string& order_by = {}) {
+    if (!data.chunks) return;
+    const char* source = data.binary ? " FROM STDIN (FORMAT binary)" : " FROM STDIN";
     if (conflict.empty()) {
-      commands.push_back({"COPY " + table + " (" + columns + ") FROM STDIN", std::move(chunks)});
+      commands.push_back({"COPY " + table + " (" + columns + ")" + source, std::move(data.chunks)});
       return;
     }
 
@@ -42,7 +47,7 @@ struct PreparedCopyBatch {
     // Session staging tables can contain extra columns, e.g. generated pagination IDs.
     auto projection = session_staging ? columns : "*";
     auto fields = session_staging ? " (" + columns + ")" : "";
-    commands.push_back({"COPY pg_temp." + stage + fields + " FROM STDIN", std::move(chunks)});
+    commands.push_back({"COPY pg_temp." + stage + fields + source, std::move(data.chunks)});
     auto select = "SELECT " + projection + " FROM pg_temp." + stage + " WHERE true";
     if (!order_by.empty()) select += " ORDER BY " + order_by;
     commands.push_back({"INSERT INTO " + table + " (" + columns + ") " + select + conflict, {}});
@@ -80,17 +85,7 @@ class CopyTextRows {
     out.back() = '\n';
   }
 
-  // Join CPU-prepared COPY buffers without reformatting or copying payloads.
-  void append(CopyTextRows part) {
-    if (!part.chunks_) return;
-    if (!chunks_) {
-      chunks_ = std::move(part.chunks_);
-      return;
-    }
-    for (auto& chunk : *part.chunks_) chunks_->push_back(std::move(chunk));
-  }
-
-  std::shared_ptr<const PreparedCopyBatch::Chunks> take() { return std::move(chunks_); }
+  PreparedCopyBatch::Data take() { return {std::move(chunks_)}; }
 
  private:
   std::shared_ptr<PreparedCopyBatch::Chunks> chunks_;

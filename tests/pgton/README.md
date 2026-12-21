@@ -33,7 +33,10 @@ for staged message bodies. A separate input has only one hash prefix.
 [Shared vectors](../../ton-index-go/index/models/testdata/pgton.txt) contain the
 type, input, canonical output and binary payload in hex, separated by `|`. A dash
 in the output marks invalid input. The SQL and Go tests cover input validation.
-The C++ `pgton_writer` test checks the canonical output of typed values.
+The C++ `pgton_writer` test checks the canonical output and binary fields of
+the worker's typed values. With the Go version from `ton-index-go/go.mod`,
+`PGTON_TEST_GO=1 tests/pgton/run.sh` also tests pgx scalar and array parameters
+and results against the same server. CI enables this option.
 
 ## Synthetic measurements
 
@@ -107,3 +110,27 @@ paths for DISTINCT, GROUP BY and merge join. Version 0.1 lacks merge-join
 support. The staging test shuffles the 270,698 message bodies deterministically
 and times the ordered SELECT before the insert. Each timing is the median of
 four runs following a warmup, with 128 MiB each for work and maintenance memory.
+
+## Binary clients
+
+Use a new, disposable PostgreSQL 18 database with pgton installed on the
+server and the trusted snapshot exported above. Set libpq connection
+parameters in the environment. The replay creates the extension and tables.
+
+```bash
+export PGDATABASE=pgton_clients
+createdb "$PGDATABASE"
+python3 tests/pgton/storage.py "$out/sample" --replay "$out/clients"
+python3 tests/pgton/client_copy.py "$out/copy.json"
+(cd ton-index-go && PGTON_MAINNET_DSN="dbname=$PGDATABASE" \
+  go test -count=1 -v ./index/rowdata -run '^TestPgtonMainnet$')
+```
+
+`client_copy.py` prepares both formats before timing 64 KiB writes into
+temporary tables and verifies the binary results in primary-key order.
+It times the COPY step alone, excluding upserts and commit. To measure
+the worker including preparation and commit use the [fixed live interval](../pg-state/README.md#live-latency-on-a-fixed-mc-range).
+
+The Go test alternates formats after a warmup (round zero). For `bodies`
+and `accounts`, 0 and 1 select text and binary results respectively. Timings
+include pgx scans into the HTTP model types. Sizes count field payloads only.

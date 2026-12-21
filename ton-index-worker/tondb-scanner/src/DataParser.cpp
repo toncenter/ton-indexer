@@ -1,4 +1,5 @@
 #include "DataParser.h"
+#include "vm/boc.h"
 #include "td/utils/common.h"
 #include "crypto/common/refcnt.hpp"
 #include "crypto/block/block.h"
@@ -344,11 +345,8 @@ td::Result<schema::Message> ParseQuery::parse_message(td::Ref<vm::Cell> msg_cell
   }
   msg.body = vm::CellBuilder().append_cellslice(*body).finalize();
 
-  TRY_RESULT(body_boc, convert::to_bytes(msg.body));
-  if (!body_boc) {
-    return td::Status::Error("Failed to convert message body to bytes");
-  }
-  msg.body_boc = body_boc.value();
+  TRY_RESULT(body_boc, vm::std_boc_serialize(msg.body, vm::BagOfCells::Mode::WithCRC32C));
+  msg.body_boc = body_boc.as_slice().str();
 
   if (body->prefetch_long(32) != vm::CellSlice::fetch_long_eof) {
     msg.opcode = body->prefetch_long(32);
@@ -364,11 +362,8 @@ td::Result<schema::Message> ParseQuery::parse_message(td::Ref<vm::Cell> msg_cell
     } else {
       msg.init_state = init_state_cs.fetch_ref();
     }
-    TRY_RESULT(init_state_boc, convert::to_bytes(msg.init_state));
-    if (!init_state_boc) {
-      return td::Status::Error("Failed to convert message init state to bytes");
-    }
-    msg.init_state_boc = init_state_boc.value();
+    TRY_RESULT(init_state_boc, vm::std_boc_serialize(msg.init_state, vm::BagOfCells::Mode::WithCRC32C));
+    msg.init_state_boc = init_state_boc.as_slice().str();
   }
       
   auto tag = block::gen::CommonMsgInfo().get_tag(*message.info);

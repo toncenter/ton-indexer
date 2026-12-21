@@ -76,6 +76,13 @@ ParsedBlockPtr fixture(unsigned seqno) {
     a.account_status = removed ? "nonexist" : "active";
     a.hash = hash(seqno + id);
     a.balance.grams = td::make_refint(seqno);
+    if (id == '1') {
+      a.balance.grams = td::dec_string_to_int256(std::string("1329227995784915872903807060280344575"));
+      a.balance.extra_currencies[42] = td::make_refint(10000);
+      a.timestamp = UINT32_MAX;
+    } else if (id == '2') {
+      a.balance.grams = td::make_refint(0);
+    }
     a.last_trans_lt = seqno * 10;
     a.last_trans_hash = hash(seqno);
     if (!removed) {

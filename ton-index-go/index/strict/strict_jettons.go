@@ -28,8 +28,8 @@ func StrictJettonTransfers(ctx context.Context, db SQLQueryer, keys []Transactio
 			return nil, fmt.Errorf("invalid jetton transaction key")
 		}
 		i := len(args) + 1
-		clauses = append(clauses, fmt.Sprintf("(T.mc_seqno=$%d and T.tx_lt=$%d and T.tx_hash=$%d::text::tonhash)", i, i+1, i+2))
-		args = append(args, k.MCSeqno, k.LT, string(k.Hash))
+		clauses = append(clauses, fmt.Sprintf("(T.mc_seqno=$%d and T.tx_lt=$%d and T.tx_hash=$%d::tonhash)", i, i+1, i+2))
+		args = append(args, k.MCSeqno, k.LT, k.Hash)
 	}
 	columns := rowdata.JettonTransfersColumns
 	rows, err := db.Query(ctx, "select "+columns+" from jetton_transfers T where "+strings.Join(clauses, " or "), args...)
@@ -68,11 +68,7 @@ func StrictJettonOwnership(ctx context.Context, db SQLQueryer, addresses []model
 	if len(addresses) > 2000 {
 		return nil, fmt.Errorf("strict wallet page exceeds 2000 rows")
 	}
-	ids := make([]string, len(addresses))
-	for i, a := range addresses {
-		ids[i] = string(a)
-	}
-	rows, err := db.Query(ctx, `select address,coalesce(owner::text,''),coalesce(jetton::text,'') from jetton_wallets where address=any($1::text[]::tonaddr[]) and not destroyed`, ids)
+	rows, err := db.Query(ctx, `select address,coalesce(owner::text,''),coalesce(jetton::text,'') from jetton_wallets where address=any($1::tonaddr[]) and not destroyed`, addresses)
 	if err != nil {
 		return nil, err
 	}

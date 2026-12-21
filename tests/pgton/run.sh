@@ -32,6 +32,10 @@ for i in {1..60}; do
     if docker exec "$server" sh -c 'test "$(cat /proc/1/comm)" = postgres &&
         pg_isready -q -h /socket -U postgres'; then
         python3 tests/pgton/contract.py "$work/socket" "$image" "$@"
+        if [[ ${PGTON_TEST_GO:-0} == 1 ]]; then
+            (cd ton-index-go && PGTON_TEST_DSN="host=$work/socket port=5432 dbname=postgres user=postgres" \
+                go test -count=1 ./index/rowdata)
+        fi
         exit 0
     fi
     sleep 1

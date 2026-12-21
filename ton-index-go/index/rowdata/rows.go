@@ -58,7 +58,7 @@ func RegisterTONTypes(ctx context.Context, conn *pgx.Conn) error {
 		if err := rows.Scan(&name, &oid, &arrayOID); err != nil {
 			return err
 		}
-		elem := &pgtype.Type{Name: name, OID: oid, Codec: &pgtype.TextFormatOnlyCodec{Codec: pgtype.TextCodec{}}}
+		elem := &pgtype.Type{Name: name, OID: oid, Codec: tonCodec(name)}
 		conn.TypeMap().RegisterType(elem)
 		conn.TypeMap().RegisterType(&pgtype.Type{Name: "_" + name, OID: arrayOID, Codec: &pgtype.ArrayCodec{ElementType: elem}})
 		count++

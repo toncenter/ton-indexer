@@ -103,15 +103,15 @@ void map_message(Message *m, const schema::Message &s, const std::string &owner_
                                : std::nullopt;
   m->bounce = s.bounce;
   m->bounced = s.bounced.value_or(false);
-  // Reuse the already-serialized body_boc; no cell re-serialization.
+  // The parser retains raw BOC bytes. The classifier expects Base64.
   MsgContent c;
   c.hash = s.body.not_null() ? b256(s.body->get_hash().bits()) : std::string{};
-  c.body = s.body_boc;
-  m->content = c;
+  c.body = td::base64_encode(s.body_boc);
+  m->content = std::move(c);
   if (s.init_state_boc && s.init_state.not_null()) {
     MsgContent init;
     init.hash = b256(s.init_state->get_hash().bits());
-    init.body = *s.init_state_boc;
+    init.body = td::base64_encode(*s.init_state_boc);
     m->init_state = std::move(init);
   }
 }

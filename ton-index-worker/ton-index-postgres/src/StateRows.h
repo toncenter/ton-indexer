@@ -1,7 +1,7 @@
 #pragma once
 
 #include "IndexData.h"
-#include "PostgresBatch.h"
+#include "CopyBinaryRows.h"
 #include <variant>
 
 namespace state {
@@ -28,7 +28,7 @@ using Value = std::variant<ContractCode, schema::AccountState,
                            schema::DedustPoolData>;
 
 struct AccountRows {
-  CopyTextRows codes, methods, accounts;
+  CopyBinaryRows codes, methods, accounts;
   void add(const ContractCode& code);
   void add(const schema::AccountState& account, std::uint32_t seqno, std::int32_t max_depth);
 };

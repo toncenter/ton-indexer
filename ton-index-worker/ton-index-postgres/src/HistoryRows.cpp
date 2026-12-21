@@ -1,5 +1,6 @@
 #include "HistoryRows.h"
 
+#include "CopyBinaryRows.h"
 #include "CreatePqKeys.h"
 #include "DataParser.h"
 #include "GramstatPostgres.h"
@@ -751,10 +752,10 @@ void insert_messages(PostgresTableTarget txn, const std::vector<InsertTaskStruct
   }
   stream.finish();
   if (auto* batch = txn.batch(); batch && !contents.empty()) {
-    CopyTextRows bodies;
+    CopyBinaryRows bodies;
     for (const auto& [key, boc] : contents) {
-      if (by_block) bodies.write(std::tie(key.first, key.second, boc));
-      else bodies.write(std::tie(key.second, boc));
+      if (by_block) bodies.write(key.first, key.second, boc);
+      else bodies.write(key.second, boc);
     }
     if (by_block) {
       batch->append("message_contents_hot", "mc_seqno, hash, body", with_copy ? "" : " ON CONFLICT DO NOTHING",

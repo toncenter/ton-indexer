@@ -689,7 +689,7 @@ void test_out_messages_no_body_hash() {
   schema::Message sout;
   sout.hash.as_slice().fill(0xAB);
   sout.body = vm::CellBuilder().store_long(0x12345678, 32).finalize();
-  sout.body_boc = td::base64_encode(vm::std_boc_serialize(sout.body).move_as_ok().as_slice());
+  sout.body_boc = vm::std_boc_serialize(sout.body).move_as_ok().as_slice().str();
   stx.out_msgs.push_back(sout);
   auto loaded = schema_to_trace("schema-body-hash", {stx});
   check("schema/out_messages/load_ok", loaded.is_ok());
@@ -1345,7 +1345,7 @@ void test_create_pq_keys_validation() {
     pub.created_lt = 1001;
     pub.body = body;
     if (body.not_null()) {
-      pub.body_boc = td::base64_encode(vm::std_boc_serialize(body).move_as_ok());
+      pub.body_boc = vm::std_boc_serialize(body).move_as_ok().as_slice().str();
     }
     send.out_msgs.push_back(pub);
 

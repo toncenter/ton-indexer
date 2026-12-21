@@ -6,6 +6,7 @@ on:
       - 'ton-index-worker/pgton/**'
       - 'ton-index-worker/cmake/**'
       - 'tests/pgton/**'
+      - 'ton-index-go/index/rowdata/**'
       - 'ton-index-go/index/models/testdata/pgton.txt'
       - 'Dockerfile'
       - '.github/workflows/pgton.yml'
@@ -15,6 +16,7 @@ on:
       - 'ton-index-worker/pgton/**'
       - 'ton-index-worker/cmake/**'
       - 'tests/pgton/**'
+      - 'ton-index-go/index/rowdata/**'
       - 'ton-index-go/index/models/testdata/pgton.txt'
       - 'Dockerfile'
       - '.github/workflows/pgton.yml'
@@ -28,8 +30,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: ton-index-go/go.mod
+          cache-dependency-path: ton-index-go/go.sum
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: python -m pip install 'psycopg[binary]>=3.2,<4'
-      - run: tests/pgton/run.sh
+      - run: PGTON_TEST_GO=1 tests/pgton/run.sh

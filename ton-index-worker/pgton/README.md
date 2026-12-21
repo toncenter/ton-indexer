@@ -89,10 +89,22 @@ unused bits. In particular, `ext$5:A8` has payload `80 02 00 05 A8`.
 ## SQL clients
 
 Bind native parameters or cast the parameter to the column type, e.g.
-`account = ANY($1::tonaddr[])` and `hash = $1::tonhash`. A driver that encodes
-strings first can use `$1::text[]::tonhash[]`. Mixed operator families with
+`account = ANY($1::tonaddr[])` and `hash = $1::tonhash`. Mixed operator families with
 `text` and `varchar` are unsupported. Clients must preserve byte ordering
 when merging results or resuming a cursor. HTTP formats remain unchanged.
+
+The worker prepares binary COPY for `message_contents_hot`, `message_contents`,
+`latest_account_states`, `account_codes` and `contract_methods`. The scanner
+uses the same state encoder. Column order and binary widths must agree with
+the corresponding schema. An account timestamp is a PostgreSQL bigint,
+and its MC seqno is an integer. Message BOCs include CRC32C. The classifier
+receives the Base64 encoding of those bytes.
+
+Go clients call `rowdata.RegisterTONTypes` on each source connection. The
+connection's type map supplies the scalar and array OIDs. Binary results scan
+into canonical model strings, a `[32]byte` hash or a raw `[]byte` body.
+The raw body scan requires binary results. Use `models.BytesType` for HTTP
+and other callers that need Base64 in either protocol format.
 
 ## Build extension
 

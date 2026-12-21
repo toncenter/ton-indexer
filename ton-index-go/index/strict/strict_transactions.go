@@ -46,9 +46,9 @@ func StrictTransactions(ctx context.Context, db SQLQueryer, keys []TransactionKe
 			return nil, errors.New("invalid transaction key")
 		}
 		i := len(args) + 1
-		txClauses = append(txClauses, fmt.Sprintf("(T.mc_block_seqno=$%d and T.lt=$%d and T.hash=$%d::text::tonhash)", i, i+1, i+2))
-		msgClauses = append(msgClauses, fmt.Sprintf("(M.mc_seqno=$%d and M.tx_lt=$%d and M.tx_hash=$%d::text::tonhash)", i, i+1, i+2))
-		args = append(args, key.MCSeqno, key.LT, string(key.Hash))
+		txClauses = append(txClauses, fmt.Sprintf("(T.mc_block_seqno=$%d and T.lt=$%d and T.hash=$%d::tonhash)", i, i+1, i+2))
+		msgClauses = append(msgClauses, fmt.Sprintf("(M.mc_seqno=$%d and M.tx_lt=$%d and M.tx_hash=$%d::tonhash)", i, i+1, i+2))
+		args = append(args, key.MCSeqno, key.LT, key.Hash)
 	}
 	txQuery := "select " + rowdata.TransactionsColumns + " from transactions T where (" + strings.Join(txClauses, " or ") +
 		") and T.mc_block_seqno <= " + rowdata.FinalizedMC + " order by T.mc_block_seqno,T.lt,T.hash"
