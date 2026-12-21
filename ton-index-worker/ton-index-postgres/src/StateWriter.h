@@ -17,7 +17,7 @@ struct Head {
 struct WriterOptions {
   std::string dsn;
   std::size_t buffer_blocks = 256;
-  std::size_t max_blocks = 64;
+  std::size_t max_blocks = 256;
   std::size_t max_changes = 100000;
   std::size_t parallelism = 4;
   std::size_t chunk_size = 128;

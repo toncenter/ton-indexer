@@ -90,6 +90,9 @@ def exercise(binary, migrate, env, psql, prefix, pgton, role):
     print("state rows, code, methods, ownership, DNS, deletion/recreation and empty MC passed")
 
     reset()
+    run("full")
+    assert sql("SELECT mc FROM commits ORDER BY mc") == "356\n357"
+    reset()
     run("limits")
     assert sql("SELECT mc FROM commits ORDER BY mc") == "101\n102"
     reset()

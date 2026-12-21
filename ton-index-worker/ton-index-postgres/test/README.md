@@ -77,7 +77,8 @@ full buffer and sends more blocks during a write. It compares final rows
 across batch schedules, including deletions, interface changes, marketplace
 links, DNS authors and empty blocks. A lazy tree with a shared subtree checks
 that parallel prefetch preserves the exact BOC bytes in PostgreSQL. The test
-also checks the data depth limit, a failed cell read, rollback, retry, an
+fills a 256-block range and checks that a one-block tail commits immediately.
+It also checks the data depth limit, a failed cell read, rollback, retry, an
 epoch change during COPY and a lost COMMIT reply. History stays empty.
 
 To repeat the database scenarios with pgton, provide libpq credentials and a

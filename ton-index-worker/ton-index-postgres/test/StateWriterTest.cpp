@@ -262,6 +262,11 @@ class Test final : public Actor {
           std::cout << td::base64_encode(vm::std_boc_serialize(large_data()).move_as_ok()) << std::endl;
         }
       }
+    } else if (mode_ == "full") {
+      for (unsigned i = 357; i >= 101; --i) {
+        CHECK(co_await ask(writer, &StateWriter::push, i, fixture(i)));
+      }
+      co_await ask(writer, &StateWriter::wait_until_committed, 357u);
     } else if (mode_ == "limits") {
       CHECK(co_await ask(writer, &StateWriter::push, 102u, fixture(102)));
       CHECK(!(co_await ask(writer, &StateWriter::push, 103u, fixture(103))));
