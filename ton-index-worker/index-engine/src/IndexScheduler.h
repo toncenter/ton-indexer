@@ -51,6 +51,7 @@ private:
   std::optional<mch::ReplayRun> run_;
   std::shared_ptr<const mch::MchEnginePrep> prep_;
   std::vector<td::actor::ActorOwn<mch::ClassifyWorker>> classify_workers_;
+  std::set<std::pair<std::uint32_t, td::Bits256>> manual_targets_;
   td::Promise<mch::RunReport> run_done_;
   mch::RunReport run_report_;
   std::map<std::uint32_t, mch::BlockClassification> block_results_;
@@ -130,13 +131,18 @@ public:
       std::optional<mch::ReplayRun> run = std::nullopt, std::shared_ptr<const mch::MchEnginePrep> prep = nullptr,
       td::Promise<mch::RunReport> run_done = {})
     : db_scanner_(db_scanner), insert_manager_(insert_manager), parse_manager_(parse_manager),
-      run_(std::move(run)), prep_(std::move(prep)), run_done_(std::move(run_done)), working_dir_(std::move(working_dir)),
+      run_(std::move(run)), prep_(std::move(prep)),
+      run_done_(std::move(run_done)), working_dir_(std::move(working_dir)),
       from_seqno_(from_seqno), to_seqno_(to_seqno), force_index_(force_index), collect_gramstat_(collect_gramstat),
       max_active_tasks_(max_active_tasks), prewarm_count_(prewarm_count), max_queue_(std::move(max_queue)),
       stats_timeout_(stats_timeout), watcher_(watcher), db_event_fifo_path_(std::move(db_event_fifo_path)) {
         CHECK((!run_ || run_->mode != mch::RunMode::task || !is_bounded_archive_range()) &&
               "Task mode and bounded archive mode are mutually exclusive");
         CHECK(static_cast<bool>(run_) == static_cast<bool>(prep_));
+        if (run_ && run_->selected_only) {
+          CHECK(run_->mode == mch::RunMode::task);
+          for (const auto &t : run_->expected) manual_targets_.emplace(t.mc_seqno_end, t.trace_id);
+        }
         if (run_) {
           CHECK(run_->policy.workers > 0);
           if (run_->mode == mch::RunMode::task) {

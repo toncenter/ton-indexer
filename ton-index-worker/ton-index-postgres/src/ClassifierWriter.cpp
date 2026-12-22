@@ -1,4 +1,5 @@
 #include "ClassifierWriter.h"
+#include "PartitionManagerPostgres.h"
 
 #include "ActionJson.h"
 #include "ClassifierFailure.h"
@@ -6,6 +7,8 @@
 
 #include <algorithm>
 #include <optional>
+#include <random>
+#include <thread>
 #include <set>
 #include <stdexcept>
 #include <string_view>
@@ -15,7 +18,6 @@ namespace mch {
 namespace {
 
 constexpr std::int64_t kClassifyLockBase = 0x4d43480000000000;
-constexpr auto kLockBlocks = "SELECT pg_advisory_xact_lock(k) FROM unnest($1::int8[]) AS k";
 constexpr auto kTryLockBlocks =
     "SELECT k FROM unnest($1::int8[]) AS k WHERE NOT pg_try_advisory_xact_lock(k)";
 constexpr auto kHasMarker = "SELECT 1 FROM _blocks_classified WHERE mc_seqno = $1";
@@ -35,9 +37,6 @@ constexpr auto kInsertMarker =
     "INSERT INTO _blocks_classified(mc_seqno) VALUES ($1) ON CONFLICT DO NOTHING";
 constexpr auto kInsertMarkersBulk =
     "INSERT INTO _blocks_classified(mc_seqno) SELECT unnest($1::int4[]) ON CONFLICT DO NOTHING";
-constexpr auto kDeleteActions = "DELETE FROM actions WHERE trace_id = $1 AND trace_mc_seqno_end = $2";
-constexpr auto kDeleteAccounts = "DELETE FROM action_accounts WHERE trace_id = $1 AND trace_mc_seqno_end = $2";
-constexpr auto kDeleteTasks = "DELETE FROM _classifier_tasks WHERE id = ANY($1)";
 constexpr auto kInsertIssue =
     "INSERT INTO _classifier_block_issues(mc_seqno, reason) SELECT $1::integer, $2::varchar "
     "WHERE NOT EXISTS (SELECT 1 FROM _classifier_block_issues WHERE mc_seqno = $1 AND reason = $2) "
@@ -64,7 +63,6 @@ constexpr auto kSelectPendingBlocks =
     "WHERE mc_seqno = ANY($1::int4[]) AND reason = 'live_write_pending'";
 constexpr auto kDeletePendingBlocks =
     "DELETE FROM _classifier_block_issues WHERE mc_seqno = ANY($1::int4[]) AND reason = 'live_write_pending'";
-constexpr auto kDeleteIssues = "DELETE FROM _classifier_block_issues WHERE mc_seqno = $1";
 
 bool recoverable_skip(TraceOutcome outcome) {
   return outcome == TraceOutcome::skipped_evicted || outcome == TraceOutcome::skipped_incomplete ||
@@ -380,14 +378,34 @@ void classify_live_write_impl(pqxx::dbtransaction &txn, std::uint32_t mc_seqno,
 
 }  // namespace
 
-void classify_lock_blocks(pqxx::dbtransaction &txn, const std::vector<std::uint32_t> &seqnos) {
-  if (seqnos.empty()) return;
+std::unique_ptr<pqxx::work> begin_reclassification(pqxx::connection &db, const std::vector<std::uint32_t> &seqnos,
+                                                  bool archive) {
+  using namespace std::chrono_literals;
+  using Scope = ReclassificationDeferred::Scope;
   std::vector<std::int64_t> keys;
-  keys.reserve(seqnos.size());
-  for (const auto seqno : seqnos) keys.push_back(kClassifyLockBase + seqno);
+  for (auto k : seqnos) keys.push_back(kClassifyLockBase + k);
   std::sort(keys.begin(), keys.end());
   keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
-  txn.exec(kLockBlocks, pqxx::params{keys});
+  const auto deadline = std::chrono::steady_clock::now() + 2s;
+  for (;;) {
+    auto txn = std::make_unique<pqxx::work>(db);
+    if (!archive && has_fresh_pending_blocks(*txn, seqnos))
+      throw ReclassificationDeferred("live_write_pending", Scope::block);
+    const bool partitions = PartitionManagerPostgres::try_lock_classification_partitions(*txn);
+    if (partitions && txn->exec(kTryLockBlocks, pqxx::params{keys}).empty()) return txn;
+    // Split a mixed batch immediately. A busy block must not stall unrelated ones.
+    if (partitions && keys.size() > 1) throw ReclassificationDeferred("block_busy", Scope::block);
+
+    // Never sleep with a shared partition lock while the live writer needs exclusive access.
+    txn->abort();
+    static thread_local std::minstd_rand rng{std::random_device{}()};
+    const auto pause = std::chrono::milliseconds(std::uniform_int_distribution<int>(50, 100)(rng));
+    if (std::chrono::steady_clock::now() + pause > deadline) {
+      if (!partitions) throw ReclassificationDeferred("partitions_busy", Scope::batch);
+      throw ReclassificationDeferred("block_busy", Scope::block);
+    }
+    std::this_thread::sleep_for(pause);
+  }
 }
 
 void record_block_issue(pqxx::dbtransaction &txn, std::uint32_t mc_seqno, const std::string &reason) {
@@ -559,28 +577,6 @@ void classify_live_batch(pqxx::dbtransaction &txn, const std::vector<LiveBlockWr
   if (!resolved_seqnos.empty()) {
     txn.exec(kDeletePendingBlocks, pqxx::params{resolved_seqnos});
   }
-}
-
-TaskWriteResult classify_task_replace(pqxx::dbtransaction &txn, const TaskWrite &w, ClassifierWriterStats &st) {
-  classify_lock_blocks(txn, {w.mc_seqno});
-  if (!w.whole_seqno && txn.exec(kHasMarker, pqxx::params{w.mc_seqno}).empty()) {
-    return TaskWriteResult::ineligible;
-  }
-  if (!outcomes_allow_replacement(*w.bc)) return TaskWriteResult::ineligible;
-  for (const auto &trace : w.bc->traces) {
-    const auto ctx = row_context(trace.trace);
-    txn.exec(kDeleteActions, pqxx::params{ctx.trace_id, w.mc_seqno});
-    txn.exec(kDeleteAccounts, pqxx::params{ctx.trace_id, w.mc_seqno});
-    if (!insert_trace(txn, trace, st)) {
-      throw std::runtime_error("rescue rejected for trace " + ctx.trace_id);
-    }
-  }
-  if (w.whole_seqno) {
-    txn.exec(kDeleteIssues, pqxx::params{w.mc_seqno});
-    st.blocks_written += txn.exec(kInsertMarker, pqxx::params{w.mc_seqno}).affected_rows();
-  }
-  txn.exec(kDeleteTasks, pqxx::params{w.task_ids});
-  return TaskWriteResult::done;
 }
 
 }  // namespace mch

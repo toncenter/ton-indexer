@@ -7,7 +7,18 @@
 // class methods
 void BlockInterfaceProcessor::start_up() {
   timer_.resume();
-  const auto account_states_to_detect = account_history::final_states(*block_);
+  auto account_states_to_detect = account_history::final_states(*block_);
+  if (trace_ids_) {
+    // Match merge_trace_interface_memo, which reads the final interface for
+    // tx.account. Preserve all shard roots and parent lookups for dependencies.
+    std::unordered_set<block::StdAddress> accounts;
+    for (const auto& shard : block_->blocks_) {
+      for (const auto& tx : shard.transactions) {
+        if (trace_ids_->contains(tx.trace_id)) accounts.insert(tx.account);
+      }
+    }
+    std::erase_if(account_states_to_detect, [&](const auto& entry) { return !accounts.contains(entry.first); });
+  }
 
   std::vector<td::Ref<vm::Cell>> shard_states;
   for (const auto &shard_state : block_->mc_block_.shard_blocks_) {

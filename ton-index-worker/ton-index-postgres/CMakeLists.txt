@@ -1,14 +1,23 @@
 cmake_minimum_required(VERSION 3.16)
 
+# Use the same PostgreSQL implementation with the node and the test archive.
+add_library(reclassify-core OBJECT
+    src/ClassifierWriter.cpp
+    src/PartitionManagerPostgres.cpp
+    src/ReclassifyInput.cpp
+    src/ReclassifyPostgres.cpp
+    src/ClassificationTaskRunner.cpp
+    src/ReclassifyWriter.cpp
+)
+target_compile_features(reclassify-core PUBLIC cxx_std_20)
+target_link_libraries(reclassify-core PUBLIC index-engine-core pqxx)
+
 add_executable(ton-index-postgres
     src/main.cpp
     src/FailoverWatchdog.cpp
     src/InsertManagerPostgres.cpp
-    src/ClassifierWriter.cpp
-    src/ClassificationTaskRunner.cpp
     src/KvrocksClient.cpp
     src/KvrocksProgress.cpp
-    src/PartitionManagerPostgres.cpp
     src/GramstatPostgres.cpp
     src/TokenStatesPostgres.cpp
     src/ValidatorRoundResultsPostgres.cpp
@@ -20,7 +29,7 @@ target_include_directories(ton-index-postgres
 target_compile_features(ton-index-postgres PRIVATE cxx_std_20)
 target_link_libraries(
     ton-index-postgres
-    index-engine-core
+    reclassify-core
     tondb-scanner
     ton-kvrocks-state
     ton-observability
@@ -71,4 +80,14 @@ if (Python3_Interpreter_FOUND AND GRAMSTAT_INITDB AND GRAMSTAT_PG_CTL)
         $<TARGET_FILE:test-gramstat-postgres> ${GRAMSTAT_INITDB} ${GRAMSTAT_PG_CTL}
         $<TARGET_FILE:ton-index-postgres-migrate>)
     set_tests_properties(gramstat_postgres PROPERTIES SKIP_RETURN_CODE 77)
+
+    add_executable(test-reclassify test/ReclassifyTest.cpp)
+    target_include_directories(test-reclassify PRIVATE src)
+    target_link_libraries(test-reclassify PRIVATE reclassify-core)
+    add_dependencies(test-reclassify ton-index-postgres-migrate ton-index-postgres)
+    add_test(NAME reclassify_postgres COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test/reclassify_pg.py
+        $<TARGET_FILE:test-reclassify> $<TARGET_FILE:ton-index-postgres> ${GRAMSTAT_INITDB} ${GRAMSTAT_PG_CTL}
+        $<TARGET_FILE:ton-index-postgres-migrate>)
+    set_tests_properties(reclassify_postgres PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 150)
 endif()

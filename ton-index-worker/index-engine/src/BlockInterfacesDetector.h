@@ -1,5 +1,7 @@
 #include <td/actor/actor.h>
 #include <block/block.h>
+#include <optional>
+#include <set>
 #include <unordered_set>
 #include "IndexData.h"
 #include "parse_contract_methods.h"
@@ -28,12 +30,15 @@ private:
     td::Timer timer_{true};
     std::shared_ptr<ParentAccountCache> parents_;
     std::shared_ptr<const ParentAccountView> parent_view_;
+    // nullopt is the normal all-accounts path. An empty selection means none.
+    std::optional<std::set<td::Bits256>> trace_ids_;
 public:
     BlockInterfaceProcessor(ParsedBlockPtr block, td::Promise<ParsedBlockPtr> promise,
                             std::shared_ptr<ParentAccountCache> parents = {},
-                            std::shared_ptr<const ParentAccountView> parent_view = {}) :
+                            std::shared_ptr<const ParentAccountView> parent_view = {},
+                            std::optional<std::set<td::Bits256>> trace_ids = std::nullopt) :
         block_(std::move(block)), promise_(std::move(promise)),
-        parents_(std::move(parents)), parent_view_(std::move(parent_view)) {}
+        parents_(std::move(parents)), parent_view_(std::move(parent_view)), trace_ids_(std::move(trace_ids)) {}
 
     void start_up() override;
     void process_address_interfaces(block::StdAddress address, std::vector<typename FullDetector::DetectedInterface> interfaces,

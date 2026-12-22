@@ -709,8 +709,17 @@ void IndexScheduler::detect_interfaces(std::uint32_t mc_seqno) {
     auto& task = assembled_seqnos_.at(mc_seqno);
     auto promise = detector_promise(mc_seqno, &IndexScheduler::detect_interfaces,
                                     &IndexScheduler::collect_token_history, "index_postgres.interface_error");
+    std::optional<std::set<td::Bits256>> trace_ids;
+    if (run_ && run_->selected_only) {
+        // Populate the memo on every block of each selected trace, including
+        // warmup before classify_from. Filtering by completion alone loses data.
+        trace_ids.emplace();
+        for (const auto& t : run_->expected) {
+            if (t.mc_seqno_start <= mc_seqno && mc_seqno <= t.mc_seqno_end) trace_ids->insert(t.trace_id);
+        }
+    }
     td::actor::create_actor<BlockInterfaceProcessor>("BlockInterfaceProcessor", task.block, std::move(promise),
-                                                    parents_, task.parent_view).release();
+                                                    parents_, task.parent_view, std::move(trace_ids)).release();
 }
 
 void IndexScheduler::collect_token_history(std::uint32_t mc_seqno) {
@@ -767,7 +776,7 @@ void IndexScheduler::classify_seqno(std::uint32_t mc_seqno) try {
     for (auto &input : inputs) {
         if (skip_classify || input.trace.mc_seqno_end < run_->classify_from ||
             input.trace.mc_seqno_end > run_->classify_to ||
-            (run_->classify_filter && input.trace.trace_id != *run_->classify_filter)) {
+            (run_->selected_only && !manual_targets_.contains({mc_seqno, input.trace.trace_id}))) {
             ++suppressed_;
             continue;
         }
@@ -850,6 +859,16 @@ void IndexScheduler::seqno_classified(std::uint32_t mc_seqno, td::Result<td::Uni
     }
     auto& parsed_block = assembled_seqnos_.at(mc_seqno).block;
     auto block = block_results_.extract(mc_seqno);
+    if (run_ && run_->selected_only) {
+        // Manual replay consumes only the MCH result. The subsequent event,
+        // staking and validator detectors feed raw inserts, disabled in task mode.
+        if (mc_seqno >= run_->classify_from && mc_seqno <= run_->classify_to) {
+            auto &report = run_report_.blocks[mc_seqno];
+            if (!block.empty()) report = std::move(block.mapped());
+        }
+        seqno_actions_processed(mc_seqno);
+        return;
+    }
     if (!block.empty() && !block.mapped().traces.empty()) {
         parsed_block->classification_ = std::make_shared<mch::BlockClassification>(std::move(block.mapped()));
     } else if (run_ && run_->mode == mch::RunMode::live && should_insert_seqno(mc_seqno) &&

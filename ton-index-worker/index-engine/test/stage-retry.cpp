@@ -1,4 +1,6 @@
 #include "IndexScheduler.h"
+#include "EnginePrep.h"
+#include "BlockInterfacesDetector.h"
 #include "smc-fixture.h"
 #include "td/utils/port/path.h"
 #include "vm/db/DynamicBagOfCellsDb.h"
@@ -93,8 +95,17 @@ class IndexSchedulerRetryTest final : public IndexScheduler {
  public:
   IndexSchedulerRetryTest(std::string dir, Results& results)
       : IndexScheduler({}, {}, {}, std::move(dir), 2, 3), results_(results) {}
+  IndexSchedulerRetryTest(std::string dir, Results& results, mch::ReplayRun run,
+                          std::shared_ptr<const mch::MchEnginePrep> prep,
+                          td::Promise<mch::RunReport> done)
+      : IndexScheduler({}, {}, {}, std::move(dir), 0, 0, false, 32, {}, 10, nullptr, 0, {}, false,
+                       std::move(run), std::move(prep), std::move(done)), results_(results) {}
   void start_up() override {
     IndexScheduler::start_up();
+    if (run_) {
+      payload_buffer_.emplace(run_->policy, true);
+      next_classify_seqno_ = run_->scan_from;
+    }
     insert_ = td::actor::create_actor<FlakyInsert>("insert", actor_id(this), std::ref(results_));
     insert_manager_ = insert_.get();
     collect_gramstat_ = true;
@@ -153,6 +164,85 @@ class IndexSchedulerRetryTest final : public IndexScheduler {
   td::actor::ActorOwn<FlakyInsert> insert_;
 };
 
+// Reuse the same three parsed blocks with the production manual worker.
+// MC 2 has no selections. MC 3 has two traces, only its tick is requested.
+static void test_manual_replay(const std::string& dir) {
+  Results results;
+  const auto wanted = td::sha256_bits256("3");
+  mch::ReplayRun run;
+  run.mode = mch::RunMode::task;
+  run.selected_only = true;
+  run.no_insert_below = UINT32_MAX;
+  run.scan_from = 1;
+  run.classify_from = 2;
+  run.classify_to = run.scan_to = 3;
+  run.expected.push_back({wanted, 3, 3, 1});
+  bool reported = false;
+  td::actor::Scheduler scheduler({td::actor::Scheduler::NodeInfo{2}});
+  scheduler.run_in_context([&] {
+    auto prep = mch::make_engine_prep().move_as_ok();
+    auto done = td::PromiseCreator::lambda([&](td::Result<mch::RunReport> result) {
+      auto report = result.move_as_ok();
+      CHECK(report.blocks.size() == 2 && report.blocks.at(2).traces.empty());
+      const auto& traces = report.blocks.at(3).traces;
+      CHECK(traces.size() == 1 && traces.front().trace.trace_id == wanted);
+      CHECK(traces.front().outcome == mch::TraceOutcome::skipped_lone_tick_tock);
+      CHECK(report.suppressed == 3);
+      reported = true;
+    });
+    td::actor::create_actor<IndexSchedulerRetryTest>("replay", dir, std::ref(results), std::move(run),
+                                                    prep, std::move(done)).release();
+  });
+  scheduler.run();
+  CHECK(reported && results.finished && results.reader->reads == 0);
+  CHECK(results.attempts[1] == 0 && results.attempts[2] == 0 && results.attempts[3] == 0);
+}
+
+// The manual filter operates after assembly. Empty is different from the
+// unfiltered live path, and one selected trace may touch several shards.
+static void test_interface_scope(std::optional<std::set<td::Bits256>> selection, std::size_t count) {
+  auto parsed = std::make_shared<ParsedBlock>();
+  const auto wanted = td::sha256_bits256("wanted");
+  const auto neighbor = td::sha256_bits256("neighbor");
+  const block::StdAddress shared(0, td::Bits256::ones());
+  const block::StdAddress other(0, td::Bits256::zero());
+  const block::StdAddress second(-1, td::Bits256::ones());
+  for (const auto& account : {shared, other, second}) {
+    auto& state = parsed->account_states_.emplace_back();
+    state.account = account;
+    state.account_status = schema::AccountStatus::nonexist;
+  }
+  auto add = [](auto& shard, auto account, auto id) {
+    auto& tx = shard.transactions.emplace_back();
+    tx.account = account;
+    tx.trace_id = id;
+  };
+  auto& shard = parsed->blocks_.emplace_back();
+  add(shard, other, neighbor);
+  add(shard, shared, wanted);
+  add(shard, shared, neighbor);
+  add(parsed->blocks_.emplace_back(), second, wanted);
+
+  bool finished = false;
+  td::actor::Scheduler scheduler({td::actor::Scheduler::NodeInfo{2}});
+  scheduler.run_in_context([&] {
+    auto promise = td::PromiseCreator::lambda([&](td::Result<ParsedBlockPtr> result) {
+      auto block = result.move_as_ok();
+      CHECK(block->account_interfaces_.size() == count);
+      CHECK(block->account_interfaces_.contains(shared) == (count > 0));
+      CHECK(block->account_interfaces_.contains(second) == (count > 0));
+      CHECK(block->account_interfaces_.contains(other) == (count == 3));
+      CHECK(block->account_states_.size() == 3);
+      finished = true;
+      td::actor::SchedulerContext::get().stop();
+    });
+    td::actor::create_actor<BlockInterfaceProcessor>("scope", parsed, std::move(promise),
+        std::shared_ptr<ParentAccountCache>{}, std::shared_ptr<const ParentAccountView>{}, std::move(selection)).release();
+  });
+  scheduler.run();
+  CHECK(finished);
+}
+
 int main() {
   auto dir = td::mkdtemp(td::get_temporary_dir(), "index-stage-retry").move_as_ok();
   Results results;
@@ -172,5 +262,9 @@ int main() {
   for (auto& weak : results.blocks) {
     CHECK(weak.expired());
   }
+  test_manual_replay(dir);
   td::rmrf(dir).ensure();
+  test_interface_scope(std::nullopt, 3);
+  test_interface_scope(std::set<td::Bits256>{}, 0);
+  test_interface_scope(std::set{td::sha256_bits256("wanted")}, 2);
 }
