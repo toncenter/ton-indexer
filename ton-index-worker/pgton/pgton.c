@@ -1,5 +1,10 @@
 #include "postgres.h"
 
+// pgton--1.0.sql binds hashbytea, which first appears in PostgreSQL 18.
+#if PG_VERSION_NUM < 180000
+#error "pgton requires PostgreSQL 18 or later"
+#endif
+
 #include "common/base64.h"
 #include "common/hashfn.h"
 #include "fmgr.h"
@@ -12,7 +17,7 @@
 #include "utils/sortsupport.h"
 #include "varatt.h"
 
-PG_MODULE_MAGIC;
+PG_MODULE_MAGIC_EXT(.name = "pgton", .version = "1.0");
 
 #define HASH_SIZE 32
 #define HASH_BASE64_SIZE 44

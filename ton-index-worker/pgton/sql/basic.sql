@@ -65,3 +65,4 @@ INSERT INTO test(a) VALUES
     ('var$-2:36:123abcdef');
 SELECT * FROM test WHERE a = 'var$-2:36:123ABCDEF';
 SELECT * FROM test;
+SELECT module_name, version FROM pg_get_loaded_modules() WHERE module_name = 'pgton';

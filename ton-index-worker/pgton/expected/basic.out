@@ -124,3 +124,7 @@ id|h|a|b
 5||ext$12:ABC|
 6||var$-2:36:123ABCDEF|
 (6 rows)
+SELECT module_name, version FROM pg_get_loaded_modules() WHERE module_name = 'pgton';
+module_name|version
+pgton|1.0
+(1 row)

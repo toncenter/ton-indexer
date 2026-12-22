@@ -114,10 +114,11 @@ CREATE DATABASE ton_index OWNER ton_indexer;
 
 Его нужно собрать против той же major-версии
 PostgreSQL, которая запущена на этом host. Нельзя собирать расширение, например,
-с headers PostgreSQL 18 и устанавливать его в PostgreSQL 17.
+с headers PostgreSQL 19 и устанавливать его в PostgreSQL 18. pgton 1.0 требует
+PostgreSQL 18 или новее и не собирается с более старыми версиями.
 
-Установить build dependencies. В примере используется PostgreSQL 18; для другой
-major-версии заменить `18` во всех командах ниже:
+Установить build dependencies. В примере используется PostgreSQL 18; для более
+новой major-версии заменить `18` во всех командах ниже:
 
 ```bash
 sudo apt update
