@@ -306,7 +306,7 @@ void DbScanner::start_up() {
 }
 
 void DbScanner::get_last_mc_seqno(td::Promise<ton::BlockSeqno> promise) {
-  td::actor::send_closure(db_, &RootDb::get_max_masterchain_seqno, std::move(promise));
+  td::actor::send_closure(db_, &RootDb::get_max_masterchain_seqno, /*force_catch_up=*/true, std::move(promise));
 }
 
 void DbScanner::get_oldest_mc_seqno(td::Promise<ton::BlockSeqno> promise) {
@@ -361,7 +361,7 @@ void DbScanner::start_catch_up_with_primary() {
     auto elapsed_ms = timer.elapsed() * 1e3;
     td::actor::send_closure(SelfId, &DbScanner::catch_up_finished, std::move(R), elapsed_ms);
   });
-  td::actor::send_closure(db_, &RootDb::try_catch_up_with_primary, std::move(R));
+  td::actor::send_closure(db_, &RootDb::try_catch_up_with_primary, CatchUpMode::Force, std::move(R));
 }
 
 void DbScanner::catch_up_finished(td::Result<td::Unit> result, double elapsed_ms) {

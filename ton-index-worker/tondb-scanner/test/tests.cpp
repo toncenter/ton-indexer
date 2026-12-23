@@ -11,11 +11,69 @@
 #include "td/actor/actor.h"
 #include "td/utils/base64.h"
 #include "crypto/block/block.h"
+#include "common/checksum.h"
+#include "validator/fabric.h"
 #include "vm/cells/Cell.h"
+#include "vm/cells/CompactMerkleUpdate.h"
+#include "DataParser.h"
 #include "convert-utils.h"
 #include "InterfaceDetectors.hpp"
 #include "IndexData.h"
 
+
+TEST(TonDbScanner, parses_legacy_and_gv19_shard_blocks) {
+  // Bit 0 adds gen_software, bit 1 selects BoC mode 23. Both are independent.
+  for (int flags : {0, 1, 2, 3}) {
+    const bool compact = (flags & 2) != 0;
+    auto prev = vm::CellBuilder().store_zeroes(64 + 32 + 256 + 256).finalize();
+    vm::CellBuilder info;
+    info.store_long(0x9bc7a987, 32).store_zeroes(32).store_long(0x80, 8).store_long(flags, 8)
+        .store_long(1, 32).store_zeroes(32).store_zeroes(8 + 32 + 64)  // full basechain shard
+        .store_long(1700000000, 32).store_long(100, 64).store_long(200, 64).store_zeroes(4 * 32);
+    if (flags & 1) {
+      info.store_long(0xc4, 8).store_long(compact ? 19 : 18, 32).store_zeroes(64);
+    }
+    info.store_ref(prev).store_ref(prev);  // master_ref and prev_ref
+
+    auto before = vm::CellBuilder().store_long(1, 32).finalize();
+    auto after = vm::CellBuilder().store_long(2, 32).finalize();
+    td::Ref<vm::Cell> update;
+    if (compact) {
+      vm::CellUsageTree usage(before);
+      update = vm::CompactMerkleUpdate::generate(before, after, &usage).move_as_ok();
+    } else {
+      update = vm::CellBuilder::create_merkle_update(before, after);
+    }
+    auto empty = vm::CellBuilder().finalize();
+    auto accounts = vm::CellBuilder().store_zeroes(1 + 5).finalize();  // empty ShardAccountBlocks
+    auto extra = vm::CellBuilder().store_long(0x4a33f6fd, 32).store_ref(empty).store_ref(empty)
+        .store_ref(accounts).store_zeroes(256 + 256 + 1).finalize();
+    auto root = vm::CellBuilder().store_long(0x11ef55aa, 32).store_long(-3, 32)
+        .store_ref(info.finalize()).store_ref(empty).store_ref(update).store_ref(extra).finalize();
+    auto encoded = block::serialize_block_with_hashes(root).move_as_ok();
+    CHECK(bool(encoded.boc_hashes) == compact);
+    ton::BlockIdExt id{0, ton::shardIdAll, 1, root->get_hash().bits(), td::sha256_bits256(encoded.data.as_slice())};
+    auto data = ton::validator::create_block(id, std::move(encoded)).move_as_ok();
+    schema::MasterchainBlockDataState batch;
+    batch.shard_blocks_diff_.push_back({data, after, {}});
+    td::actor::Scheduler scheduler({1});
+    ParsedBlockPtr result;
+    scheduler.run_in_context([&] {
+      td::actor::create_actor<ParseQuery>("parse", 1, std::move(batch), nullptr,
+          [&](td::Result<ParsedBlockPtr> parsed) {
+            result = parsed.move_as_ok();
+            td::actor::SchedulerContext::get().stop();
+          }).release();
+    });
+    scheduler.run();
+    CHECK(result && result->blocks_.size() == 1);
+    const auto& block = result->blocks_.front();
+    ASSERT_EQ(flags, block.flags);
+    ASSERT_EQ(1, block.seqno);
+    ASSERT_EQ(1u, block.prev_blocks.size());
+    CHECK(block.transactions.empty());
+  }
+}
 
 TEST(convert, to_raw_address) {
     auto address = vm::std_boc_deserialize(td::base64_decode(td::Slice("te6ccgEBAQEAJAAAQ4ARhy+Ifz/haSyza6FGBWNSde+ZjHy+uBieS1O4PxaPVnA=")).move_as_ok()).move_as_ok();

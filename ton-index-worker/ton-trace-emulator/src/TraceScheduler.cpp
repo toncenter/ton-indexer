@@ -28,8 +28,6 @@ constexpr std::size_t kMaxSignedBlockFetchesInFlight = 64;
 void TraceEmulatorScheduler::handle_db_event(ton::tl_object_ptr<ton::ton_api::db_Event> event) {
     ton::ton_api::downcast_call(
         *event, td::overloaded(
-                    [&](ton::ton_api::db_event_blockCandidateReceived &ev) {
-                    },
                     [&](ton::ton_api::db_event_blockApplied &ev) {
                         LOG(DEBUG) << "db_event_blockApplied: "<< ton::create_block_id(ev.block_id_).to_str();
                         handle_block_applied(ton::create_block_id(ev.block_id_));

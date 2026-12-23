@@ -23,6 +23,7 @@ private:
 
     td::actor::ActorOwn<ton::overlay::Overlays> overlays_;
     td::actor::ActorOwn<ton::adnl::Adnl> adnl_;
+    td::actor::ActorOwn<ton::adnl::AdnlSenderEx> quic_;
     td::actor::ActorOwn<ton::keyring::Keyring> keyring_;
     td::actor::ActorOwn<ton::dht::Dht> dht_;
     td::actor::ActorOwn<ton::adnl::AdnlNetworkManager> adnl_network_manager_;

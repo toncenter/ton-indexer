@@ -23,7 +23,6 @@ COPY ton-index-worker/ton-marker/ /app/ton-marker/
 COPY ton-index-worker/ton-observability/ /app/ton-observability/
 COPY ton-index-worker/index-engine/ /app/index-engine/
 COPY ton-index-worker/cmake/ /app/cmake/
-COPY ton-index-worker/patches/ /app/patches/
 COPY ton-index-worker/CMakeLists.txt /app/
 
 WORKDIR /app/build
