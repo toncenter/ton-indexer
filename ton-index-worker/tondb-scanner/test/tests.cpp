@@ -638,6 +638,8 @@ TEST(TonDbScanner, ActionDetector_dns_auction_replay) {
 #if TD_PORT_POSIX
 
 #include "DbEventListener.h"
+#include "td/utils/as.h"
+#include "td/utils/crypto.h"
 #include "ton/ton-tl.hpp"
 #include "tl-utils/tl-utils.hpp"
 
@@ -709,10 +711,17 @@ TEST(db_event_listener, delivers_events_and_survives_fifo_recreation) {
   std::thread writer([&] {
     int fd = open_fifo_writer(fifo_path, 8.0);
     CHECK(fd >= 0);
-    // two whole frames in one write, then one frame split in two writes
+    // Old nodes can interleave a split candidate event with ordinary notifications.
     auto ev1 = make_applied_event(101);
     auto ev2 = make_applied_event(102);
+    auto legacy = make_applied_event(999);
+    td::as<td::uint32>(legacy.data()) = td::crc32(
+        "db.event.blockCandidateReceived block_id:tonNode.blockIdExt = db.Event");
     std::string data(ev1.data(), ev1.size());
+    data.append(legacy.data(), 5);
+    CHECK(::write(fd, data.data(), data.size()) == static_cast<ssize_t>(data.size()));
+    usleep(100'000);
+    data.assign(legacy.data() + 5, legacy.size() - 5);
     data.append(ev2.data(), ev2.size());
     CHECK(::write(fd, data.data(), data.size()) == static_cast<ssize_t>(data.size()));
     auto ev3 = make_applied_event(103);

@@ -71,6 +71,8 @@ target_include_directories(test-tondb
 
 target_link_libraries(test-tondb PRIVATE tdutils tdactor smc-envelope tondb-scanner ton_block)
 add_dependencies(test-tondb test-tdutils)
+add_test(NAME tondb_scanner COMMAND test-tondb)
+set_tests_properties(tondb_scanner PROPERTIES TIMEOUT 60)
 
 add_executable(test-elector-rounds EXCLUDE_FROM_ALL test/elector-round-results.cpp)
 target_link_libraries(test-elector-rounds PRIVATE tondb-scanner)

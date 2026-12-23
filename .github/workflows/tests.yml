@@ -122,7 +122,7 @@ jobs:
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
     - name: Build C++ libraries
-      run: touch suppression_mappings.txt && cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} --target ton-index-postgres ton-index-postgres-migrate ton-index-clickhouse test-gramstat test-gramstat-postgres test-reclassify test-elector-rounds test-memoized-parsers test-state-update-reader test-index-stage-retry ton-trace-emulator ton-trace-task-emulator ton-index-go ton-streaming-go ton-webhooks ton-mch-engine classifier-failure-test task-emulator-with-actions-test test-ton-trace-processor ton-abi-test ton-dex-snapshots-test ton-dex-snapshots-backfill --parallel $(nproc)
+      run: touch suppression_mappings.txt && cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} --target ton-index-postgres ton-index-postgres-migrate ton-index-clickhouse test-gramstat test-gramstat-postgres test-reclassify test-elector-rounds test-memoized-parsers test-state-update-reader test-tondb test-rocksdb-secondary test-index-stage-retry ton-trace-emulator ton-trace-task-emulator ton-index-go ton-streaming-go ton-webhooks ton-mch-engine classifier-failure-test task-emulator-with-actions-test test-ton-trace-processor ton-abi-test ton-dex-snapshots-test ton-dex-snapshots-backfill --parallel $(nproc)
 
     - name: Test Gramstat
       run: ctest --test-dir ${{github.workspace}}/build -R '^gramstat_' --output-on-failure
@@ -145,7 +145,7 @@ jobs:
     # determinism. One step over the whole tree: the root CMakeLists.txt enables
     # testing, so every add_test() below is reachable here by name.
     - name: Test C++ gates
-      run: ctest --test-dir ${{github.workspace}}/build -R 'mch_|reclassify_postgres|classifier_failure|task_emulator_with_actions|ton_trace_processor|ton_abi_' --output-on-failure
+      run: ctest --test-dir ${{github.workspace}}/build -R 'mch_|reclassify_postgres|classifier_failure|task_emulator_with_actions|ton_trace_processor|tondb_scanner|rocksdb_secondary|ton_abi_' --output-on-failure
 
     - name: Test DEX snapshots
       working-directory: ${{github.workspace}}/build/ton-index-worker/ton-dex-snapshots
@@ -212,7 +212,3 @@ jobs:
       - name: Remove stand
         if: always()
         run: docker compose -f ton-webhooks/integration/compose.yml down -v
-
-    # - name: Test
-    #   working-directory: ${{github.workspace}}/build
-    #   run: ./ton-index-worker/tondb-scanner/test-tondb

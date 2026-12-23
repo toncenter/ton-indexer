@@ -5,6 +5,8 @@
 #include "common/checksum.h"
 #include "emulator/transaction-emulator.h"
 #include "td/utils/base64.h"
+#include "validator/fabric.h"
+#include "vm/cells/CompactMerkleUpdate.h"
 #include "vm/db/DynamicBagOfCellsDb.h"
 #include "vm/cp0.h"
 #include "vm/vm.h"
@@ -32,18 +34,6 @@ class Cells final : public vm::CellDbReader {
     return result;
   }
   td::Ref<vm::Cell> create_unloaded_cell(const td::Ref<vm::Cell>& cell, int) override { return cell; }
-};
-
-class BlockData final : public ton::validator::BlockData {
-  td::Ref<vm::Cell> root_;
- public:
-  explicit BlockData(td::Ref<vm::Cell> root) : root_(std::move(root)) {}
-  td::BufferSlice data() const override { return vm::std_boc_serialize(root_).move_as_ok(); }
-  ton::FileHash file_hash() const override { return td::Bits256::zero(); }
-  ton::BlockIdExt block_id() const override {
-    return {ton::masterchainId, ton::shardIdAll, 1, root_->get_hash().bits(), td::Bits256::zero()};
-  }
-  td::Ref<vm::Cell> root_cell() const override { return root_; }
 };
 
 // A minimal deterministic contract: each transaction advances c4 to its first
@@ -130,20 +120,28 @@ td::Ref<vm::Cell> initial_account(td::Ref<vm::Cell> body, int behavior = 0) {
   return b.store_long(0, 1).finalize();
 }
 
-td::Ref<vm::Cell> block_root(td::Ref<vm::Cell> old_state) {
+td::Ref<ton::validator::BlockData> make_block(td::Ref<vm::Cell> old_state, td::Ref<vm::Cell> new_state,
+                                             bool compact) {
   auto empty = vm::CellBuilder().finalize();
   auto prev = vm::CellBuilder().store_zeroes(64 + 32 + 256 + 256).finalize();
-  auto info = vm::CellBuilder().store_long(0x9bc7a987, 32).store_zeroes(32 + 8 + 8)
+  auto info = vm::CellBuilder().store_long(0x9bc7a987, 32).store_zeroes(32 + 8).store_long(compact ? 2 : 0, 8)
       .store_long(1, 32).store_zeroes(32).store_long(0, 8).store_long(-1, 32).store_zeroes(64)
       .store_long(NOW, 32).store_long(1000000, 64).store_long(2000000, 64)
       .store_zeroes(4 * 32).store_ref(prev).finalize();
-  // Merkle update with identical roots suffices to test loading the pre-config.
-  auto update = vm::CellBuilder().store_long(4, 8)
-      .store_bits(old_state->get_hash().bits(), 256).store_bits(old_state->get_hash().bits(), 256)
-      .store_long(old_state->get_depth(), 16).store_long(old_state->get_depth(), 16)
-      .store_ref(old_state).store_ref(old_state).finalize(true);
-  return vm::CellBuilder().store_long(0x11ef55aa, 32).store_long(-3, 32)
+  td::Ref<vm::Cell> update;
+  if (compact) {
+    vm::CellUsageTree usage(old_state);
+    update = vm::CompactMerkleUpdate::generate(old_state, new_state, &usage).move_as_ok();
+  } else {
+    update = vm::CellBuilder::create_merkle_update(old_state, new_state);
+  }
+  auto root = vm::CellBuilder().store_long(0x11ef55aa, 32).store_long(-3, 32)
       .store_ref(info).store_ref(empty).store_ref(update).store_ref(empty).finalize();
+  auto encoded = block::serialize_block_with_hashes(root).move_as_ok();
+  CHECK(bool(encoded.boc_hashes) == compact);
+  ton::BlockIdExt id{ton::masterchainId, ton::shardIdAll, 1, root->get_hash().bits(),
+                     td::sha256_bits256(encoded.data.as_slice())};
+  return ton::validator::create_block(id, std::move(encoded)).move_as_ok();
 }
 
 struct Fixture {
@@ -157,7 +155,7 @@ struct Fixture {
     parsed.mc_block_.config_ = cfg;
     cells->add(config_root);
     parsed.cell_db_reader_ = cells;
-    auto raw_block = td::make_ref<BlockData>(block_root(config_root));
+    auto raw_block = make_block(config_root, config_root, false);
     parsed.mc_block_.shard_blocks_diff_.push_back({raw_block, config_root, {}});
     schema::Block block{};
     block.workchain = -1; block.seqno = 1; block.gen_utime = NOW;
@@ -215,10 +213,16 @@ void check_collector() {
 
   // Post-block gas prices would prevent replay. The collector must use the
   // preceding MC config carried by the block's Merkle update instead.
-  f.parsed.mc_block_.config_ = config(nullptr, true);
-  stats = {};
-  CHECK(elector::collect_round_results(f.parsed, &stats).move_as_ok().size() == 1);
-  CHECK(stats.replayed_transactions == 2);
+  auto& mc = f.parsed.mc_block_.shard_blocks_diff_.front();
+  auto old_state = mc.block_state;
+  f.parsed.mc_block_.config_ = config(&mc.block_state, true);
+  for (bool compact : {false, true}) {
+    mc.block_data = make_block(old_state, mc.block_state, compact);
+    stats = {};
+    auto replay = elector::collect_round_results(f.parsed, &stats).move_as_ok();
+    CHECK(replay.size() == 1 && replay[0].unfreeze_tx_hash == rows[0].unfreeze_tx_hash);
+    CHECK(stats.replayed_transactions == 2);
+  }
 
   Fixture quiet(data({{1, "100", "0"}}), {T::tr_tick, T::tr_tock}, 1);
   stats = {};
