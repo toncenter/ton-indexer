@@ -8,6 +8,7 @@
 
 #include "StateUpdateReader.h"
 #include "vm/boc.h"
+#include "vm/cells/CompactMerkleUpdate.h"
 #include "vm/cells/ExtCell.h"
 #include "vm/cells/MerkleUpdate.h"
 #include "vm/cells/UsageCell.h"
@@ -65,7 +66,7 @@ struct Fixture {
   td::Ref<vm::Cell> old_root, new_root, update, old_child, new_child;
 };
 
-Fixture fixture() {
+Fixture fixture(bool compact) {
   auto old_child = vm::CellBuilder().store_long(42,32).store_ref(vm::CellBuilder().store_long(99,32).finalize()).finalize();
   auto old_root = vm::CellBuilder().store_long(1,32).store_ref(old_child).finalize();
   auto usage = std::make_shared<vm::CellUsageTree>(old_root);
@@ -73,12 +74,17 @@ Fixture fixture() {
   auto reused = vm::CellSlice(vm::NoVm(), tracked).prefetch_ref();
   auto new_child = vm::CellBuilder().store_long(7,32).finalize();
   auto next = vm::CellBuilder().store_long(2,32).store_ref(reused).store_ref(new_child).finalize();
-  auto update = vm::MerkleUpdate::generate(tracked, next, usage.get()).move_as_ok();
+  td::Ref<vm::Cell> update;
+  if (compact) {
+    update = vm::CompactMerkleUpdate::generate(old_root, next, usage.get()).move_as_ok();
+  } else {
+    update = vm::MerkleUpdate::generate(tracked, next, usage.get()).move_as_ok();
+  }
   return {old_root, next, update, old_child, new_child};
 }
 
-void check_lazy_and_lifetime() {
-  auto f = fixture(); auto base = std::make_shared<Reader>(); base->add(f.old_root); base->add(f.new_root);
+void check_lazy_and_lifetime(bool compact) {
+  auto f = fixture(compact); auto base = std::make_shared<Reader>(); base->add(f.old_root); base->add(f.new_root);
   auto reader = StateUpdateReader::create(f.update, f.new_root, base).move_as_ok();
   CHECK(base->reads == 0 && reader->size() == 2);
   auto root = reader->load_cell(f.new_root->get_hash().as_slice()).move_as_ok();
@@ -98,8 +104,8 @@ void check_lazy_and_lifetime() {
   CHECK(vm::load_cell_slice(child).prefetch_ulong(32) == 7);
 }
 
-void check_fallback_and_identity() {
-  auto f = fixture(); auto base = std::make_shared<Reader>(); base->add(f.old_root); base->add(f.new_root);
+void check_fallback_and_identity(bool compact) {
+  auto f = fixture(compact); auto base = std::make_shared<Reader>(); base->add(f.old_root); base->add(f.new_root);
   auto reader = StateUpdateReader::create(f.update, f.new_root, base).move_as_ok();
   auto old = reader->load_cell(f.old_child->get_hash().as_slice()).move_as_ok();
   CHECK(old->get_hash() == f.old_child->get_hash() && base->reads == 1);
@@ -114,14 +120,34 @@ void check_fallback_and_identity() {
   CHECK(StateUpdateReader::create(f.update, f.old_root, base).is_error());
   CHECK(StateUpdateReader::create(f.new_root, f.new_root, base).is_error());
   CHECK(StateUpdateReader::create({}, f.new_root, base).is_error());
+  if (compact) {
+    // A matching post-state alone cannot make an invalid compact header valid.
+    vm::CellSlice cs(vm::NoVm(), f.update);
+    auto bad = vm::CellBuilder().store_long(4, 8)
+        .store_bits(f.old_root->get_hash().bits(), 256).store_bits(f.old_root->get_hash().bits(), 256)
+        .store_long(f.old_root->get_depth(), 16).store_long(f.new_root->get_depth(), 16)
+        .store_ref(cs.prefetch_ref(0)).store_ref(cs.prefetch_ref(1)).finalize();
+    CHECK(StateUpdateReader::create(bad, f.new_root, base).is_error());
+  } else {
+    // The legacy validator must still reject a pruned branch missing on the left.
+    auto bad = vm::CellBuilder::create_merkle_update(
+        f.old_root, vm::CellBuilder::create_pruned_branch(f.new_root, 1));
+    CHECK(StateUpdateReader::create(bad, f.new_root, base).is_error());
+  }
   for (size_t limit : {size_t(0), size_t(1)}) {
     auto r = StateUpdateReader::create(f.update, f.new_root, base, limit);
     CHECK(r.is_error() && r.error().code() == StateUpdateReader::LIMIT_EXCEEDED);
   }
   base->fail = false;
-  auto unchanged = vm::CellBuilder::create_merkle_update(
-      vm::CellBuilder::create_pruned_branch(f.old_root,1),
-      vm::CellBuilder::create_pruned_branch(f.old_root,1));
+  td::Ref<vm::Cell> unchanged;
+  if (compact) {
+    auto usage = std::make_shared<vm::CellUsageTree>(f.old_root);
+    auto tracked = vm::UsageCell::create(f.old_root, usage->root_ptr());
+    unchanged = vm::CompactMerkleUpdate::generate(f.old_root, tracked, usage.get()).move_as_ok();
+  } else {
+    auto pruned = vm::CellBuilder::create_pruned_branch(f.old_root, 1);
+    unchanged = vm::CellBuilder::create_merkle_update(pruned, pruned);
+  }
   auto same = StateUpdateReader::create(unchanged,f.old_root,base).move_as_ok();
   CHECK(same->size() == 0 && same->load_cell(b.as_slice()).is_ok());
 }
@@ -152,8 +178,10 @@ void check_exotic_and_shared_graphs() {
 
 int main() {
   SET_VERBOSITY_LEVEL(verbosity_WARNING);
-  check_lazy_and_lifetime();
-  check_fallback_and_identity();
+  for (bool compact : {false, true}) {
+    check_lazy_and_lifetime(compact);
+    check_fallback_and_identity(compact);
+  }
   check_exotic_and_shared_graphs();
   std::cout << "State update reader: lazy cells, errors, bounds, identity, lifetime and exotic parity passed\n";
 }

@@ -8,6 +8,7 @@
 #include "safe-parse.h"
 #include "smc-interfaces/execute-smc.h"
 #include "td/utils/base64.h"
+#include "vm/cells/CompactMerkleUpdate.h"
 #include "vm/db/DynamicBagOfCellsDb.h"
 #include <algorithm>
 #include <map>
@@ -123,12 +124,10 @@ class Collector {
       if (ds.block_data.is_null() || !ds.block_data->block_id().is_masterchain()) continue;
       block::gen::Block::Record block;
       if (!tlb::unpack_cell(ds.block_data->root_cell(), block)) return td::Status::Error("Invalid MC block");
-      vm::CellSlice update(vm::NoVm(), block.state_update);
-      if (update.special_type() != vm::CellTraits::SpecialType::MerkleUpdate) {
-        return td::Status::Error("Invalid MC state update");
-      }
-      auto hash = update.prefetch_ref(0)->get_hash(0).bits();
-      TRY_RESULT(root, load(hash));
+      // In a compact update the first ref encodes the traversal of the old state.
+      TRY_RESULT(update, vm::AnyMerkleUpdate::unpack_validate_header(block.state_update));
+      TRY_RESULT(root, load(update.old_hash));
+      if (root->get_depth() != update.old_depth) return td::Status::Error("MC pre-state depth mismatch");
       std::vector<ton::BlockIdExt> prev;
       ton::BlockIdExt mc;
       bool split;

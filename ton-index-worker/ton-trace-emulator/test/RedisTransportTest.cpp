@@ -65,7 +65,6 @@ struct FinalizedTraceSchedulerTest : FinalizedTraceScheduler {
     head_ = 100;
     alarm_timestamp() = td::Timestamp::in(10);
     handle_db_event(ton::create_tl_object<ton::ton_api::db_event_blockSigned>(block(ton::masterchainId, 105)));
-    handle_db_event(ton::create_tl_object<ton::ton_api::db_event_blockCandidateReceived>(block(ton::masterchainId, 105)));
     handle_db_event(ton::create_tl_object<ton::ton_api::db_event_blockApplied>(block(0, 105)));
     handle_db_event(ton::create_tl_object<ton::ton_api::db_event_blockApplied>(block(ton::masterchainId, 99)));
     ASSERT_EQ(0u, notified_head_);
