@@ -1,7 +1,10 @@
 #include "DbEventListener.h"
 #include "TraceScheduler.h"
+#include "td/utils/as.h"
 
 namespace {
+// Removed in GV19: db.event.blockCandidateReceived block_id:tonNode.blockIdExt = db.Event
+constexpr td::uint32 kLegacyCandidateReceived = 0x71d1aa9f;
 constexpr std::size_t kReadChunkSize = 4096;
 constexpr std::size_t kMaxReadChunksPerAlarm = 64;
 constexpr std::size_t kMaxEventsPerAlarm = 1024;
@@ -79,6 +82,19 @@ std::size_t DbEventListener::process_buffer(std::size_t max_events) {
     std::size_t processed = 0;
     while (processed < max_events) {
         td::Slice slice(buffer_);
+        // Older nodes may still emit this ignored event. An unknown constructor
+        // leaves the TL prefix unconsumed and would block all later FIFO events.
+        if (slice.size() >= sizeof(kLegacyCandidateReceived) &&
+            td::as<td::uint32>(slice.data()) == kLegacyCandidateReceived) {
+            slice.remove_prefix(sizeof(kLegacyCandidateReceived));
+            auto block_id = ton::fetch_tl_prefix<ton::ton_api::tonNode_blockIdExt>(slice, false);
+            if (block_id.is_error()) {
+                break;  // Wait for the rest of the frame.
+            }
+            buffer_.erase(0, buffer_.size() - slice.size());
+            ++processed;
+            continue;
+        }
         auto parsed = ton::fetch_tl_prefix<ton::ton_api::db_Event>(slice, true);
         if (parsed.is_error()) {
             auto status = parsed.move_as_error();
