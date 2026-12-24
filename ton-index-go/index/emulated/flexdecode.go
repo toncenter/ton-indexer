@@ -1,10 +1,13 @@
 package emulated
 
 import (
+	"cmp"
 	"fmt"
 	"math"
+	"math/big"
 	"reflect"
 	"strconv"
+	"strings"
 
 	"github.com/vmihailenco/msgpack/v5"
 	"github.com/vmihailenco/msgpack/v5/msgpcode"
@@ -20,6 +23,40 @@ func init() {
 		msgpack.Register(v, nil, decodeFlexUint)
 	}
 	msgpack.Register("", nil, decodeFlexString)
+	msgpack.Register(grams(""), nil, decodeGrams)
+}
+
+type grams string
+
+func (g grams) String() string {
+	return cmp.Or(string(g), "0")
+}
+
+func decodeGrams(d *msgpack.Decoder, v reflect.Value) error {
+	c, err := d.PeekCode()
+	if err != nil {
+		return err
+	}
+	if c == msgpcode.Float || c == msgpcode.Double {
+		return fmt.Errorf("msgpack: expected an integer amount, got a float")
+	}
+	if err := decodeFlexString(d, v); err != nil {
+		return err
+	}
+	s := v.String()
+	// Up to 36 decimal digits always fit in the 120 bits available to Grams.
+	if s != "" && len(s) <= 36 && strings.TrimLeft(s, "0123456789") == "" {
+		v.SetString(cmp.Or(strings.TrimLeft(s, "0"), "0"))
+		return nil
+	}
+	// Legacy payloads can spell integral amounts as "1.0" or "1e3".
+	if strings.TrimLeft(s, "0123456789.+-eE") == "" {
+		if n, ok := new(big.Rat).SetString(s); ok && n.IsInt() && n.Sign() >= 0 && n.Num().BitLen() <= 120 {
+			v.SetString(n.Num().String())
+			return nil
+		}
+	}
+	return fmt.Errorf("msgpack: %q is not a valid Grams amount", s)
 }
 
 func decodeFlexInt(d *msgpack.Decoder, v reflect.Value) error {

@@ -504,7 +504,7 @@ func (db *DbClient) QueryBalanceChanges(
 		}
 	}
 	return models.BalanceChangesResult{
-		Ton:     targetChanges.getSummarizedBalanceChanges(),
+		Ton:     targetChanges.Ton,
 		Fees:    targetChanges.Fees,
 		Jettons: jettonChanges,
 	}, nil

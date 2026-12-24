@@ -342,6 +342,46 @@ func TestToTransactionAccount(t *testing.T) {
 	}
 }
 
+func TestEmulatedAmounts(t *testing.T) {
+	for _, bad := range []any{"", "-1", "1.5", "0x10", "abc", "1/1", float64(1.5), "1329227995784915872903807060280344576"} {
+		var msg trMessage
+		if err := msgpack.Unmarshal(mustMarshal(t, map[string]any{"value": bad}), &msg); err == nil {
+			t.Errorf("invalid amount accepted: %v", bad)
+		}
+	}
+
+	const maxGrams = "1329227995784915872903807060280344575"
+	data := mustMarshal(t, map[string]any{
+		"total_fees": uint64(math.MaxUint64),
+		"description": map[string]any{
+			"credit_ph":  map[string]any{"credit": maxGrams},
+			"compute_ph": []any{1, map[string]any{"gas_fees": 0, "gas_used": 9011}},
+		},
+		"in_msg": map[string]any{
+			"body_boc": "te6cckEBAQEAAgAAAEysuc0=", "value": maxGrams,
+			"fwd_fee": uint64(1 << 63), "import_fee": "18446744073709551616.0",
+		},
+	})
+	var node TraceNode
+	if err := msgpack.Unmarshal(data, &node.Transaction); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := node.ToTransaction()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tx.TotalFees != "18446744073709551615" || *tx.Descr.CreditPh.Credit != maxGrams || *tx.Descr.ComputePh.GasFees != "0" {
+		t.Fatalf("unexpected transaction amounts: %+v", tx)
+	}
+	msg, err := node.Transaction.InMsg.toMessage("", "in", 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *msg.Value != maxGrams || *msg.FwdFee != "9223372036854775808" || *msg.ImportFee != "18446744073709551616" || msg.IhrFee != nil {
+		t.Fatalf("unexpected message amounts: %+v", msg)
+	}
+}
+
 // TestConvertHSetBothEncodings checks numeric encodings and compression states.
 func TestConvertHSetBothEncodings(t *testing.T) {
 	rootHash := make([]byte, 32)
@@ -410,8 +450,8 @@ func TestConvertHSetBothEncodings(t *testing.T) {
 		t.Fatalf("trace = %+v", oldTrace)
 	}
 	n := oldTrace.Nodes[0].Transaction
-	if n.Lt != 58913247000007 || n.Now != 1753800003 || n.TotalFees != 3040000 {
-		t.Errorf("node numerics: lt=%d now=%d fees=%d", n.Lt, n.Now, n.TotalFees)
+	if n.Lt != 58913247000007 || n.Now != 1753800003 || n.TotalFees != "3040000" {
+		t.Errorf("node numerics: lt=%d now=%d fees=%s", n.Lt, n.Now, n.TotalFees)
 	}
 	if oldTrace.Nodes[0].BlockId.Shard != 0x8000000000000000 || oldTrace.Nodes[0].McBlockSeqno != 48210934 {
 		t.Errorf("block_id = %+v", oldTrace.Nodes[0].BlockId)

@@ -109,10 +109,10 @@ type Message struct {
 	TraceId              *HashType         `json:"-"`
 	Source               *AccountAddress   `json:"source"`
 	Destination          *AccountAddress   `json:"destination"`
-	Value                *int64            `json:"value,string"`
+	Value                *string           `json:"value"`
 	ValueExtraCurrencies map[string]string `json:"value_extra_currencies"`
-	FwdFee               *uint64           `json:"fwd_fee,string"`
-	IhrFee               *uint64           `json:"ihr_fee,string"`
+	FwdFee               *string           `json:"fwd_fee"`
+	IhrFee               *string           `json:"ihr_fee"`
 	ExtraFlags           *string           `json:"extra_flags"`
 	CreatedLt            *uint64           `json:"created_lt,string"`
 	CreatedAt            *uint32           `json:"created_at,string"`
@@ -137,14 +137,14 @@ type MsgSize struct {
 } // @name MsgSize
 
 type StoragePhase struct {
-	StorageFeesCollected *int64  `json:"storage_fees_collected,string,omitempty"`
-	StorageFeesDue       *int64  `json:"storage_fees_due,string,omitempty"`
+	StorageFeesCollected *string `json:"storage_fees_collected,omitempty"`
+	StorageFeesDue       *string `json:"storage_fees_due,omitempty"`
 	StatusChange         *string `json:"status_change,omitempty"`
 } // @name StoragePhase
 
 type CreditPhase struct {
-	DueFeesCollected      *int64            `json:"due_fees_collected,string,omitempty"`
-	Credit                *int64            `json:"credit,string,omitempty"`
+	DueFeesCollected      *string           `json:"due_fees_collected,omitempty"`
+	Credit                *string           `json:"credit,omitempty"`
 	CreditExtraCurrencies map[string]string `json:"credit_extra_currencies,omitempty"`
 } // @name CreditPhase
 
@@ -154,7 +154,7 @@ type ComputePhase struct {
 	Success          *bool     `json:"success,omitempty"`
 	MsgStateUsed     *bool     `json:"msg_state_used,omitempty"`
 	AccountActivated *bool     `json:"account_activated,omitempty"`
-	GasFees          *int64    `json:"gas_fees,string,omitempty"`
+	GasFees          *string   `json:"gas_fees,omitempty"`
 	GasUsed          *int64    `json:"gas_used,string,omitempty"`
 	GasLimit         *int64    `json:"gas_limit,string,omitempty"`
 	GasCredit        *int64    `json:"gas_credit,string,omitempty"`
@@ -171,8 +171,8 @@ type ActionPhase struct {
 	Valid           *bool     `json:"valid,omitempty"`
 	NoFunds         *bool     `json:"no_funds,omitempty"`
 	StatusChange    *string   `json:"status_change,omitempty"`
-	TotalFwdFees    *int64    `json:"total_fwd_fees,string,omitempty"`
-	TotalActionFees *int64    `json:"total_action_fees,string,omitempty"`
+	TotalFwdFees    *string   `json:"total_fwd_fees,omitempty"`
+	TotalActionFees *string   `json:"total_action_fees,omitempty"`
 	ResultCode      *int32    `json:"result_code,omitempty"`
 	ResultArg       *int32    `json:"result_arg,omitempty"`
 	TotActions      *int32    `json:"tot_actions,omitempty"`
@@ -186,9 +186,9 @@ type ActionPhase struct {
 type BouncePhase struct {
 	Type       *string  `json:"type"`
 	MsgSize    *MsgSize `json:"msg_size,omitempty"`
-	ReqFwdFees *int64   `json:"req_fwd_fees,string,omitempty"`
-	MsgFees    *int64   `json:"msg_fees,string,omitempty"`
-	FwdFees    *int64   `json:"fwd_fees,string,omitempty"`
+	ReqFwdFees *string  `json:"req_fwd_fees,omitempty"`
+	MsgFees    *string  `json:"msg_fees,omitempty"`
+	FwdFees    *string  `json:"fwd_fees,omitempty"`
 } // @name BouncePhase
 
 type SplitInfo struct {
@@ -228,7 +228,7 @@ type Transaction struct {
 	PrevTransLt              int64             `json:"prev_trans_lt,string"`
 	OrigStatus               string            `json:"orig_status"`
 	EndStatus                string            `json:"end_status"`
-	TotalFees                int64             `json:"total_fees,string"`
+	TotalFees                string            `json:"total_fees"`
 	TotalFeesExtraCurrencies map[string]string `json:"total_fees_extra_currencies"`
 	AccountStateHashBefore   HashType          `json:"-"`
 	AccountStateHashAfter    HashType          `json:"-"`

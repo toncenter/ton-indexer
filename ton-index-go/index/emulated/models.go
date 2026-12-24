@@ -85,14 +85,14 @@ func (d ComputeSkipReason) Str() (string, error) {
 }
 
 type trStoragePhase struct {
-	StorageFeesCollected uint64          `msgpack:"storage_fees_collected" json:"storage_fees_collected"`
-	StorageFeesDue       *uint64         `msgpack:"storage_fees_due" json:"storage_fees_due"`
+	StorageFeesCollected grams           `msgpack:"storage_fees_collected" json:"storage_fees_collected"`
+	StorageFeesDue       *grams          `msgpack:"storage_fees_due" json:"storage_fees_due"`
 	StatusChange         AccStatusChange `msgpack:"status_change" json:"status_change"`
 }
 
 type trCreditPhase struct {
-	DueFeesCollected *uint64 `msgpack:"due_fees_collected" json:"due_fees_collected"`
-	Credit           uint64  `msgpack:"credit" json:"credit"`
+	DueFeesCollected *grams `msgpack:"due_fees_collected" json:"due_fees_collected"`
+	Credit           grams  `msgpack:"credit" json:"credit"`
 }
 
 type trComputePhaseSkipped struct {
@@ -103,7 +103,7 @@ type trComputePhaseVm struct {
 	Success          bool    `msgpack:"success" json:"success"`
 	MsgStateUsed     bool    `msgpack:"msg_state_used" json:"msg_state_used"`
 	AccountActivated bool    `msgpack:"account_activated" json:"account_activated"`
-	GasFees          uint64  `msgpack:"gas_fees" json:"gas_fees"`
+	GasFees          grams   `msgpack:"gas_fees" json:"gas_fees"`
 	GasUsed          uint64  `msgpack:"gas_used" json:"gas_used"`
 	GasLimit         uint64  `msgpack:"gas_limit" json:"gas_limit"`
 	GasCredit        *uint64 `msgpack:"gas_credit" json:"gas_credit"`
@@ -125,8 +125,8 @@ type trActionPhase struct {
 	Valid           bool             `msgpack:"valid" json:"valid"`
 	NoFunds         bool             `msgpack:"no_funds" json:"no_funds"`
 	StatusChange    AccStatusChange  `msgpack:"status_change" json:"status_change"`
-	TotalFwdFees    *uint64          `msgpack:"total_fwd_fees" json:"total_fwd_fees"`
-	TotalActionFees *uint64          `msgpack:"total_action_fees" json:"total_action_fees"`
+	TotalFwdFees    *grams           `msgpack:"total_fwd_fees" json:"total_fwd_fees"`
+	TotalActionFees *grams           `msgpack:"total_action_fees" json:"total_action_fees"`
 	ResultCode      *int32           `msgpack:"result_code" json:"result_code"`
 	ResultArg       *int32           `msgpack:"result_arg" json:"result_arg"`
 	TotActions      *uint16          `msgpack:"tot_actions" json:"tot_actions"`
@@ -143,22 +143,22 @@ type trBouncePhaseNegfunds struct {
 
 type trBouncePhaseNofunds struct {
 	MsgSize    storageUsedShort `msgpack:"msg_size" json:"msg_size"`
-	ReqFwdFees uint64           `msgpack:"req_fwd_fees" json:"req_fwd_fees"`
+	ReqFwdFees grams            `msgpack:"req_fwd_fees" json:"req_fwd_fees"`
 }
 
 type trBouncePhaseOk struct {
 	MsgSize storageUsedShort `msgpack:"msg_size" json:"msg_size"`
-	MsgFees uint64           `msgpack:"msg_fees" json:"msg_fees"`
-	FwdFees uint64           `msgpack:"fwd_fees" json:"fwd_fees"`
+	MsgFees grams            `msgpack:"msg_fees" json:"msg_fees"`
+	FwdFees grams            `msgpack:"fwd_fees" json:"fwd_fees"`
 }
 
 type trMessage struct {
 	Hash         hash    `msgpack:"hash" json:"hash"`
 	Source       *string `msgpack:"source" json:"source"`
 	Destination  *string `msgpack:"destination" json:"destination"`
-	Value        *uint64 `msgpack:"value" json:"value"`
-	FwdFee       *uint64 `msgpack:"fwd_fee" json:"fwd_fee"`
-	IhrFee       *uint64 `msgpack:"ihr_fee" json:"ihr_fee"`
+	Value        *grams  `msgpack:"value" json:"value"`
+	FwdFee       *grams  `msgpack:"fwd_fee" json:"fwd_fee"`
+	IhrFee       *grams  `msgpack:"ihr_fee" json:"ihr_fee"`
 	ExtraFlags   *string `msgpack:"extra_flags" json:"extra_flags"`
 	CreatedLt    *uint64 `msgpack:"created_lt" json:"created_lt"`
 	CreatedAt    *uint32 `msgpack:"created_at" json:"created_at"`
@@ -166,7 +166,7 @@ type trMessage struct {
 	IhrDisabled  *bool   `msgpack:"ihr_disabled" json:"ihr_disabled"`
 	Bounce       *bool   `msgpack:"bounce" json:"bounce"`
 	Bounced      *bool   `msgpack:"bounced" json:"bounced"`
-	ImportFee    *uint64 `msgpack:"import_fee" json:"import_fee"`
+	ImportFee    *grams  `msgpack:"import_fee" json:"import_fee"`
 	BodyBoc      string  `msgpack:"body_boc" json:"body_boc"`
 	InitStateBoc *string `msgpack:"init_state_boc" json:"init_state_boc"`
 	HashNorm     *hash   `msgpack:"hash_norm" json:"hash_norm"`
@@ -194,7 +194,7 @@ type transaction struct {
 	EndStatus              AccountStatus    `msgpack:"end_status" json:"end_status"`
 	InMsg                  *trMessage       `msgpack:"in_msg" json:"in_msg"`
 	OutMsgs                []trMessage      `msgpack:"out_msgs" json:"out_msgs"`
-	TotalFees              uint64           `msgpack:"total_fees" json:"total_fees"`
+	TotalFees              grams            `msgpack:"total_fees" json:"total_fees"`
 	AccountStateHashBefore hash             `msgpack:"account_state_hash_before" json:"account_state_hash_before"`
 	AccountStateHashAfter  hash             `msgpack:"account_state_hash_after" json:"account_state_hash_after"`
 	Description            transactionDescr `msgpack:"description" json:"description"`
@@ -667,7 +667,7 @@ func (n *TraceNode) ToTransaction() (*models.Transaction, error) {
 		PrevTransLt:              int64(n.Transaction.PrevTransLt),
 		OrigStatus:               origStatus,
 		EndStatus:                endStatus,
-		TotalFees:                int64(n.Transaction.TotalFees),
+		TotalFees:                n.Transaction.TotalFees.String(),
 		TotalFeesExtraCurrencies: map[string]string{},
 		AccountStateHashBefore:   models.HashType(*n.Transaction.AccountStateHashBefore.Base64Ptr()),
 		AccountStateHashAfter:    models.HashType(*n.Transaction.AccountStateHashAfter.Base64Ptr()),
@@ -698,18 +698,16 @@ func (n *TraceNode) ToTransaction() (*models.Transaction, error) {
 		if err != nil {
 			return nil, err
 		}
-		collected := int64(n.Transaction.Description.StoragePh.StorageFeesCollected)
-		st.StorageFeesCollected = &collected
-		st.StorageFeesDue = ptrInt64FromUint64(n.Transaction.Description.StoragePh.StorageFeesDue)
+		st.StorageFeesCollected = new(n.Transaction.Description.StoragePh.StorageFeesCollected.String())
+		st.StorageFeesDue = (*string)(n.Transaction.Description.StoragePh.StorageFeesDue)
 		st.StatusChange = &statusChange
 		t.Descr.StoragePh = &st
 	}
 
 	var cr models.CreditPhase
 	if n.Transaction.Description.CreditPh != nil {
-		cr.DueFeesCollected = ptrInt64FromUint64(n.Transaction.Description.CreditPh.DueFeesCollected)
-		credit := int64(n.Transaction.Description.CreditPh.Credit)
-		cr.Credit = &credit
+		cr.DueFeesCollected = (*string)(n.Transaction.Description.CreditPh.DueFeesCollected)
+		cr.Credit = new(n.Transaction.Description.CreditPh.Credit.String())
 		cr.CreditExtraCurrencies = map[string]string{}
 		t.Descr.CreditPh = &cr
 	}
@@ -731,8 +729,7 @@ func (n *TraceNode) ToTransaction() (*models.Transaction, error) {
 		co.Success = &vm.Success
 		co.MsgStateUsed = &vm.MsgStateUsed
 		co.AccountActivated = &vm.AccountActivated
-		gasFees := int64(vm.GasFees)
-		co.GasFees = &gasFees
+		co.GasFees = new(vm.GasFees.String())
 		gasUsed := int64(vm.GasUsed)
 		co.GasUsed = &gasUsed
 		gasLimit := int64(vm.GasLimit)
@@ -760,8 +757,8 @@ func (n *TraceNode) ToTransaction() (*models.Transaction, error) {
 		ap.Valid = &n.Transaction.Description.Action.Valid
 		ap.NoFunds = &n.Transaction.Description.Action.NoFunds
 		ap.StatusChange = &statusChange
-		ap.TotalFwdFees = ptrInt64FromUint64(n.Transaction.Description.Action.TotalFwdFees)
-		ap.TotalActionFees = ptrInt64FromUint64(n.Transaction.Description.Action.TotalActionFees)
+		ap.TotalFwdFees = (*string)(n.Transaction.Description.Action.TotalFwdFees)
+		ap.TotalActionFees = (*string)(n.Transaction.Description.Action.TotalActionFees)
 		ap.ResultCode = n.Transaction.Description.Action.ResultCode
 		ap.ResultArg = n.Transaction.Description.Action.ResultArg
 		ap.TotActions = ptrInt32FromUint16(n.Transaction.Description.Action.TotActions)
@@ -787,8 +784,7 @@ func (n *TraceNode) ToTransaction() (*models.Transaction, error) {
 			cells := int64(phase.MsgSize.Cells)
 			bits := int64(phase.MsgSize.Bits)
 			bp.MsgSize = &models.MsgSize{Cells: &cells, Bits: &bits}
-			reqFwdFees := int64(phase.ReqFwdFees)
-			bp.ReqFwdFees = &reqFwdFees
+			bp.ReqFwdFees = new(phase.ReqFwdFees.String())
 		} else {
 			btype := "ok"
 			bp.Type = &btype
@@ -796,10 +792,8 @@ func (n *TraceNode) ToTransaction() (*models.Transaction, error) {
 			cells := int64(phase.MsgSize.Cells)
 			bits := int64(phase.MsgSize.Bits)
 			bp.MsgSize = &models.MsgSize{Cells: &cells, Bits: &bits}
-			msgFees := int64(phase.MsgFees)
-			bp.MsgFees = &msgFees
-			fwdFees := int64(phase.FwdFees)
-			bp.FwdFees = &fwdFees
+			bp.MsgFees = new(phase.MsgFees.String())
+			bp.FwdFees = new(phase.FwdFees.String())
 		}
 		t.Descr.Bounce = &bp
 	}
@@ -842,10 +836,11 @@ func (m *trMessage) toMessage(traceId string, direction string, txLt uint64, txH
 		TraceId:              &traceIdHash,
 		Source:               ptrAccountAddress(m.Source),
 		Destination:          ptrAccountAddress(m.Destination),
-		Value:                ptrInt64FromUint64(m.Value),
+		Value:                (*string)(m.Value),
 		ValueExtraCurrencies: map[string]string{},
-		FwdFee:               m.FwdFee,
-		IhrFee:               m.IhrFee,
+		FwdFee:               (*string)(m.FwdFee),
+		IhrFee:               (*string)(m.IhrFee),
+		ImportFee:            (*string)(m.ImportFee),
 		ExtraFlags:           m.ExtraFlags,
 		CreatedLt:            m.CreatedLt,
 		CreatedAt:            m.CreatedAt,
@@ -857,9 +852,6 @@ func (m *trMessage) toMessage(traceId string, direction string, txLt uint64, txH
 		MessageContent:       &models.MessageContent{Hash: &bodyHashType, Body: new(models.BytesType(m.BodyBoc))},
 		InitStateHash:        initStateHash,
 		MsgHashNorm:          hashNorm,
-	}
-	if m.ImportFee != nil {
-		msg.ImportFee = new(fmt.Sprint(*m.ImportFee))
 	}
 	if initStateBoc != nil {
 		msg.InitState = &models.MessageContent{Hash: initStateHash, Body: new(models.BytesType(*initStateBoc))}

@@ -1,5 +1,7 @@
 package models
 
+import "math/big"
+
 type TraceMeta struct {
 	TraceState          string `json:"trace_state"`
 	Messages            int64  `json:"messages"`
@@ -35,7 +37,7 @@ type Trace struct {
 } // @name Trace
 
 type BalanceChangesResult struct {
-	Ton     map[AccountAddress]int64                     `json:"changes"`
-	Fees    map[AccountAddress]int64                     `json:"fees"`
+	Ton     map[AccountAddress]*big.Int                  `json:"changes" swaggertype:"object,integer"`
+	Fees    map[AccountAddress]*big.Int                  `json:"fees" swaggertype:"object,integer"`
 	Jettons map[AccountAddress]map[AccountAddress]string `json:"jettons"`
 }

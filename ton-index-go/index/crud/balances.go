@@ -7,6 +7,7 @@ import (
 	"math/big"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/parse"
@@ -28,16 +29,34 @@ const (
 
 var errTraceNotFound = errors.New("trace not found")
 
+// Grams are stored as numeric(38,0). A NULL field must stay distinct from zero.
+type grams struct {
+	*big.Int
+}
+
+func (g *grams) ScanText(src pgtype.Text) error {
+	if !src.Valid {
+		g.Int = nil
+		return nil
+	}
+	n, ok := new(big.Int).SetString(src.String, 10)
+	if !ok {
+		return errors.New("invalid integer amount in balance changes")
+	}
+	g.Int = n
+	return nil
+}
+
 type ShortMessage struct {
 	Hash        *models.HashType
 	BodyHash    *models.HashType
 	Source      *models.AccountAddress
 	Destination *models.AccountAddress
 	Opcode      *models.OpcodeType
-	Value       *int64
+	Value       grams
 	Direction   *string
-	FwdFee      *uint64
-	IhrFee      *uint64
+	FwdFee      grams
+	IhrFee      grams
 	Bounced     *bool
 	Body        *models.BytesType
 	Transaction *ShortTransaction
@@ -46,9 +65,9 @@ type ShortMessage struct {
 type ShortTransaction struct {
 	Hash                   models.HashType
 	Account                models.AccountAddress
-	TotalFees              *int64
-	Credit                 *int64
-	CreditDueFeesCollected *int64
+	TotalFees              grams
+	Credit                 grams
+	CreditDueFeesCollected grams
 	Aborted                *bool
 	Lt                     int64
 
@@ -56,26 +75,46 @@ type ShortTransaction struct {
 	InMsg   *ShortMessage
 }
 
+type amounts map[models.AccountAddress]*big.Int
+
+func (m amounts) at(addr models.AccountAddress) *big.Int {
+	if m[addr] == nil {
+		m[addr] = new(big.Int)
+	}
+	return m[addr]
+}
+
+func (m amounts) add(addr models.AccountAddress, amount grams) {
+	if amount.Int != nil {
+		total := m.at(addr)
+		total.Add(total, amount.Int)
+	}
+}
+
+func (m amounts) subtract(addr models.AccountAddress, amount grams) {
+	if amount.Int != nil {
+		total := m.at(addr)
+		total.Sub(total, amount.Int)
+	}
+}
+
 type BalanceChanges struct {
-	Value   map[models.AccountAddress]int64
-	Fees    map[models.AccountAddress]int64
+	Ton     amounts
+	Fees    amounts
 	Jettons map[models.AccountAddress]map[models.AccountAddress]*big.Int
 }
 
 func newBalanceChanges() *BalanceChanges {
 	return &BalanceChanges{
-		Value:   make(map[models.AccountAddress]int64),
-		Fees:    make(map[models.AccountAddress]int64),
+		Ton:     make(amounts),
+		Fees:    make(amounts),
 		Jettons: make(map[models.AccountAddress]map[models.AccountAddress]*big.Int),
 	}
 }
 
-func (v *BalanceChanges) addValue(addr models.AccountAddress, value int64) {
-	v.Value[addr] += value
-}
-
-func (v *BalanceChanges) addFees(addr models.AccountAddress, value int64) {
-	v.Fees[addr] += value
+func (v *BalanceChanges) addFees(addr models.AccountAddress, fee grams) {
+	v.Fees.add(addr, fee)
+	v.Ton.subtract(addr, fee)
 }
 
 func (v *BalanceChanges) addJetton(addr models.AccountAddress, jetton models.AccountAddress, value *big.Int, negate bool) {
@@ -103,17 +142,6 @@ func (v *BalanceChanges) pruneZeroJettons() {
 			delete(v.Jettons, addr)
 		}
 	}
-}
-
-func (v *BalanceChanges) getSummarizedBalanceChanges() map[models.AccountAddress]int64 {
-	balances := make(map[models.AccountAddress]int64, len(v.Value)+len(v.Fees))
-	for addr, value := range v.Value {
-		balances[addr] = value
-	}
-	for addr, value := range v.Fees {
-		balances[addr] -= value
-	}
-	return balances
 }
 
 type walletInfo struct {
@@ -245,26 +273,16 @@ func applyJettonChanges(bc *BalanceChanges, tx *ShortTransaction, wallets map[mo
 // Transactions that collect storage due fees in the credit phase deduct them
 // from credit while also including them in total_fees.
 func applyTxCredit(bc *BalanceChanges, tx *ShortTransaction) {
-	if tx.Credit != nil {
-		bc.addValue(tx.Account, *tx.Credit)
-	}
-	if tx.CreditDueFeesCollected != nil {
-		bc.addValue(tx.Account, *tx.CreditDueFeesCollected)
-	}
+	bc.Ton.add(tx.Account, tx.Credit)
+	bc.Ton.add(tx.Account, tx.CreditDueFeesCollected)
 }
 
 // Subtracts an outbound internal message's value, ihr_fee (delivered into
 // receiver credit when IHR is disabled), and fwd_fee from its sender.
 func applyOutboundDebit(bc *BalanceChanges, sender models.AccountAddress, msg *ShortMessage) {
-	if msg.Value != nil {
-		bc.addValue(sender, -*msg.Value)
-	}
-	if msg.IhrFee != nil {
-		bc.addValue(sender, -int64(*msg.IhrFee))
-	}
-	if msg.FwdFee != nil {
-		bc.addFees(sender, int64(*msg.FwdFee))
-	}
+	bc.Ton.subtract(sender, msg.Value)
+	bc.Ton.subtract(sender, msg.IhrFee)
+	bc.addFees(sender, msg.FwdFee)
 }
 
 // Computes TON, fee, and jetton balance deltas for either a full trace
@@ -281,9 +299,7 @@ func computeBalanceChanges(
 
 	if len(actionTxHashes) == 0 {
 		for _, tx := range txs {
-			if tx.TotalFees != nil {
-				bc.addFees(tx.Account, *tx.TotalFees)
-			}
+			bc.addFees(tx.Account, tx.TotalFees)
 			applyTxCredit(bc, tx)
 			for _, outMsg := range tx.OutMsgs {
 				if outMsg.Destination == nil {
@@ -342,9 +358,7 @@ func computeBalanceChanges(
 		if tx == skipInitTx {
 			continue
 		}
-		if tx.TotalFees != nil {
-			bc.addFees(tx.Account, *tx.TotalFees)
-		}
+		bc.addFees(tx.Account, tx.TotalFees)
 		applyTxCredit(bc, tx)
 		applyJettonChanges(bc, tx, wallets)
 

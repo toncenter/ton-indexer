@@ -187,11 +187,6 @@ func ScanTransaction(row pgx.Row) (*models.Transaction, error) {
 		return nil, err
 	}
 
-	// fix for incorrectly inserted data - gas_fees and gas_used were swapped
-	if co.GasFees != nil && co.GasUsed != nil && *co.GasFees < *co.GasUsed {
-		co.GasFees, co.GasUsed = co.GasUsed, co.GasFees
-	}
-
 	t.BlockRef = models.BlockId{Workchain: t.Workchain, Shard: t.Shard, Seqno: t.Seqno}
 	before.Hash, after.Hash = t.AccountStateHashBefore, t.AccountStateHashAfter
 	if before.AccountStatus != nil {

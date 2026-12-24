@@ -23,7 +23,8 @@ EMPTY = b64encode(sha256(bytes(2)).digest()).decode()
 EMPTY_BOC = "te6cckEBAQEAAgAAAEysuc0="
 BODY = "P+k4lxWGmOTUc7dEFNdJNxaw/DpwMQk0hz8AGdqsyrQ="
 BOC = "te6cckEBAQEABgAACAAAAADjAK8P"
-FEES = [None, 0, 2**63, 2**64, 2**120 - 1]
+MAX_GRAMS = 2**120 - 1
+FEES = [None, 0, 2**63, 2**64, MAX_GRAMS]
 
 
 def key(n):
@@ -175,6 +176,7 @@ def check_validator_snapshots(db, get):
 
 def block(db, height, hot):
     h = key(height)
+    fee = FEES[height - 100]
     start = 101 if height == 103 else height
     trace = key(start)
     ts = 2**31 + height
@@ -183,22 +185,41 @@ def block(db, height, hot):
         flags,gen_utime,start_lt,end_lt,validator_list_hash_short,gen_catchain_seqno,min_ref_mc_seqno,
         prev_key_block_seqno,vert_seqno,master_ref_seqno,rand_seed,created_by,tx_count,prev_blocks)
         VALUES (-1,-9223372036854775808,%s,%s,%s,%s,-239,0,false,false,false,false,false,false,false,
-        0,%s,%s,%s,0,0,0,0,0,0,%s,%s,1,'{}')""", (height, h, h, height, ts, height, height + 1, h, h))
+        0,%s,%s,%s,-2147483648,0,0,0,0,0,%s,%s,1,'{}')""", (height, h, h, height, ts, height, height + 1, h, h))
     db.execute("INSERT INTO shard_state VALUES (%s,-1,-9223372036854775808,%s)", (height, height))
     db.execute("""INSERT INTO transactions(account,hash,lt,block_workchain,block_shard,block_seqno,
         mc_block_seqno,trace_id,prev_trans_hash,prev_trans_lt,now,orig_status,end_status,total_fees,
         account_state_hash_before,account_state_hash_after,account_state_balance_after,
         account_state_balance_extra_currencies_after,account_state_status_after,account_state_code_hash_after,descr)
-        VALUES (%s,%s,%s,-1,-9223372036854775808,%s,%s,%s,%s,%s,%s,'active','active',1,%s,%s,
+        VALUES (%s,%s,%s,-1,-9223372036854775808,%s,%s,%s,%s,%s,%s,'active','active',%s,%s,%s,
         123456789012345678901,'{"1":"2"}','active',%s,'ord')""",
-        (ACCOUNT, h, height, height, height, trace, key(height - 1), height - 1, ts, key(1), key(2), key(3)))
+        (ACCOUNT, h, height, height, height, trace, key(height - 1), height - 1, ts,
+         fee if fee is not None else 1, key(1), key(2), key(3)))
     db.execute("""INSERT INTO messages(tx_hash,tx_lt,mc_seqno,msg_hash,direction,destination,created_at,
-        import_fee,body_hash,init_state_hash,trace_id) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-        (h, height, height, key(height + 1000), "out" if height == 103 else "in", ACCOUNT, ts, FEES[height - 100], EMPTY, BODY, trace))
+        value,fwd_fee,ihr_fee,extra_flags,import_fee,body_hash,init_state_hash,trace_id)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        (h, height, height, key(height + 1000), "out" if height == 103 else "in", ACCOUNT, ts,
+         fee, fee, fee, fee, fee, EMPTY, BODY, trace))
+    if height == 100:
+        db.execute("""UPDATE transactions SET descr='tick_tock', compute_skipped=false,
+            compute_gas_fees=0, compute_gas_used=9011 WHERE mc_block_seqno=100""")
+    elif height == 104:
+        db.execute("""UPDATE transactions SET storage_status_change='unchanged',
+            storage_fees_collected=total_fees, storage_fees_due=total_fees-1,
+            credit=total_fees, credit_due_fees_collected=%s, compute_skipped=false,
+            compute_gas_fees=total_fees, compute_gas_used=7, action_success=false,
+            action_total_fwd_fees=total_fees, action_total_action_fees=total_fees-2,
+            bounce='ok', bounce_msg_fees=total_fees, bounce_fwd_fees=total_fees-3
+            WHERE mc_block_seqno=104""", (2**63,))
+    elif height == 102:
+        db.execute("""UPDATE transactions SET bounce='nofunds', bounce_req_fwd_fees=%s
+            WHERE mc_block_seqno=102""", (MAX_GRAMS,))
     if height in (101, 103):
         db.execute("""INSERT INTO messages(tx_hash,tx_lt,mc_seqno,msg_hash,direction,created_lt,
-            source,destination,body_hash,init_state_hash,opcode,trace_id) VALUES (%s,%s,%s,%s,%s,101,%s,%s,%s,%s,0,%s)""",
-            (h, height, height, key(900), "out" if height == 101 else "in", ACCOUNT, ACCOUNT, BODY, EMPTY, trace))
+            source,destination,body_hash,init_state_hash,opcode,trace_id,value,fwd_fee,ihr_fee)
+            VALUES (%s,%s,%s,%s,%s,101,%s,%s,%s,%s,0,%s,%s,%s,%s)""",
+            (h, height, height, key(900), "out" if height == 101 else "in", ACCOUNT, ACCOUNT, BODY, EMPTY,
+             trace, MAX_GRAMS, 2**64, 2**63))
     if height == 104:
         for n in (903, 904):
             db.execute("""INSERT INTO messages(tx_hash,tx_lt,mc_seqno,msg_hash,direction,source,body_hash,trace_id)
@@ -275,9 +296,42 @@ def check_comment(msg):
     assert msg["message_content"]["decoded"] == {"@type": "text_comment", "type": "text_comment", "comment": ""}
 
 
+def check_amounts(get, txs):
+    tick = txs[0]["description"]
+    assert tick["type"] == "tick_tock"
+    assert tick["compute_ph"] == {"skipped": False, "gas_fees": "0", "gas_used": "9011"}
+    assert [tx["total_fees"] for tx in txs] == ["1", *map(str, FEES[1:])]
+    desc = txs[4]["description"]
+    assert desc["storage_ph"]["storage_fees_collected"] == str(MAX_GRAMS)
+    assert desc["storage_ph"]["storage_fees_due"] == str(MAX_GRAMS - 1)
+    assert desc["credit_ph"]["credit"] == str(MAX_GRAMS)
+    assert desc["credit_ph"]["due_fees_collected"] == str(2**63)
+    assert desc["compute_ph"]["gas_fees"] == str(MAX_GRAMS)
+    assert desc["action"]["total_fwd_fees"] == str(MAX_GRAMS)
+    assert desc["action"]["total_action_fees"] == str(MAX_GRAMS - 2)
+    assert desc["bounce"]["msg_fees"] == str(MAX_GRAMS)
+    assert desc["bounce"]["fwd_fees"] == str(MAX_GRAMS - 3)
+    assert txs[2]["description"]["bounce"]["req_fwd_fees"] == str(MAX_GRAMS)
+    for msg in (txs[1]["out_msgs"][0], txs[3]["in_msg"]):
+        assert (msg["value"], msg["fwd_fee"], msg["ihr_fee"]) == (str(MAX_GRAMS), str(2**64), str(2**63))
+
+    def check_delta(net, fees, **params):
+        result = get("balanceChanges", **params)
+        assert result["changes"] == {ACCOUNT: net}, result
+        assert result["fees"] == {ACCOUNT: fees}, result
+
+    check_delta(2**63, MAX_GRAMS, trace_id=key(104))
+    # Both actions debit the linked message. Only the full trace includes the final outbound message.
+    linked = MAX_GRAMS + 2**64 + 2**63
+    for action in (901, 902):
+        check_delta(-linked - 2**64, 2 * 2**64, action_id=key(action))
+    check_delta(-linked - 4 * 2**64, 3 * 2**64, trace_id=key(101))
+
+
 def check_complete(get):
     assert get("masterchainInfo")["last"]["seqno"] == 104
-    assert get("blocks", root_hash=key(103))["blocks"][0]["seqno"] == 103
+    block, = get("blocks", root_hash=key(103))["blocks"]
+    assert block["seqno"] == 103 and block["validator_list_hash_short"] == -(2**31)
     assert get("transactions", hash=key(103))["transactions"][0]["mc_block_seqno"] == 103
     assert get("transactionsByMasterchainBlock", seqno=102)["transactions"][0]["hash"] == key(102)
     assert get("masterchainBlockShardState", seqno=104)["blocks"][0]["seqno"] == 104
@@ -305,14 +359,15 @@ def check_complete(get):
         msg, = get("messages", msg_hash=key(n + 1000))["messages"]
         assert msg["message_content"]["body"] == EMPTY_BOC and msg["init_state"]["body"] == BOC
         fee = FEES[n - 100]
-        assert msg["import_fee"] == (str(fee) if fee is not None else None)
+        for field in ("value", "fwd_fee", "ihr_fee", "import_fee", "extra_flags"):
+            assert msg[field] == (str(fee) if fee is not None else None), (field, msg[field])
     pair, = get("messages", msg_hash=key(900))["messages"]
     assert pair["in_msg_tx_hash"] == key(103) and pair["out_msg_tx_hash"] == key(101)
     assert len(get("transactionsByMessage", msg_hash=key(900))["transactions"]) == 2
     adjacent, = get("adjacentTransactions", hash=key(101))["transactions"]
     assert adjacent["hash"] == key(103)
     check_comment(adjacent["in_msg"])
-    get("balanceChanges", trace_id=key(104))
+    check_amounts(get, page["transactions"])
     check_traces_and_actions(get)
 
 

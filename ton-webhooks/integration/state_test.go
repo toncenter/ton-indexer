@@ -52,6 +52,36 @@ func TestSourceRolesAndMissingWatermark(t *testing.T) {
 	}
 }
 
+func TestReaderExactAmounts(t *testing.T) {
+	const maxGrams = "1329227995784915872903807060280344575"
+	for _, mode := range []string{"standalone", "hot"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newReaderFixture(t)
+			if mode == "hot" {
+				f.useHot(t)
+			}
+			f.exec(t, `UPDATE transactions SET total_fees=$1::text::numeric, compute_skipped=false,
+				compute_gas_fees=0, compute_gas_used=9011 WHERE mc_block_seqno=101`, maxGrams)
+			f.exec(t, `INSERT INTO messages(tx_hash,tx_lt,mc_seqno,msg_hash,direction,body_hash,value,fwd_fee,ihr_fee)
+				SELECT hash,lt,mc_block_seqno,hash,'out',$1::text::tonhash,total_fees,18446744073709551616,9223372036854775808
+				FROM transactions WHERE mc_block_seqno=101`, string(parse.EmptyCellHash))
+			p := readPage(t, f.session(t, 10), complete(100), source.TransactionFilter{Accounts: []models.AccountAddress{fixtureAccount}})
+			if p.Status != source.Ready || len(p.Candidates) != 1 {
+				t.Fatal(p)
+			}
+			tx := p.Candidates[0].Transaction
+			co := tx.Descr.ComputePh
+			if tx.TotalFees != maxGrams || co == nil || co.GasFees == nil || *co.GasFees != "0" || co.GasUsed == nil || *co.GasUsed != 9011 {
+				t.Fatalf("unexpected transaction: %s", fixtureJSON(t, tx))
+			}
+			m := tx.OutMsgs[0]
+			if *m.Value != maxGrams || *m.FwdFee != "18446744073709551616" || *m.IhrFee != "9223372036854775808" || m.ImportFee != nil {
+				t.Fatalf("unexpected message: %s", fixtureJSON(t, m))
+			}
+		})
+	}
+}
+
 func TestHotMessageContents(t *testing.T) {
 	f := newReaderFixture(t)
 	f.useHot(t)
