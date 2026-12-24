@@ -694,6 +694,7 @@ func GetWalletStates(c *fiber.Ctx) error {
 // @Produce json
 // @success 200 {object} models.DNSRecordsResponse
 // @failure 400 {object} models.RequestError
+// @failure 422 {object} models.IndexError
 // @param wallet query string false "Wallet address in any form. DNS records that contain this address in wallet category will be returned."
 // @param domain query string false "Domain name to search for. DNS records with this exact domain name will be returned."
 // @param owner query string false "Real owner address in any form, including domains listed for sale."
@@ -785,7 +786,7 @@ func GetDNSRecords(c *fiber.Ctx) error {
 //
 // @description Returns active or unclaimed DNS auctions sorted by `auction_end_time` ascending.
 // @description With `bidder`, only auctions where that address is the current leading bidder.
-// @description Use `bidding` for open auctions and `won` for ended but unclaimed auctions.
+// @description An auction remains in `bidding` through `auction_end_time` (inclusive). It moves to `won` in the next second and stays there until claimed.
 // @description Claimed auctions are no longer returned.
 // @description Ordering for *bidding* and *all* can change between pages as auctions update; prefer larger limits.
 // @description Set *include_nft_items* to include NFT details. Available NFT and collection metadata is returned separately.
@@ -796,6 +797,7 @@ func GetDNSRecords(c *fiber.Ctx) error {
 // @Produce json
 // @success 200 {object} models.DNSAuctionsResponse
 // @failure 400 {object} models.RequestError
+// @failure 422 {object} models.IndexError
 // @param bidder query string false "Address of the current leading bidder; all auctions when omitted."
 // @param state query string false "Filter by auction state." Enums(all, won, bidding) default(all)
 // @param include_nft_items query bool false "Include NFT item details." default(false)
@@ -850,6 +852,7 @@ func GetDNSAuctions(c *fiber.Ctx) error {
 // @Produce json
 // @success 200 {object} models.DNSAuctionParticipationResponse
 // @failure 400 {object} models.RequestError
+// @failure 422 {object} models.IndexError
 // @param participant query string true "Participant address in any form."
 // @param after query string false "Opaque pagination cursor from *next_cursor* of the previous page."
 // @param limit query int32 false "Maximum rows to return." minimum(1) maximum(1000) default(100)

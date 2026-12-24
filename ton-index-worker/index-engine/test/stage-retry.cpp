@@ -76,8 +76,6 @@ class FlakyInsert final : public InsertManagerInterface {
     CHECK(attempt == 1);
     inserted.set_value({true});
   }
-  void get_trace_inventory(std::uint32_t, std::uint32_t, td::Promise<std::vector<TraceInventoryRow>>) override { UNREACHABLE(); }
-  void get_partitioned_seqno_bounds(td::Promise<std::pair<std::uint32_t, std::uint32_t>>) override { UNREACHABLE(); }
   void get_insert_queue_state(td::Promise<QueueState> p) override { p.set_value(QueueState{}); }
   void get_existing_seqnos(td::Promise<std::vector<std::uint32_t>>, std::int32_t, std::int32_t) override { UNREACHABLE(); }
   void ensure_resume_state_initialized(td::Promise<bool>, std::int32_t) override { UNREACHABLE(); }

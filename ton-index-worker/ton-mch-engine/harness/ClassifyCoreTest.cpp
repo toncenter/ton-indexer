@@ -879,12 +879,6 @@ void test_tier2_uncovered_workchain_miss_preserves_trace() {
   check("schema/tier2_uncovered_workchain/rows_retained", !result.rows.empty());
   check("schema/tier2_uncovered_workchain/writer_persists",
         should_persist_outcome(result.outcome));
-  BlockClassification block;
-  TraceClassificationResult trace;
-  trace.outcome = result.outcome;
-  block.traces.push_back(std::move(trace));
-  check("schema/tier2_uncovered_workchain/task_can_replace",
-        outcomes_allow_replacement(block));
 }
 
 void test_tier2_telemint_lookup_for_trace_reference_without_transaction() {

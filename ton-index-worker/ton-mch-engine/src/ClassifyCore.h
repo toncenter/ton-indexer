@@ -135,8 +135,6 @@ struct RunReport {
   std::map<std::uint32_t, BlockClassification> blocks;
 };
 
-bool outcomes_allow_replacement(const BlockClassification &bc);
-
 constexpr const char *trace_outcome_name(TraceOutcome o) {
   switch (o) {
     case TraceOutcome::classified: return "classified";

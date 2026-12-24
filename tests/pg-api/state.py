@@ -1,4 +1,5 @@
 """State and history enrichment in the v1.4 HTTP API. Uses disposable pgton databases."""
+from base64 import urlsafe_b64encode
 from contextlib import ExitStack
 import json
 import os
@@ -169,6 +170,40 @@ def check_state(get):
     assert get("multisig/orders", multisig_address=addr(10))["orders"][0]["address"] == addr(11)
     assert get("staking/nominatorPools/pool", pool=POOL)["validator_address"] == ACCOUNT
     assert get("staking/nominatorPools/nominator", nominator=ACCOUNT)["nominator_pools"][0]["balance"] == "7"
+
+
+def check_dns_cursors(get):
+    def cursor(member):
+        return urlsafe_b64encode(member.encode()).decode().rstrip("=")
+
+    for address in (" " + ITEM, "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c"):
+        after = cursor(f"{12:020}:{address}")
+        get("dns/records", owner=ACCOUNT, after=after, status=422)
+        get("dns/activeAuctions", after=after, status=422)
+        get("dns/auctions", participant=ACCOUNT, after=cursor(f"{12:020}:{address}:{key(12)}"), status=422)
+    get("dns/auctions", participant=ACCOUNT, after=cursor(f"{12:020}:{ITEM}:0x{'aa' * 32}"), status=422)
+    get("dns/activeAuctions", after=cursor(f"{2**64-1}:{ITEM}"), status=422)
+
+
+def check_dns_auction_end(db, get):
+    # Retry if the clock changes between setting the deadline and reading both views.
+    for _ in range(5):
+        now = int(time.time())
+        db.execute("UPDATE dns_entries SET auction_end_time=%s WHERE nft_item_address=%s", (now, ITEM))
+        bidding = get("dns/activeAuctions", state="bidding")["auctions"]
+        won = get("dns/activeAuctions", state="won")["auctions"]
+        bids = get("dns/auctions", participant=SALE)["auctions"]
+        if int(time.time()) == now:
+            item, = [a for a in bidding if a["nft_item_address"] == ITEM]
+            assert not item["finished"] and not won
+            bid, = [a for a in bids if a["nft_item_address"] == ITEM]
+            assert bid["participant"]["status"] == "leading"
+            break
+    else:
+        raise AssertionError("Could not check the auction at its exact deadline")
+    db.execute("UPDATE dns_entries SET auction_end_time=%s WHERE nft_item_address=%s", (now - 1, ITEM))
+    item, = get("dns/activeAuctions", state="won")["auctions"]
+    assert item["nft_item_address"] == ITEM and item["finished"]
 
 
 def check_wallet(get, published=True):
@@ -348,6 +383,8 @@ def run(role, archive=False):
             with api(pg) as get:
                 assert "self_assigned" not in get("dns/records", domain="mine.ton")["records"][0]
                 assert get("addressBook", address=ACCOUNT)[ACCOUNT]["domain"] == "a.ton"
+                check_dns_cursors(get)
+                check_dns_auction_end(state, get)
                 check_pagination(state, get)
         if role in ("standalone", "cold"):
             check_replica(state, pg, state_pg)

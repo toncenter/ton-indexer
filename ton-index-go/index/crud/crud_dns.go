@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strconv"
@@ -15,71 +16,72 @@ import (
 	"github.com/toncenter/ton-indexer/ton-index-go/index/rowdata"
 )
 
-// DNS lex cursors are raw index members "{20-digit zero-padded u64}:{nft_item_address}"
-// in URL-safe base64. Used by both /dns/activeAuctions (auction_end_time) and /dns/records?owner= (last_fill_up_time).
-func encodeDNSAuctionCursorMember(member string) string {
+type dnsCursorKind uint8
+
+const (
+	dnsOwnerCursor dnsCursorKind = iota
+	dnsAuctionCursor
+	dnsBidCursor
+)
+
+// A missing last_fill_up_time sorts after all timestamps.
+const dnsMissingFillUpSortKey = "18446744073709551615"
+
+type dnsCursor struct {
+	value uint64
+	item  models.AccountAddress
+	hash  models.HashType
+}
+
+func (c dnsCursor) encode() string {
+	member := fmt.Sprintf("%020d:%s", c.value, c.item)
+	if c.hash != "" {
+		member += ":" + string(c.hash)
+	}
 	return base64.RawURLEncoding.EncodeToString([]byte(member))
 }
 
-func encodeDNSAuctionCursor(sortValue int64, item models.AccountAddress) string {
-	return encodeDNSAuctionCursorMember(fmt.Sprintf("%020d:%s", sortValue, item))
-}
-
-const dnsMissingFillUpSortKey = "18446744073709551615"
-
-func decodeDNSAuctionCursor(cursor string) (string, error) {
-	raw, err := base64.RawURLEncoding.DecodeString(cursor)
-	if err != nil {
-		return "", fmt.Errorf("invalid after cursor")
+func decodeDNSCursor(after *string, kind dnsCursorKind) (*dnsCursor, error) {
+	if after == nil || *after == "" {
+		return nil, nil
 	}
-	member := string(raw)
-	if len(member) < 22 || member[20] != ':' {
-		return "", fmt.Errorf("invalid after cursor")
-	}
-	for _, c := range member[:20] {
-		if c < '0' || c > '9' {
-			return "", fmt.Errorf("invalid after cursor")
-		}
-	}
-	if _, err := strconv.ParseUint(member[:20], 10, 64); err != nil {
-		return "", fmt.Errorf("invalid after cursor")
-	}
-	addr, err := models.ParseAccountAddress(member[21:])
-	if err != nil || !addr.IsAddressStd() {
-		return "", fmt.Errorf("invalid after cursor")
-	}
-	return member, nil
-}
-
-// DNS auction participation cursors are raw bidder-index members
-// "{20-digit zero-padded lt}:{nft_item_address}:{tx_hash}" in URL-safe base64.
-func decodeDNSBidderCursor(cursor string) (*dnsBidKey, error) {
-	raw, err := base64.RawURLEncoding.DecodeString(cursor)
 	bad := models.IndexError{Code: 422, Message: "invalid after cursor"}
+	raw, err := base64.RawURLEncoding.DecodeString(*after)
 	if err != nil {
 		return nil, bad
 	}
-	member := string(raw)
-	if len(member) < 24 || member[20] != ':' {
+	key, item, ok := strings.Cut(string(raw), ":")
+	if !ok || len(key) != 20 {
 		return nil, bad
 	}
-	lt, err := strconv.ParseInt(member[:20], 10, 64)
-	if err != nil || lt < 0 {
+	value, err := strconv.ParseUint(key, 10, 64)
+	missingFillUp := kind == dnsOwnerCursor && value == math.MaxUint64
+	if err != nil || (value > math.MaxInt64 && !missingFillUp) {
 		return nil, bad
 	}
-	rest := member[21:]
-	lastColon := strings.LastIndexByte(rest, ':')
-	if lastColon <= 0 || lastColon >= len(rest)-1 {
+	c := dnsCursor{value: value}
+	if kind == dnsBidCursor {
+		i := strings.LastIndexByte(item, ':')
+		if i < 0 {
+			return nil, bad
+		}
+		hash, err := models.ParseHashType(item[i+1:])
+		if err != nil {
+			return nil, bad
+		}
+		c.hash = *hash
+		item = item[:i]
+	}
+	addr, err := models.ParseAccountAddressStruct(item)
+	if err != nil || addr.Kind != models.AddressStd {
 		return nil, bad
 	}
-	item, hash := rest[:lastColon], rest[lastColon+1:]
-	if a, err := models.ParseAccountAddress(item); err != nil || !a.IsAddressStd() {
+	c.item = models.AccountAddress(addr.String())
+	// Accept only the canonical address and hash formats emitted by the API.
+	if c.encode() != *after {
 		return nil, bad
 	}
-	if _, err := models.ParseHashBytes(hash); err != nil {
-		return nil, bad
-	}
-	return &dnsBidKey{LT: lt, Item: models.AccountAddress(item), Hash: models.HashType(hash)}, nil
+	return &c, nil
 }
 
 func dnsRecordAddressList(records []models.DNSRecord) []models.AccountAddress {
@@ -110,6 +112,10 @@ func (db *DbClient) QueryDNSRecords(req models.DNSRecordsRequest, settings model
 	ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
 	defer cancel_ctx()
 
+	after, err := decodeDNSCursor(req.After, dnsOwnerCursor)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	conn, releaseConn, err := db.stateSnapshot(settings)
 	if err != nil {
 		return nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
@@ -161,13 +167,9 @@ func (db *DbClient) QueryDNSRecords(req models.DNSRecordsRequest, settings model
         JOIN nft_items n ON n.address = d.nft_item_address AND NOT n.destroyed
         WHERE n.real_owner = $1 AND NOT d.destroyed`
 		args = []interface{}{req.Owner}
-		if req.After != nil && *req.After != "" {
-			member, err := decodeDNSAuctionCursor(*req.After)
-			if err != nil {
-				return nil, nil, nil, models.IndexError{Code: 422, Message: err.Error()}
-			}
+		if after != nil {
 			query += ` AND (COALESCE(d.last_fill_up_time, ` + dnsMissingFillUpSortKey + `), d.nft_item_address) > ($2::numeric, $3::tonaddr)`
-			args = append(args, member[:20], member[21:])
+			args = append(args, strconv.FormatUint(after.value, 10), after.item)
 		}
 		query += `
         ORDER BY COALESCE(d.last_fill_up_time, ` + dnsMissingFillUpSortKey + `) ASC, d.nft_item_address ASC ` + limit_query
@@ -215,11 +217,11 @@ func (db *DbClient) QueryDNSRecords(req models.DNSRecordsRequest, settings model
 	var nextCursor *string
 	if req.Owner != nil && int32(len(records)) == limit && len(records) > 0 {
 		last := records[len(records)-1]
-		lastTime := dnsMissingFillUpSortKey
+		key := dnsCursor{value: math.MaxUint64, item: last.NftItemAddress}
 		if last.LastFillUpTime != nil {
-			lastTime = strconv.FormatInt(*last.LastFillUpTime, 10)
+			key.value = uint64(*last.LastFillUpTime)
 		}
-		cursor := encodeDNSAuctionCursorMember(fmt.Sprintf("%020s:%s", lastTime, last.NftItemAddress))
+		cursor := key.encode()
 		nextCursor = &cursor
 	}
 
@@ -237,7 +239,6 @@ func (db *DbClient) QueryDNSRecords(req models.DNSRecordsRequest, settings model
 	return records, book, nextCursor, nil
 }
 
-// Drop stale index hits whose payload no longer contains an auction.
 func dnsRecordsToAuctions(records []models.DNSAuctionRecord, now int64) []models.DNSAuction {
 	auctions := make([]models.DNSAuction, 0, len(records))
 	for _, r := range records {
@@ -251,7 +252,7 @@ func dnsRecordsToAuctions(records []models.DNSAuctionRecord, now int64) []models
 			MaxBidAmount:   r.MaxBidAmount,
 			AuctionEndTime: r.AuctionEndTime,
 			LastFillUpTime: r.LastFillUpTime,
-			Finished:       *r.AuctionEndTime <= now,
+			Finished:       now > *r.AuctionEndTime,
 		})
 	}
 	return auctions
@@ -322,13 +323,10 @@ func (db *DbClient) QueryDNSAuctions(req models.DNSAuctionsRequest, settings mod
 	ctx, cancel_ctx := context.WithTimeout(context.Background(), settings.Timeout)
 	defer cancel_ctx()
 
-	// Validate the cursor up front so a malformed value is a 422.
-	if req.After != nil && *req.After != "" {
-		if _, err := decodeDNSAuctionCursor(*req.After); err != nil {
-			return nil, nil, nil, nil, models.IndexError{Code: 422, Message: err.Error()}
-		}
+	after, err := decodeDNSCursor(req.After, dnsAuctionCursor)
+	if err != nil {
+		return nil, nil, nil, nil, err
 	}
-
 	conn, releaseConn, err := db.stateSnapshot(settings)
 	if err != nil {
 		return nil, nil, nil, nil, models.IndexError{Code: 500, Message: err.Error()}
@@ -356,22 +354,14 @@ func (db *DbClient) QueryDNSAuctions(req models.DNSAuctionsRequest, settings mod
 	switch req.State {
 	case "won":
 		args = append(args, now)
-		query += fmt.Sprintf(` AND auction_end_time <= $%d`, len(args))
+		query += fmt.Sprintf(` AND auction_end_time < $%d`, len(args))
 	case "bidding":
 		args = append(args, now)
-		query += fmt.Sprintf(` AND auction_end_time > $%d`, len(args))
+		query += fmt.Sprintf(` AND auction_end_time >= $%d`, len(args))
 	}
-	if req.After != nil && *req.After != "" {
-		member, err := decodeDNSAuctionCursor(*req.After)
-		if err != nil {
-			return nil, nil, nil, nil, models.IndexError{Code: 422, Message: err.Error()}
-		}
-		cursorEndTime, err := strconv.ParseInt(member[:20], 10, 64)
-		if err != nil {
-			return nil, nil, nil, nil, models.IndexError{Code: 422, Message: "invalid after cursor"}
-		}
+	if after != nil {
 		query += fmt.Sprintf(` AND (auction_end_time, nft_item_address) > ($%d, $%d::tonaddr)`, len(args)+1, len(args)+2)
-		args = append(args, cursorEndTime, member[21:])
+		args = append(args, int64(after.value), after.item)
 	}
 	query += `
 		ORDER BY auction_end_time ASC, nft_item_address ASC ` + limit_query
@@ -396,12 +386,11 @@ func (db *DbClient) QueryDNSAuctions(req models.DNSAuctionsRequest, settings mod
 	}
 	auctions := dnsRecordsToAuctions(records, now)
 
-	// Cursor advances over the raw fetched page (pre settle-race filtering) so dropped rows can't stall pagination.
 	var next_cursor *string
 	if int32(len(records)) == limit && len(records) > 0 {
 		last := records[len(records)-1]
 		if last.AuctionEndTime != nil {
-			cursor := encodeDNSAuctionCursor(*last.AuctionEndTime, last.NftItemAddress)
+			cursor := dnsCursor{value: uint64(*last.AuctionEndTime), item: last.NftItemAddress}.encode()
 			next_cursor = &cursor
 		}
 	}
@@ -642,8 +631,8 @@ type dnsBidKey struct {
 	Hash      models.HashType
 }
 
-func (k dnsBidKey) cursor() string {
-	return encodeDNSAuctionCursorMember(fmt.Sprintf("%020d:%s:%s", k.LT, k.Item, k.Hash))
+func (k dnsBidKey) cursor() *dnsCursor {
+	return &dnsCursor{value: uint64(k.LT), item: k.Item, hash: k.Hash}
 }
 
 func loadDNSAuctions(ctx context.Context, conn SQLQueryer, items []string, participant models.AccountAddress, byBid map[models.HashType]groupedDNSAuction) error {
@@ -703,7 +692,7 @@ type dnsParticipationRow struct {
 
 // Only the last bid by this participant represents an auction. Load each item's
 // full history once so repeated bids on opposite sides of a cursor stay grouped.
-func (db *DbClient) dnsBidPage(ctx context.Context, participant models.AccountAddress, after *dnsBidKey, limit int, settings models.RequestSettings) ([]dnsParticipationRow, error) {
+func (db *DbClient) dnsBidPage(ctx context.Context, participant models.AccountAddress, after *dnsCursor, limit int, settings models.RequestSettings) ([]dnsParticipationRow, error) {
 	fc, release, err := db.historySnapshot(settings)
 	if err != nil {
 		return nil, err
@@ -724,7 +713,7 @@ func (db *DbClient) dnsBidPage(ctx context.Context, participant models.AccountAd
 		args := []any{participant, batch}
 		if after != nil {
 			query += ` AND (tx_lt,nft_item_address,tx_hash)<($3,$4,$5)`
-			args = append(args, after.LT, after.Item, after.Hash)
+			args = append(args, int64(after.value), after.item, after.hash)
 		}
 		rows, err := conn.Query(ctx, query+` ORDER BY tx_lt DESC,nft_item_address DESC,tx_hash DESC LIMIT $2`, args...)
 		if err != nil {
@@ -757,7 +746,7 @@ func (db *DbClient) dnsBidPage(ctx context.Context, participant models.AccountAd
 		if len(keys) < batch {
 			break
 		}
-		after = &keys[len(keys)-1]
+		after = keys[len(keys)-1].cursor()
 	}
 	return page, nil
 }
@@ -769,13 +758,9 @@ func (db *DbClient) QueryDNSAuctionParticipation(req models.DNSAuctionParticipat
 		return nil, nil, nil, err
 	}
 	limit := pageLimit(req.GetLimitParams(), settings)
-	var after *dnsBidKey
-	if req.After != nil && *req.After != "" {
-		var err error
-		after, err = decodeDNSBidderCursor(*req.After)
-		if err != nil {
-			return nil, nil, nil, err
-		}
+	after, err := decodeDNSCursor(req.After, dnsBidCursor)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	page, err := db.dnsBidPage(ctx, *req.Participant, after, limit+1, settings)
 	if err != nil {
@@ -784,7 +769,7 @@ func (db *DbClient) QueryDNSAuctionParticipation(req models.DNSAuctionParticipat
 	var next *string
 	if len(page) > limit {
 		page = page[:limit]
-		cursor := page[limit-1].key.cursor()
+		cursor := page[limit-1].key.cursor().encode()
 		next = &cursor
 	}
 	book := models.AddressBook{}

@@ -31,13 +31,6 @@
 
 namespace mch {
 
-bool outcomes_allow_replacement(const BlockClassification &bc) {
-  return std::all_of(bc.traces.begin(), bc.traces.end(), [](const TraceClassificationResult &trace) {
-    return should_persist_outcome(trace.outcome) || trace.outcome == TraceOutcome::skipped_capped ||
-           trace.outcome == TraceOutcome::skipped_lone_tick_tock || trace.outcome == TraceOutcome::skipped_broken;
-  });
-}
-
 static std::string exception_message_with_prefixes(std::exception_ptr error,
                                                    const char *vm_prefix,
                                                    const char *exception_prefix) {

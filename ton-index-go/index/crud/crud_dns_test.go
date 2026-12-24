@@ -1,6 +1,8 @@
 package crud
 
 import (
+	"encoding/base64"
+	"math"
 	"testing"
 
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
@@ -194,11 +196,35 @@ func TestGroupAndParticipateDNSAuctions(t *testing.T) {
 	}
 }
 
-// Rows without last_fill_up_time sort under the u64 max key; the cursor must decode it.
-func TestDNSCursorMissingFillUpKey(t *testing.T) {
-	m := dnsMissingFillUpSortKey + ":" + testItemA
-	got, err := decodeDNSAuctionCursor(encodeDNSAuctionCursorMember(m))
-	if err != nil || got != m {
-		t.Fatalf("decode %q: got (%q, %v)", m, got, err)
+func TestDNSCursor(t *testing.T) {
+	const hash = "IINLe3KxEhR+Gy+0V7hOdNGjDwT3N9T2KmaOlVLSty8="
+	for _, tc := range []struct {
+		kind   dnsCursorKind
+		key    dnsCursor
+		member string
+	}{
+		{dnsOwnerCursor, dnsCursor{value: math.MaxUint64, item: testItemA}, dnsMissingFillUpSortKey + ":" + testItemA},
+		{dnsAuctionCursor, dnsCursor{value: 0, item: testAlice}, "00000000000000000000:" + testAlice},
+		{dnsBidCursor, dnsCursor{value: math.MaxInt64, item: testBob, hash: hash}, "09223372036854775807:" + testBob + ":" + hash},
+	} {
+		encoded := base64.RawURLEncoding.EncodeToString([]byte(tc.member))
+		if tc.key.encode() != encoded {
+			t.Fatalf("unexpected encoding for %q", tc.member)
+		}
+		got, err := decodeDNSCursor(&encoded, tc.kind)
+		if err != nil || got == nil || *got != tc.key {
+			t.Fatalf("decode %q: got (%v, %v)", encoded, got, err)
+		}
+	}
+}
+
+func TestDNSAuctionFinished(t *testing.T) {
+	bidder := models.AccountAddress(testAlice)
+	records := []models.DNSAuctionRecord{{MaxBidAddress: &bidder, AuctionEndTime: i64Ptr(100)}}
+	for _, now := range []int64{99, 100, 101} {
+		auctions := dnsRecordsToAuctions(records, now)
+		if len(auctions) != 1 || auctions[0].Finished != (now == 101) {
+			t.Fatalf("now=%d: got %+v", now, auctions)
+		}
 	}
 }
