@@ -100,6 +100,11 @@ def main():
                   "validator_elections", "validator_election_participants", "validator_cycles",
                   "validator_cycle_members", "validator_complaints", "validator_round_results", "pq_key_publications"):
         left, right = read(REFERENCE, table), read(COLD, table)
+        if table.startswith("validator_"):
+            for row in left:
+                for field in ("validator_pubkey", "adnl_addr", "complaint_hash", "vset_id", "vset_hash"):
+                    if value := row.get(field):
+                        row[field] = base64.b64encode(bytes.fromhex(value)).decode()
         if table == "blocks":
             seqnos = sorted(b["seqno"] for b in right if b["workchain"] == -1)
             assert seqnos == list(range(int(os.environ["A"]), int(os.environ["B"]) + 1))

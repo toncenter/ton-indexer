@@ -161,7 +161,7 @@ td::Result<GetGemsNftAuction::Result> GetGemsNftAuction::detect(
     data.last_bid_at = stack[18].as_int()->to_long();
     data.is_canceled = stack[19].as_int()->to_long() != 0;
     data.step_time = stack[20].as_int()->to_long();
-    data.last_query_id = stack[21].as_int()->to_long();
+    TRY_RESULT_ASSIGN(data.last_query_id, convert::to_uint64(stack[21].as_int()));
 
     auto jetton_wallet_cs = stack[22].as_slice();
     if (jetton_wallet_cs->size() == 2 && jetton_wallet_cs->prefetch_ulong(2) == 0) {

@@ -110,6 +110,12 @@ void append_accounts(PreparedCopyBatch& batch, std::vector<AccountRows> parts) {
 }
 
 namespace {
+std::optional<td::Bits256> auction_public_key(const std::optional<td::RefInt256>& value) {
+  td::Bits256 key;
+  if (!value || value->is_null() || !(*value)->export_bytes(key.data(), 32, false)) return std::nullopt;
+  return key;
+}
+
 void prepare_nfts(PreparedCopyBatch& batch, const std::vector<InterfaceRow>& values, bool live) {
   StateTable items(batch, "nft_items", {
       "source_mc_seqno", "address", "init", "index", "collection_address", "owner_address", "content",
@@ -154,13 +160,12 @@ void prepare_nfts(PreparedCopyBatch& batch, const std::vector<InterfaceRow>& val
       sale(seqno, *s, s->sold_at, s->sold_query_id, s->jetton_price_dict.empty() ? std::nullopt : content(s->jetton_price_dict));
     } else if (const auto* a = std::get_if<schema::GetGemsNftAuctionData>(&value)) {
       touched.insert(a->nft_addr);
-      std::optional<std::string> key;
-      if (a->public_key) key = (*a->public_key)->to_hex_string();
       auctions.insert_row(std::make_tuple(seqno, a->address, a->end, a->end_time, a->mp_addr, a->nft_addr,
           a->nft_owner, a->last_bid, a->last_member, a->min_step, a->mp_fee_addr, a->mp_fee_factor, a->mp_fee_base,
           a->royalty_fee_addr, a->royalty_fee_factor, a->royalty_fee_base, a->max_bid, a->min_bid, a->created_at,
           a->last_bid_at, a->is_canceled, a->activated, a->step_time, a->last_query_id, a->jetton_wallet,
-          a->jetton_master, a->is_broken_state, key, a->last_transaction_lt, a->code_hash, a->data_hash));
+          a->jetton_master, a->is_broken_state, auction_public_key(a->public_key), a->last_transaction_lt,
+          a->code_hash, a->data_hash));
     }
   }
   if (live) {

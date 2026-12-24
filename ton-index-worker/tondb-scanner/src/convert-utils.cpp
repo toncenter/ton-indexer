@@ -9,6 +9,13 @@
 #include "td/utils/base64.h"
 #include "convert-utils.h"
 
+td::Result<uint64_t> convert::to_uint64(const td::RefInt256& value) {
+  td::BitArray<64> bits;
+  if (!value->export_bytes(bits.data(), 8, false)) {
+    return td::Status::Error("integer out of uint64 range");
+  }
+  return bits.to_ulong();
+}
 
 namespace {
 

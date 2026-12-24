@@ -203,8 +203,8 @@ def suite(env, binary, migrate, psql):
             (id,mc_seqno,mc_root_hash,testnet,max_data_depth,shard_count,range_count)
             VALUES(1,12,repeat('a',64)::tonhash,false,0,1,1);
             INSERT INTO _ton_state_scan_ranges VALUES('masterchain',0,1);
-            INSERT INTO latest_account_states(source_mc_seqno,account,hash)
-            VALUES(12,('0:'||repeat('1',64))::tonaddr,repeat('b',64)::tonhash)""")
+            INSERT INTO latest_account_states(source_mc_seqno,account,hash,balance,account_status,last_trans_hash,last_trans_lt)
+            VALUES(12,('0:'||repeat('1',64))::tonaddr,repeat('b',64)::tonhash,0,'active',repeat('0',64)::tonhash,1)""")
         if archive:
             sql(db, "UPDATE _ton_state_snapshot SET dns_from=1,dns_writers=0")
         run(psql, "-Xq", "-v", "seqno=12", "-v", "first=" + str(int(archive)),
@@ -217,8 +217,8 @@ def suite(env, binary, migrate, psql):
             s = h if local else create(name + "_state", "state")
             snapshot(s, archive)
             if archive:
-                sql(h, """INSERT INTO blocks(workchain,shard,seqno,mc_block_seqno,root_hash)
-                    SELECT -1,1,i,i,repeat('a',64)::tonhash FROM generate_series(1,12) i""")
+                sql(h, """INSERT INTO blocks(workchain,shard,seqno,mc_block_seqno,root_hash,file_hash,gen_utime,start_lt,end_lt,tx_count,global_id)
+                    SELECT -1,1,i,i,repeat('a',64)::tonhash,repeat('0',64)::tonhash,0,0,0,0,-239 FROM generate_series(1,12) i""")
                 run(psql, "-Xq", "-v", "first=1", "-v", "last=12", "-f", root / "init-archive-progress.sql", db=h)
             run(*args(h, s, 999, 16))
             check(h, s, 16)
@@ -227,8 +227,8 @@ def suite(env, binary, migrate, psql):
 
     h = create("wrong_snapshot", "standalone")
     snapshot(h, True)
-    sql(h, """INSERT INTO blocks(workchain,shard,seqno,mc_block_seqno,root_hash)
-              VALUES(-1,1,12,12,repeat('b',64)::tonhash);
+    sql(h, """INSERT INTO blocks(workchain,shard,seqno,mc_block_seqno,root_hash,file_hash,gen_utime,start_lt,end_lt,tx_count,global_id)
+              VALUES(-1,1,12,12,repeat('b',64)::tonhash,repeat('0',64)::tonhash,0,0,0,0,-239);
               INSERT INTO _ton_indexer_progress(id,finalized_mc_seqno) VALUES(1,12)""")
     run(*args(h, h), error="root differs from snapshot")
     assert sql(h, "SELECT live_from IS NULL FROM _ton_state_watermark") == "t"
@@ -276,8 +276,8 @@ def suite(env, binary, migrate, psql):
 
     sql(h, """INSERT INTO dns_auction_events(tx_hash,tx_lt,tx_now,mc_seqno,nft_item_address,claimed,released)
               VALUES(repeat('a',64)::tonhash,1010,1700000101,101,('0:'||repeat('1',64))::tonaddr,true,false);
-              INSERT INTO blocks(workchain,shard,seqno,mc_block_seqno,end_lt,gen_utime)
-              VALUES(0,1,1,106,9999,1800000000);
+              INSERT INTO blocks(workchain,shard,seqno,mc_block_seqno,end_lt,gen_utime,root_hash,file_hash,start_lt,tx_count,global_id)
+              VALUES(0,1,1,106,9999,1800000000,repeat('a',64)::tonhash,repeat('b',64)::tonhash,0,0,-239);
               CREATE SEQUENCE attempts;
               CREATE FUNCTION reject_once() RETURNS trigger LANGUAGE plpgsql AS $$
               BEGIN

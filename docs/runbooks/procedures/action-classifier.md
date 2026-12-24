@@ -83,8 +83,11 @@ ton-index-postgres --pg "$PG" --db "$TON_DB" --working-dir "$WORK" \
 Флаг `--mch-task-once` завершает процесс, когда нет доступных задач.
 Проверьте в том числе отложенные и занятые задачи.
 
+Для блока задаётся только `mc_seqno`, для трейса — только `trace_id`.
+Необязательный `trace_sort_seqno` задаёт место трейса в очереди по высоте блока.
+
 ```sql
-SELECT id, mc_seqno, trace_id, claimed_at, start_after
+SELECT id, mc_seqno, trace_id, trace_sort_seqno, claimed_at, start_after
 FROM _classifier_tasks ORDER BY id LIMIT 50;
 ```
 

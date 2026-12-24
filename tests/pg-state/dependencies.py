@@ -59,7 +59,8 @@ def check_dns(history, target):
     sql(target, f"""INSERT INTO nft_items (source_mc_seqno,address,collection_address)
                      VALUES (12,'{item}','{root}'), (12,'{other}','{root}')""")
     run(*cmd, error="incomplete archive")
-    sql(history, "INSERT INTO blocks(workchain,shard,seqno,mc_block_seqno) SELECT -1,0,i,i FROM generate_series(10,13) i")
+    sql(history, """INSERT INTO blocks(workchain,shard,seqno,mc_block_seqno,root_hash,file_hash,gen_utime,start_lt,end_lt,tx_count,global_id)
+        SELECT -1,0,i,i,repeat('0',64)::tonhash,repeat('0',64)::tonhash,0,0,0,0,-239 FROM generate_series(10,13) i""")
     # One-cell BOC with opcode, query_id and the 256-bit wallet key.
     boc = bytes.fromhex("b5ee9c7201010101002e0000584eb1f0f9") + bytes(8) + hashlib.sha256(b"wallet").digest()
     body_hash = encoded(hashlib.sha256(boc).digest())
@@ -69,10 +70,11 @@ def check_dns(history, target):
         tx = encoded(bytes([lt]) * 32)
         sql(history, f"""
             INSERT INTO transactions(account,hash,lt,mc_block_seqno,account_state_hash_before,
-                                     account_state_hash_after,descr,aborted,compute_success)
-            VALUES ('{address}','{tx}',{lt},{mc},'{tx}','{tx}','ord',{lt == 30},{lt != 31});
-            INSERT INTO messages(tx_hash,tx_lt,mc_seqno,msg_hash,direction,source,destination,opcode,bounced,body_hash)
-            VALUES ('{tx}',{lt},{mc},'{tx}','in','{writer}','{address}',{op},{lt == 32},'{body_hash}')""")
+                                     account_state_hash_after,descr,aborted,compute_success,
+                                     block_workchain,block_shard,block_seqno,now,orig_status,end_status,total_fees)
+            VALUES ('{address}','{tx}',{lt},{mc},'{tx}','{tx}','ord',{lt == 30},{lt != 31},-1,0,{mc},1,'active','active',0);
+            INSERT INTO messages(tx_hash,tx_lt,mc_seqno,msg_hash,direction,source,destination,opcode,bounced,body_hash,trace_id)
+            VALUES ('{tx}',{lt},{mc},'{tx}','in','{writer}','{address}',{op},{lt == 32},'{body_hash}','{tx}')""")
     run(*cmd, error="missing or invalid")
     sql(history, f"INSERT INTO message_contents VALUES ('{body_hash}','{encoded(boc)}')")
     with tempfile.TemporaryDirectory() as tmp:

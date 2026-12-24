@@ -138,14 +138,14 @@ type ValidatorElectionParticipant struct {
 	ValidatorPubkey    string         `json:"validator_pubkey"`
 	ValidatorIndex     *int32         `json:"validator_index,omitempty"`
 	Stake              string         `json:"stake"`
-	MaxFactor          int32          `json:"max_factor"`
+	MaxFactor          int64          `json:"max_factor"`
 	StakeHolderAddress AccountAddress `json:"stake_holder_address"`
 	AdnlAddr           string         `json:"adnl_addr"`
 } // @name ValidatorElectionParticipant
 
 type ValidatorElection struct {
-	ElectionId        int32                          `json:"election_id"`
-	ElectClose        int32                          `json:"elect_close"`
+	ElectionId        int64                          `json:"election_id"`
+	ElectClose        int64                          `json:"elect_close"`
 	MinStake          string                         `json:"min_stake"`
 	TotalStake        string                         `json:"total_stake"`
 	TotalParticipants int32                          `json:"total_participants"`
@@ -169,22 +169,22 @@ type ValidatorCycleValidator struct {
 	// MaxFactor is the participant's raw declared max stake factor (65536 = 1.0), not the effective one.
 	// The elector caps it at the cycle's max_stake_factor when computing Stake, so the effective factor a
 	// consumer should use to relate Stake and MaxFactor is min(MaxFactor, ValidatorCycle.MaxStakeFactor).
-	MaxFactor  *int32               `json:"max_factor,omitempty"`
+	MaxFactor  *int64               `json:"max_factor,omitempty"`
 	Complaints []ValidatorComplaint `json:"complaints"`
 } // @name ValidatorCycleValidator
 
 type ValidatorCycle struct {
-	ElectionId           *int32                    `json:"election_id,omitempty"`
-	CycleStart           int32                     `json:"cycle_start"`
-	CycleEnd             int32                     `json:"cycle_end"`
+	ElectionId           *int64                    `json:"election_id,omitempty"`
+	CycleStart           int64                     `json:"cycle_start"`
+	CycleEnd             int64                     `json:"cycle_end"`
 	Total                int32                     `json:"total"`
 	Main                 int32                     `json:"main"`
 	TotalWeight          string                    `json:"total_weight"`
 	TotalStake           *string                   `json:"total_stake,omitempty"`
-	ValidatorsElectedFor int32                     `json:"validators_elected_for"`
-	ElectionsStartBefore int32                     `json:"elections_start_before"`
-	ElectionsEndBefore   int32                     `json:"elections_end_before"`
-	StakeHeldFor         int32                     `json:"stake_held_for"`
+	ValidatorsElectedFor int64                     `json:"validators_elected_for"`
+	ElectionsStartBefore int64                     `json:"elections_start_before"`
+	ElectionsEndBefore   int64                     `json:"elections_end_before"`
+	StakeHeldFor         int64                     `json:"stake_held_for"`
 	MaxValidators        int32                     `json:"max_validators"`
 	MaxMainValidators    int32                     `json:"max_main_validators"`
 	MinValidators        int32                     `json:"min_validators"`
@@ -193,7 +193,7 @@ type ValidatorCycle struct {
 	MinStakeLimit        string                    `json:"min_stake_limit"`
 	MaxStakeLimit        string                    `json:"max_stake_limit"`
 	MinTotalStake        string                    `json:"min_total_stake"`
-	MaxStakeFactor       int32                     `json:"max_stake_factor"`
+	MaxStakeFactor       int64                     `json:"max_stake_factor"`
 	Validators           []ValidatorCycleValidator `json:"validators,omitempty"`
 } // @name ValidatorCycle
 
@@ -210,19 +210,19 @@ type ValidatorComplaintVote struct {
 } // @name ValidatorComplaintVote
 
 type ValidatorComplaint struct {
-	CycleStart         int32                    `json:"cycle_start"`
-	ElectionId         int32                    `json:"election_id"`
+	CycleStart         int64                    `json:"cycle_start"`
+	ElectionId         int64                    `json:"election_id"`
 	ComplaintHash      string                   `json:"complaint_hash" example:"PJI18TRG8OZhVPZNN7epvMb25yZivlGQvVj9LC8omOg="`
 	ValidatorPubkey    string                   `json:"validator_pubkey"`
 	AdnlAddr           *string                  `json:"adnl_addr"`
 	StakeHolderAddress *AccountAddress          `json:"stake_holder_address,omitempty"`
 	DescriptionBoc     string                   `json:"description_boc"`
-	CreatedAt          int32                    `json:"created_at"`
-	Severity           int32                    `json:"severity"`
+	CreatedAt          int64                    `json:"created_at"`
+	Severity           int64                    `json:"severity"`
 	RewardAddress      AccountAddress           `json:"reward_address"`
 	Paid               string                   `json:"paid"`
 	SuggestedFine      string                   `json:"suggested_fine"`
-	SuggestedFinePart  int32                    `json:"suggested_fine_part"`
+	SuggestedFinePart  int64                    `json:"suggested_fine_part"`
 	VotedValidators    []ValidatorComplaintVote `json:"voted_validators"`
 	VsetId             string                   `json:"vset_id" example:"REenLSr+rc8TCU/oc7Hcwburz3bMdA+DJzGA1PAHSes="`
 	WeightRemaining    int64                    `json:"weight_remaining,string"`

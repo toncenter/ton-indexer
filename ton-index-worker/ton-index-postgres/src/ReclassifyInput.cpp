@@ -108,7 +108,7 @@ std::uint64_t enqueue(const Config &config, const Selection &input) {
   if (!targets.empty() || !ends.empty() || !ids.empty()) flush();
   tx.exec("ANALYZE selected_traces");
   auto result = tx.exec(
-      "INSERT INTO _classifier_tasks(trace_id,mc_seqno) SELECT s.trace_id,s.sort_seqno FROM selected_traces s "
+      "INSERT INTO _classifier_tasks(trace_id,trace_sort_seqno) SELECT s.trace_id,s.sort_seqno FROM selected_traces s "
       "WHERE NOT EXISTS (SELECT 1 FROM _classifier_tasks t WHERE t.trace_id=s.trace_id) "
       "ORDER BY s.sort_seqno,s.trace_id");
   tx.commit();

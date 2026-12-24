@@ -70,18 +70,21 @@ a, b, c, d = [base64.b64encode(bytes([n])*32).decode() for n in range(1, 5)]
 
 
 def seed(db, k, ids):
-    sql(db, f"""INSERT INTO blocks(workchain,shard,seqno,mc_block_seqno,global_id,root_hash,tx_count)
-                VALUES(-1,0,{k},{k},-239,'{a}',{len(ids)})""")
+    sql(db, f"""INSERT INTO blocks(workchain,shard,seqno,mc_block_seqno,global_id,root_hash,file_hash,tx_count,gen_utime,start_lt,end_lt)
+                VALUES(-1,0,{k},{k},-239,'{a}','{a}',{len(ids)},1,1,2)""")
     for tid in ids:
         sql(db, f"""
-            INSERT INTO traces(trace_id,mc_seqno_start,mc_seqno_end,tx_count)
-                VALUES('{tid}',{k-5},{k},2);
-            INSERT INTO transactions(account,hash,lt,mc_block_seqno,trace_id,account_state_hash_before,account_state_hash_after)
-                VALUES('0:{'B'*64}','{tid}',{k},{k},'{tid}','{a}','{a}');
-            INSERT INTO actions(trace_id,action_id,type,trace_mc_seqno_end,payload)
-                VALUES('{tid}','{tid}','old',{k},decode('0180','hex'));
-            INSERT INTO action_accounts(action_id,trace_id,account,trace_end_lt,action_end_lt,trace_mc_seqno_end)
-                VALUES('{tid}','{tid}','0:{'B'*64}',1,1,{k});
+            INSERT INTO traces(trace_id,mc_seqno_start,mc_seqno_end,tx_count,msg_count,start_lt,end_lt,start_utime,end_utime)
+                VALUES('{tid}',{k-5},{k},2,1,1,2,1,2);
+            INSERT INTO transactions(account,hash,lt,mc_block_seqno,trace_id,account_state_hash_before,account_state_hash_after,
+                                     block_workchain,block_shard,block_seqno,now,orig_status,end_status,total_fees,descr)
+                VALUES('0:{'B'*64}','{tid}',{k},{k},'{tid}','{a}','{a}',-1,0,{k},1,'active','active',0,'ord');
+            INSERT INTO actions(trace_id,action_id,type,trace_mc_seqno_end,payload,start_lt,end_lt,start_utime,end_utime,
+                                trace_end_lt,trace_end_utime,tx_hashes)
+                VALUES('{tid}','{tid}','old',{k},decode('0180','hex'),1,2,1,2,2,2,ARRAY['{tid}'::tonhash]);
+            INSERT INTO action_accounts(action_id,trace_id,account,trace_end_lt,action_end_lt,trace_mc_seqno_end,
+                                        trace_end_utime,action_end_utime)
+                VALUES('{tid}','{tid}','0:{'B'*64}',2,2,{k},2,2);
         """)
 
 
@@ -125,12 +128,12 @@ def standalone(root, db):
     enqueue(db, "--mch-enqueue-range", "105", "107", expected=1)
     assert sql(db, "SELECT count(*) FROM _classifier_tasks") == "0"
     enqueue(db, "--mch-enqueue-range", "105", "106")
-    assert sql(db, "SELECT trace_id,mc_seqno FROM _classifier_tasks") == b + "|105"
+    assert sql(db, "SELECT trace_id,trace_sort_seqno FROM _classifier_tasks WHERE mc_seqno IS NULL") == b + "|105"
     path.write_text(f"{a}\t106\r\n{a}\t99\n\n")
     enqueue(db, "--mch-enqueue-traces", path)
     enqueue(db, "--mch-enqueue-traces", path)
     assert sql(db, "SELECT count(*) FROM _classifier_tasks") == "2"
-    assert sql(db, f"SELECT mc_seqno FROM _classifier_tasks WHERE trace_id='{a}'") == "106"
+    assert sql(db, f"SELECT trace_sort_seqno FROM _classifier_tasks WHERE trace_id='{a}'") == "106"
     # Existing tasks, duplicates and the new range are all drained in the same pass.
     sql(db, f"INSERT INTO _classifier_tasks(trace_id) VALUES('{a}')")
     old = versions(db, a)
@@ -147,7 +150,7 @@ def standalone(root, db):
     path.write_text("106\n105\n105\n")
     before = versions(db, a)
     enqueue(db, "--mch-enqueue-blocks", path)
-    assert sql(db, "SELECT mc_seqno FROM _classifier_tasks ORDER BY 1") == "100\n105"
+    assert sql(db, "SELECT trace_sort_seqno FROM _classifier_tasks ORDER BY 1") == "100\n105"
     assert drain(db)["unchanged_traces"] == 2 and versions(db, a) == before
 
     # A row error rolls back both tables and the acknowledgement, leaving other targets eligible.
@@ -241,7 +244,7 @@ def hot_cold(root, db, hot):
     # A cold-only trace can precede the first imported hot block inside a numbered hot partition.
     path.write_text(a + "\n" + d + "\n")
     enqueue(hot, "--mch-enqueue-traces", path, cold=db)
-    assert sql(hot, "SELECT mc_seqno FROM _classifier_tasks ORDER BY 1") == "115\n200"
+    assert sql(hot, "SELECT trace_sort_seqno FROM _classifier_tasks ORDER BY 1") == "115\n200"
     assert sql(db, "SELECT count(*) FROM _classifier_tasks") == "0"
     path.write_text("120\n205\n")
     enqueue(hot, "--mch-enqueue-blocks", path, cold=db)

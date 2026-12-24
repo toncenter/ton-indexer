@@ -342,9 +342,10 @@ int main(int argc, char** argv) {
         check_round_results(connection, observer);
         {
             pqxx::work txn(connection);
-            txn.exec0("INSERT INTO messages(tx_hash,tx_lt,mc_seqno,msg_hash,direction,import_fee,created_at) "
+            txn.exec0("INSERT INTO messages(tx_hash,tx_lt,mc_seqno,msg_hash,direction,trace_id,body_hash,import_fee,created_at) "
                       "SELECT 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=', n, n, "
                       "'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=', 'in', "
+                      "repeat('0',64)::tonhash, repeat('0',64)::tonhash, "
                       "1329227995784915872903807060280344575, 4294967295 FROM (VALUES(100),(102)) AS t(n)");
             if (hot) {
                 txn.exec0("INSERT INTO message_contents_hot "
@@ -353,8 +354,9 @@ int main(int argc, char** argv) {
                 txn.exec0("INSERT INTO message_contents SELECT msg_hash, 'te6ccgEBAQEAAwAAAgE=' FROM messages "
                           "ON CONFLICT DO NOTHING");
             }
-            txn.exec0("INSERT INTO blocks(workchain,shard,seqno,mc_block_seqno,end_lt,gen_utime) "
-                      "VALUES(-1,0,100,100,1000,2000)");
+            txn.exec0("INSERT INTO blocks(workchain,shard,seqno,mc_block_seqno,end_lt,gen_utime, "
+                      "root_hash,file_hash,start_lt,tx_count,global_id) "
+                      "VALUES(-1,0,100,100,1000,2000,repeat('0',64)::tonhash,repeat('0',64)::tonhash,0,0,-239)");
             txn.exec0("UPDATE _ton_indexer_leader SET leader_worker_id='test', last_heartbeat=now()");
             txn.exec0("INSERT INTO _ton_indexer_progress(id, finalized_mc_seqno) VALUES (1,104)");
             txn.commit();

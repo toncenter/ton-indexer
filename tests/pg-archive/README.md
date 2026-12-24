@@ -48,7 +48,7 @@ offline archive before frontier initialization.
 "$pg" --pg "dbname=$PGDATABASE" --mch-repair-range "$A" "$B"
 "$pg" --pg "dbname=$PGDATABASE" --db "$TON_DB" --working-dir "$WORK" \
   --mch-task-mode --mch-task-once --no-leader
-psql -X -c 'SELECT mc_seqno, trace_id, claimed_at, start_after FROM _classifier_tasks ORDER BY id LIMIT 20'
+psql -X -c 'SELECT mc_seqno, trace_id, trace_sort_seqno, claimed_at, start_after FROM _classifier_tasks ORDER BY id LIMIT 20'
 ```
 
 Use `--mch-repair-range` for whole blocks, including traces that started

@@ -320,7 +320,7 @@ class Action(Base):
     mc_seqno_end: int = Column(Integer)
     trace_mc_seqno_end: int = Column(Integer, primary_key=True)
     value_extra_currencies: dict = Column(JSONB)
-    parent_action_id: str = Column(String)
+    parent_action_id: str | None = Column(TonHash)
     ancestor_type: list[str] = Column(ARRAY(String), default=[])
     accounts: list[str]
 
@@ -697,6 +697,7 @@ class NftAuction(Base):
     royalty_fee_base = Column(Numeric)
     max_bid = Column(Numeric)
     min_bid = Column(Numeric)
+    public_key: str | None = Column(TonHash)
     code_hash = Column(TonHash)
 
 

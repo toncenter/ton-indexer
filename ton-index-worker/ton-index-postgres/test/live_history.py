@@ -53,10 +53,25 @@ def run_suite(env, binary, migrate, worker, psql):
 
     run(migrate, "--role", "cold")
     progress = "SELECT finalized_mc_seqno FROM _ton_indexer_progress"
-    insert = "INSERT INTO blocks(workchain,shard,seqno,mc_block_seqno) "
-    sql(insert + "VALUES (-1,1,101,101),(-1,1,103,103),(-1,1,104,104),(0,1,102,102)")
+    def insert(rows):
+        return f"""INSERT INTO blocks(workchain,shard,seqno,mc_block_seqno,root_hash,file_hash,
+                                     gen_utime,start_lt,end_lt,tx_count,global_id)
+                   SELECT b.*,repeat('0',64)::tonhash,repeat('0',64)::tonhash,0,0,0,0,-239 FROM ({rows}) b"""
+
+    for invalid in [insert("VALUES (-1,1,101,102)"),
+                    "INSERT INTO _classifier_tasks DEFAULT VALUES",
+                    "INSERT INTO _classifier_tasks(mc_seqno,trace_id) VALUES(1,repeat('0',64)::tonhash)",
+                    "INSERT INTO _classifier_tasks(mc_seqno,trace_sort_seqno) VALUES(1,2)",
+                    "INSERT INTO _ton_indexer_progress(id,finalized_mc_seqno) VALUES(1,-1)"]:
+        sql(f"""DO $$ BEGIN
+                   {invalid};
+                   RAISE EXCEPTION 'invalid row accepted';
+                 EXCEPTION WHEN check_violation THEN NULL;
+                 END $$""")
+
+    sql(insert("VALUES (-1,1,101,101),(-1,1,103,103),(-1,1,104,104),(0,1,102,102)"))
     init("Missing masterchain")
-    sql(insert + "VALUES (-1,1,102,102)")
+    sql(insert("VALUES (-1,1,102,102)"))
     assert not sql(progress)
     init()
     assert sql(progress) == "104"
@@ -74,16 +89,16 @@ def run_suite(env, binary, migrate, worker, psql):
     run(binary, "track")
     assert sql("SELECT updated_at FROM _ton_indexer_progress") == stamp
     # Commit, then lose the process before the post-commit notification.
-    sql(insert + "VALUES (-1,1,102,102)")
+    sql(insert("VALUES (-1,1,102,102)"))
     assert sql(progress) == "101"
     run(binary, "track")
     assert sql("SELECT array_agg(f ORDER BY f) FROM advances") == "{101,104}"
-    sql(insert + "SELECT -1,1,n,n FROM generate_series(105,2205) n")
+    sql(insert("SELECT -1,1,n,n FROM generate_series(105,2205) n"))
     run(binary, "track")
     assert sql("SELECT array_agg(f ORDER BY f) FROM advances") == "{101,104,1104,2104,2205}"
 
     # Block an old CAS at the row lock, publish a newer frontier and release.
-    sql(insert + "VALUES (-1,1,2206,2206)")
+    sql(insert("VALUES (-1,1,2206,2206)"))
     with subprocess.Popen([psql, "-XqAt"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           env=env, text=True) as lock:
         lock.stdin.write("BEGIN; SELECT id FROM _ton_indexer_progress FOR UPDATE;\n")
@@ -98,7 +113,7 @@ def run_suite(env, binary, migrate, worker, psql):
                     time.sleep(.025)
                 else:
                     raise AssertionError("CAS never reached the locked progress row")
-                lock.communicate(insert + "VALUES (-1,1,2207,2207); "
+                lock.communicate(insert("VALUES (-1,1,2207,2207)") + "; "
                                  "UPDATE _ton_indexer_progress SET finalized_mc_seqno=2207; COMMIT;\n", timeout=5)
                 assert proc.wait(timeout=10) == 0
             finally:
@@ -107,7 +122,7 @@ def run_suite(env, binary, migrate, worker, psql):
     assert sql(progress) == "2207" and sql("SELECT count(*) FROM advances WHERE f=2206") == "0"
 
     # A transient failure must be retried even without another commit.
-    sql(insert + "VALUES(-1,1,2208,2208); CREATE SEQUENCE retries; "
+    sql(insert("VALUES(-1,1,2208,2208)") + "; CREATE SEQUENCE retries; "
         "CREATE FUNCTION transient() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
         "IF nextval('retries')=1 THEN RAISE EXCEPTION 'retry' USING ERRCODE='40001'; END IF; RETURN NEW; END $$;"
         "CREATE TRIGGER transient BEFORE UPDATE ON _ton_indexer_progress FOR EACH ROW EXECUTE FUNCTION transient()")

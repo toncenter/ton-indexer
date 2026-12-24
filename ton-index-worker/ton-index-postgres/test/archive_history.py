@@ -83,9 +83,12 @@ def exercise(binary, env, psql):
     for table, field in (("validator_elections", "total_stake"), ("validator_election_participants", "stake"),
                          ("validator_cycles", "total_stake"), ("validator_cycle_members", "stake")):
         assert sql(f"SELECT source_mc_seqno,{field} FROM {table}") == f"11|{coins}"
-    assert sql("SELECT source_mc_seqno,encode(convert_to(description_boc,'UTF8'),'hex'),paid FROM validator_complaints") == (
-        "11|" + b"escaped\\text\t\n\r".hex() + "|" + str(coins))
-    assert sql("SELECT total_weight FROM validator_cycles") == str(uint64)
+    assert sql("SELECT source_mc_seqno,description_boc,paid,severity,suggested_fine_part FROM validator_complaints") == (
+        f"11|te6ccgEBAQEAAgAAAA==|{coins}|{stamp}|{stamp}")
+    assert sql("SELECT total_weight,max_stake_factor FROM validator_cycles") == f"{uint64}|{stamp}"
+    assert sql("SELECT max_factor FROM validator_election_participants p JOIN validator_complaints c "
+               "USING (validator_pubkey) WHERE p.adnl_addr=c.complaint_hash AND c.vset_id=p.validator_pubkey") == str(stamp)
+    assert sql("SELECT parent_action_id = (SELECT trace_id FROM actions WHERE end_lt=90) FROM actions WHERE end_lt=91") == "t"
     assert sql("SELECT unfreeze_utime,total_stake,bonuses FROM validator_round_results") == f"{stamp}|{coins}|{coins}"
     def classification():
         return [sql(f"SELECT to_jsonb(t) FROM {table} t ORDER BY to_jsonb(t)")
@@ -146,6 +149,8 @@ def exercise(binary, env, psql):
         assert classification() == expected
     assert sql("SELECT last_value FROM metrics_attempts") == "4"
     assert sql("SELECT count(*) FROM blocks WHERE seqno=13") == "1"
+    assert sql("SELECT array_agg(descr ORDER BY lt) FROM transactions WHERE mc_block_seqno=13") == (
+        "{storage,tick_tock,split_prepare,split_install,merge_prepare,merge_install}")
     for table in ("gramstat.account_deltas", "gramstat.deployments"):
         assert sql(f"SELECT array_agg(mc_seqno ORDER BY mc_seqno) FROM {table}") == "{5,9,13}"
     assert sql("SELECT count(DISTINCT xmin::text) FROM (SELECT xmin FROM blocks WHERE seqno=13 UNION ALL "

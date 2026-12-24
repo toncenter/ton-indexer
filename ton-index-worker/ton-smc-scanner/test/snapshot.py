@@ -44,7 +44,9 @@ def exercise(binary, env, psql, order, create_indexes=None):
     assert sql("SELECT domain FROM dns_entries") == "example.ton"
     assert sql("SELECT token_name FROM telemint_nft_items") == "example"
     assert sql("SELECT sold_query_id, jetton_price_dict->>'test' FROM getgems_nft_sales") == f"{2**64-1}|123"
-    assert sql("SELECT lower(public_key) FROM getgems_nft_auctions") == "ff"
+    assert sql("""SELECT coalesce(encode(tonhash_send(public_key), 'hex'), 'NULL')
+                  FROM getgems_nft_auctions ORDER BY address""").splitlines() == [
+        "NULL", "00" * 32, "00" * 31 + "ff", "ff" * 32, "NULL", "NULL"]
     assert sql("SELECT cardinality(signers) FROM multisig") == "2"
     assert sql("SELECT cardinality(signers), order_boc IS NOT NULL FROM multisig_orders") == "2|t"
     assert sql("SELECT active_nominators->0->>'balance' FROM nominator_pools") == "99"

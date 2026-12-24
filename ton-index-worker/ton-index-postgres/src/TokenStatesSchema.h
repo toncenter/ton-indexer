@@ -5,7 +5,7 @@ namespace jetton_history::postgres {
 inline constexpr const char* SCHEMA_SQL = R"SQL(
 CREATE TABLE IF NOT EXISTS public.jetton_wallet_states (
     account tonaddr NOT NULL,
-    mc_seqno bigint NOT NULL,
+    mc_seqno integer NOT NULL,
     gen_utime bigint NOT NULL,
     last_tx_lt bigint NOT NULL,
     existing boolean,
@@ -25,7 +25,7 @@ namespace nft_history::postgres {
 inline constexpr const char* SCHEMA_SQL = R"SQL(
 CREATE TABLE IF NOT EXISTS public.nft_item_states (
     account tonaddr NOT NULL,
-    mc_seqno bigint NOT NULL,
+    mc_seqno integer NOT NULL,
     gen_utime bigint NOT NULL,
     last_tx_lt bigint NOT NULL,
     existing boolean,

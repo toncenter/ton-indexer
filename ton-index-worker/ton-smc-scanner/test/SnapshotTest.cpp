@@ -44,8 +44,18 @@ std::vector<InsertData> markets() {
   auction.nft_addr = address('2');
   auction.nft_owner = address('8');
   auction.mp_addr = auction.mp_fee_addr = auction.royalty_fee_addr = address('9');
-  auction.public_key = td::make_refint(255);
-  return {sale, auction};
+  std::vector<InsertData> rows{sale, auction};
+  auto add = [&](char digit, td::RefInt256 key) {
+    auction.address = address(digit);
+    auction.public_key = std::move(key);
+    rows.emplace_back(auction);
+  };
+  add('5', td::make_refint(0));
+  add('6', td::make_refint(255));
+  add('7', td::hex_string_to_int256(std::string(64, 'f')));
+  add('8', td::make_refint(-1));
+  add('9', td::make_refint(1) << 256);
+  return rows;
 }
 
 std::vector<InsertData> other_interfaces(bool empty) {

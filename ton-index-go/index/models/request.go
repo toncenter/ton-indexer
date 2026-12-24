@@ -355,7 +355,7 @@ type ValidatorEventsRequest struct {
 }
 
 type ValidatorElectionsRequest struct {
-	ElectionId         *int32          `query:"election_id"`
+	ElectionId         *int64          `query:"election_id"`
 	StakeHolderAddress *AccountAddress `query:"stake_holder_address"`
 	AdnlAddress        *string         `query:"adnl_address"`
 	ValidatorPubkey    *string         `query:"validator_pubkey"`
@@ -365,8 +365,8 @@ type ValidatorElectionsRequest struct {
 }
 
 type ValidatorCyclesRequest struct {
-	CycleStart         *int32          `query:"cycle_start"`
-	ElectionId         *int32          `query:"election_id"`
+	CycleStart         *int64          `query:"cycle_start"`
+	ElectionId         *int64          `query:"election_id"`
 	StakeHolderAddress *AccountAddress `query:"stake_holder_address"`
 	AdnlAddress        *string         `query:"adnl_address"`
 	ValidatorPubkey    *string         `query:"validator_pubkey"`
@@ -375,8 +375,8 @@ type ValidatorCyclesRequest struct {
 }
 
 type ValidatorComplaintsRequest struct {
-	CycleStart         *int32          `query:"cycle_start"`
-	ElectionId         *int32          `query:"election_id"`
+	CycleStart         *int64          `query:"cycle_start"`
+	ElectionId         *int64          `query:"election_id"`
 	StakeHolderAddress *AccountAddress `query:"stake_holder_address"`
 	AdnlAddress        *string         `query:"adnl_address"`
 	ValidatorPubkey    *string         `query:"validator_pubkey"`

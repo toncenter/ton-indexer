@@ -25,8 +25,8 @@ def state_data(db):
     db.execute("""UPDATE latest_account_states SET account_status='active', balance=%s,
         code_hash=%s, data_boc=%s, last_trans_lt=104""", (BIG, CODE, DATA))
     for n in (34, 33):
-        db.execute("""INSERT INTO latest_account_states(source_mc_seqno,account,hash,account_status,balance)
-            VALUES (104,%s,%s,'uninit',1)""", (addr(n), key(n)))
+        db.execute("""INSERT INTO latest_account_states(source_mc_seqno,account,hash,account_status,balance,last_trans_hash,last_trans_lt)
+            VALUES (104,%s,%s,'uninit',1,%s,104)""", (addr(n), key(n), key(n)))
     db.execute("""INSERT INTO jetton_masters(source_mc_seqno,address,total_supply,mintable,
         admin_address,jetton_wallet_code_hash,last_transaction_lt,code_hash,data_hash)
         VALUES (104,%s,%s,true,%s,%s,104,%s,%s)""", (MASTER, BIG, ACCOUNT, CODE, CODE, CODE))

@@ -6,7 +6,7 @@ namespace gramstat::postgres {
 inline constexpr const char* SCHEMA_SQL = R"SQL(
 CREATE SCHEMA IF NOT EXISTS gramstat;
 CREATE TABLE IF NOT EXISTS gramstat.account_deltas (
-    mc_seqno bigint PRIMARY KEY,
+    mc_seqno integer PRIMARY KEY,
     gen_utime bigint NOT NULL,
     delta_uninit bigint NOT NULL,
     delta_active bigint NOT NULL,
@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS gramstat.account_deltas (
 CREATE INDEX IF NOT EXISTS account_deltas_gen_utime_idx
     ON gramstat.account_deltas (gen_utime, mc_seqno);
 CREATE TABLE IF NOT EXISTS gramstat.deployments (
-    mc_seqno bigint NOT NULL,
+    mc_seqno integer NOT NULL,
     gen_utime bigint NOT NULL,
     account tonaddr NOT NULL,
     lt bigint NOT NULL,

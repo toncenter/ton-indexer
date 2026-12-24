@@ -81,7 +81,9 @@ def full_scan(binary, scanner, migrate, env, psql, prefix="snapshot", dns=None):
         assert sql("SELECT count(*) FROM _ton_state_watermark") == "0"
         assert sql("SELECT dns_from IS NULL FROM _ton_state_snapshot") == "t"
         if dns and role == "standalone":
-            sql("INSERT INTO blocks(workchain,shard,seqno,mc_block_seqno) SELECT -1,0,i,i FROM generate_series(1,101) i")
+            sql("""INSERT INTO blocks(workchain,shard,seqno,mc_block_seqno,root_hash,file_hash,
+                                      gen_utime,start_lt,end_lt,tx_count,global_id)
+                SELECT -1,0,i,i,repeat('a',64)::tonhash,repeat('0',64)::tonhash,0,0,0,0,-239 FROM generate_series(1,101) i""")
             cmd = [dns, "-pg", dsn, "-seqno", "101"]
             run(*cmd, error="does not match snapshot root")
             sql("UPDATE blocks SET root_hash=(SELECT mc_root_hash FROM _ton_state_snapshot) WHERE seqno=101")

@@ -1,4 +1,4 @@
-create index if not exists _classifier_tasks_mc_seqno_idx on _classifier_tasks (mc_seqno desc);
+create index if not exists _classifier_tasks_order_idx on _classifier_tasks (coalesce(mc_seqno, trace_sort_seqno), id);
 create index if not exists _classifier_failed_traces_trace_id_idx on _classifier_failed_traces (trace_id);
 create index if not exists pq_key_publications_wallet_lt_idx on pq_key_publications (wallet, created_lt desc);
 create index if not exists blocks_index_1 on blocks (gen_utime);

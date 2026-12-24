@@ -80,15 +80,39 @@ InsertTaskStruct fixture(std::uint32_t seqno) {
     block.transactions.push_back(std::move(tx));
     parsed.validator_round_results_.push_back({100, std::string(64, 'a'), coins, coins, seqno, UINT32_MAX, 50, hash(50)});
   }
+  if (seqno == 13) {
+    const schema::TrStoragePhase storage{coins, {}, schema::acst_unchanged};
+    auto add_tx = [&](schema::TransactionDescr description) {
+      auto& tx = block.transactions.emplace_back();
+      tx.lt = 60 + block.transactions.size();
+      tx.mc_seqno = seqno;
+      tx.hash = hash(tx.lt);
+      tx.now = UINT32_MAX;
+      tx.account = block::StdAddress::parse(wallet).move_as_ok();
+      tx.orig_status = tx.end_status = schema::AccountStatus::nonexist;
+      tx.account_state_hash_before = tx.account_state_hash_after =
+          vm::CellBuilder{}.store_long(0, 1).finalize()->get_hash().bits();
+      tx.total_fees.grams = coins;
+      tx.description = std::move(description);
+    };
+    add_tx(schema::TransactionDescr_storage{storage});
+    add_tx(schema::TransactionDescr_tick_tock{.storage_ph = storage});
+    add_tx(schema::TransactionDescr_split_prepare{});
+    add_tx(schema::TransactionDescr_split_install{});
+    add_tx(schema::TransactionDescr_merge_prepare{.storage_ph = storage});
+    add_tx(schema::TransactionDescr_merge_install{});
+  }
   parsed.blocks_.push_back(std::move(block));
   const auto stake = seqno == 10 ? coins : td::make_refint(1);
   const auto participant = seqno == 10 ? td::make_refint(2) : coins;
+  const std::string pubkey = std::string(62, '0') + "AB";
+  const std::string adnl = std::string(62, '0') + "CD";
   parsed.validator_elections_.push_back({100, 90, coins, participant, false, false, seqno,
-      {{100, "validator", participant, 1, wallet, "adnl", seqno}}});
+      {{100, pubkey, participant, UINT32_MAX, wallet, adnl, seqno}}});
   parsed.validator_cycles_.push_back({100, 100, 200, 1, 1, UINT64_MAX, stake, seqno, 100, 20, 10, 10, 1, 1, 1,
-      coins, coins, coins, 1, {{100, 0, "validator", "adnl", UINT64_MAX, stake, seqno}}});
-  parsed.validator_complaints_.push_back({100, "complaint", "validator", {}, "escaped\\text\t\n\r",
-      UINT32_MAX, 1, wallet, coins, coins, 0, "[]", "vset", -1, 75.25, true, seqno});
+      coins, coins, coins, UINT32_MAX, {{100, 0, pubkey, adnl, UINT64_MAX, stake, seqno}}});
+  parsed.validator_complaints_.push_back({100, adnl, pubkey, {}, "te6ccgEBAQEAAgAAAA==",
+      UINT32_MAX, UINT32_MAX, wallet, coins, coins, UINT32_MAX, "[]", pubkey, -1, 75.25, true, seqno});
   // Block 5 intentionally has no actions. 9 exercises isolation of a
   // rejected row, 10 a capped summary, 11 a lone tick-tock.
   parsed.classification_ = std::make_shared<mch::BlockClassification>();
@@ -109,6 +133,7 @@ InsertTaskStruct fixture(std::uint32_t seqno) {
       auto& a = t.rows.emplace_back();
       a.type = id == 90 ? "reject" : "valid";
       a.action_id = td::base64_encode(hash(id).as_slice());
+      if (id == 91) a.parent_action_id = td::base64_encode(hash(90).as_slice());
       a.accounts = {wallet};
       a.start_lt = a.end_lt = id;
       a.start_utime = a.end_utime = UINT32_MAX;

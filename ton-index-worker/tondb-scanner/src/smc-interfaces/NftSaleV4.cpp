@@ -72,7 +72,7 @@ td::Result<GetGemsNftFixPriceSaleV4::Result> GetGemsNftFixPriceSaleV4::detect(
   data.royalty_amount = stack[9].as_int();
 
   data.sold_at = stack[10].as_int()->to_long();
-  data.sold_query_id = stack[11].as_int()->to_long();
+  TRY_RESULT_ASSIGN(data.sold_query_id, convert::to_uint64(stack[11].as_int()));
 
   data.jetton_price_dict = {};
   if (stack[12].is_cell()) {

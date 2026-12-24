@@ -32,7 +32,7 @@ queries:
   - query_name: ton_classifier_queue_state
     query: |
       WITH queue AS (
-        SELECT mc_seqno, claimed_at, start_after > now() AS deferred,
+        SELECT COALESCE(mc_seqno, trace_sort_seqno) AS mc_seqno, claimed_at, start_after > now() AS deferred,
                claimed_at < now() - make_interval(secs => {{ classifier_stale_claim_seconds }}) AS expired
         FROM public._classifier_tasks
       )

@@ -83,8 +83,8 @@ def api(pg, state=None, hot=None, *, max_trace_txs=4000, extra_args=()):
 
 def state_fixture(db):
     db.execute("INSERT INTO _ton_state_watermark(id,value,writer_epoch) VALUES (1,104,gen_random_uuid())")
-    db.execute("INSERT INTO latest_account_states(source_mc_seqno,account,hash) VALUES (104,%s,%s)",
-               (ACCOUNT, key(104)))
+    db.execute("""INSERT INTO latest_account_states(source_mc_seqno,account,hash,balance,account_status,last_trans_hash,last_trans_lt)
+                  VALUES (104,%s,%s,0,'active',%s,104)""", (ACCOUNT, key(104), key(104)))
 
 
 def staking_events(db, height):
@@ -102,7 +102,7 @@ def staking_events(db, height):
                (*common, POOL, ACCOUNT, reward, reward, reward + 9, ts - 1))
     db.execute("""INSERT INTO validator_events(tx_hash,tx_lt,tx_now,mc_seqno,event_type,stake_holder_address,
         validator_pubkey,adnl_addr,election_id,query_id,amount)
-        VALUES (%s,%s,%s,%s,'stake_accepted',%s,%s,%s,%s,7,%s)""",
+        VALUES (%s,%s,%s,%s,'stake_accepted',%s,%s,%s,%s,18446744073709551615,%s)""",
                (*common, ACCOUNT, "A" * 64, "B" * 64, ts - 1, reward))
 
 
@@ -128,9 +128,49 @@ def check_staking(get, heights, **params):
         for r in rows:
             if path == "validators/events":
                 assert r["election_id"] == r["utime"] - 1
+                assert r["query_id"] == str(2**64 - 1)
+                assert (r["validator_pubkey"], r["adnl_addr"]) == ("A" * 64, "B" * 64)
             elif "/validator" in path:
                 assert r["cycle_start"] == r["utime"] - 1
         assert ACCOUNT in page["address_book"]
+
+
+def check_validator_snapshots(db, get):
+    pubkey, adnl = "00" + "AB" * 31, "00" + "CD" * 31
+    election, start, maximum = 2**31 + 1, 2**31 + 2, 2**32 - 1
+    weight = 2**64 - 1
+    db.execute("INSERT INTO validator_elections VALUES (%s,%s,1,10,false,true,104)", (election, start))
+    db.execute("INSERT INTO validator_election_participants VALUES (%s,%s,10,%s,%s,%s,104)",
+               (election, pubkey, maximum, ACCOUNT, adnl))
+    db.execute("""INSERT INTO validator_cycles VALUES
+               (%s,%s,%s,1,1,%s,10,104,%s,2,3,4,5,6,7,8,9,10,%s)""",
+               (election, start, maximum, weight, maximum, maximum))
+    db.execute("INSERT INTO validator_cycle_members VALUES (%s,0,%s,%s,%s,10,104)", (start, pubkey, adnl, weight))
+    hashes = ["00" * 31 + "01", "FF" * 32]
+    for h in hashes:
+        db.execute("""INSERT INTO validator_complaints VALUES
+                   (%s,%s,%s,NULL,%s,%s,%s,%s,10,20,%s,'[]',%s,-1,75.25,true,104)""",
+                   (election, h, pubkey, BOC, maximum, maximum, ACCOUNT, maximum, adnl))
+
+    pubkey64 = b64encode(bytes.fromhex(pubkey)).decode()
+    adnl64 = b64encode(bytes.fromhex(adnl)).decode()
+    e, = get("validators/elections", election_id=election, validator_pubkey=pubkey.lower(),
+             return_participants=True)["elections"]
+    c, = get("validators/cycles", cycle_start=start, adnl_address=adnl64, return_validators=True)["cycles"]
+    assert (e["election_id"], e["elect_close"]) == (election, start)
+    assert (c["cycle_end"], c["max_stake_factor"], c["validators_elected_for"]) == (maximum,) * 3
+    for member in (e["participants"][0], c["validators"][0]):
+        assert (member["validator_pubkey"], member["adnl_addr"], member["max_factor"]) == (pubkey, adnl, maximum)
+    assert c["validators"][0]["weight"] == c["total_weight"] == str(weight)
+    for i, h in enumerate(hashes):
+        row, = get("validators/complaints", cycle_start=start, validator_pubkey=pubkey64,
+                   election_id=election, limit=1, offset=i)["complaints"]
+        assert row == c["validators"][0]["complaints"][i]
+        assert row["complaint_hash"] == b64encode(bytes.fromhex(h)).decode()
+        assert row["vset_id"] == adnl64 and row["description_boc"] == BOC
+        assert row["validator_pubkey"] == pubkey and row["adnl_addr"] is None
+        assert row["created_at"] == row["severity"] == row["suggested_fine_part"] == maximum
+    get("validators/complaints", validator_pubkey="123", status=422)
 
 
 def block(db, height, hot):
@@ -153,17 +193,16 @@ def block(db, height, hot):
         123456789012345678901,'{"1":"2"}','active',%s,'ord')""",
         (ACCOUNT, h, height, height, height, trace, key(height - 1), height - 1, ts, key(1), key(2), key(3)))
     db.execute("""INSERT INTO messages(tx_hash,tx_lt,mc_seqno,msg_hash,direction,destination,created_at,
-        import_fee,body_hash,init_state_hash) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-        (h, height, height, key(height + 1000), "out" if height == 103 else "in", ACCOUNT, ts, FEES[height - 100], EMPTY, BODY))
+        import_fee,body_hash,init_state_hash,trace_id) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        (h, height, height, key(height + 1000), "out" if height == 103 else "in", ACCOUNT, ts, FEES[height - 100], EMPTY, BODY, trace))
     if height in (101, 103):
         db.execute("""INSERT INTO messages(tx_hash,tx_lt,mc_seqno,msg_hash,direction,created_lt,
-            source,destination,body_hash,init_state_hash,opcode) VALUES (%s,%s,%s,%s,%s,101,%s,%s,%s,%s,0)""",
-            (h, height, height, key(900), "out" if height == 101 else "in", ACCOUNT, ACCOUNT, BODY, EMPTY))
+            source,destination,body_hash,init_state_hash,opcode,trace_id) VALUES (%s,%s,%s,%s,%s,101,%s,%s,%s,%s,0,%s)""",
+            (h, height, height, key(900), "out" if height == 101 else "in", ACCOUNT, ACCOUNT, BODY, EMPTY, trace))
     if height == 104:
         for n in (903, 904):
-            db.execute("""INSERT INTO messages(tx_hash,tx_lt,mc_seqno,msg_hash,direction,source,body_hash)
-                VALUES (%s,104,104,%s,'out',%s,%s)""", (h, key(n), ACCOUNT, EMPTY))
-    db.execute("UPDATE messages SET trace_id=%s WHERE mc_seqno=%s", (trace, height))
+            db.execute("""INSERT INTO messages(tx_hash,tx_lt,mc_seqno,msg_hash,direction,source,body_hash,trace_id)
+                VALUES (%s,104,104,%s,'out',%s,%s,%s)""", (h, key(n), ACCOUNT, EMPTY, trace))
     if hot:
         db.execute("INSERT INTO message_contents_hot VALUES (%s,%s,%s)", (height, BODY, BOC))
     staking_events(db, height)
@@ -357,6 +396,7 @@ def exercise(role, db, dsn, state):
         get("staking/nominatorPools/nominatorEvents", pool=POOL, start_utime=5, end_utime=1, status=422)
         check_complete(get)
         if role == "standalone":
+            check_validator_snapshots(db, get)
             db.execute("UPDATE actions SET end_lt=101 WHERE action_id=%s", (key(902),))
             trace, = get("traces", trace_id=key(101), include_actions=True)["traces"]
             assert [a["action_id"] for a in trace["actions"]] == [key(902), key(901)]

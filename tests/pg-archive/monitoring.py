@@ -23,8 +23,8 @@ def main():
     INSERT INTO _classifier_tasks(mc_seqno,claimed_at,start_after) VALUES
       ({first},NULL,now() + interval '1 hour'),
       ({first+1},now(),NULL),
-      ({first+2},now() - interval '1 hour',NULL),
-      ({first+3},NULL,NULL);
+      ({first+2},now() - interval '1 hour',NULL);
+    INSERT INTO _classifier_tasks(trace_id,trace_sort_seqno) VALUES (repeat('a',64)::tonhash,{first+3});
     {queue}
     {failures}
     ROLLBACK;

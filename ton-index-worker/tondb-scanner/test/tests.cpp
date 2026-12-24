@@ -157,11 +157,18 @@ TEST(TonDbScanner, fixed_price_sale_without_marketplace_and_royalty_addresses) {
     vm::CellBuilder sale_v4_body;
     sale_v4_body.store_long(0x7071, 16);
     push_sale(sale_v4_body);
-    sale_v4_body.store_long(0x70706d, 24);
+    sale_v4_body.store_long(0x70843f6d, 32);  // PUSHINT 0, PUSHPOW2DEC 64 (query_id), PUSHNULL
     auto sale_v4 = GetGemsNftFixPriceSaleV4::detect(address, test_method_dispatcher(122483, sale_v4_body.finalize()),
                                                     empty, config).move_as_ok();
     ASSERT_TRUE(!sale_v4.marketplace_address && !sale_v4.marketplace_fee_address && !sale_v4.royalty_address);
     ASSERT_TRUE(sale_v4.nft_owner_address == address);
+    ASSERT_EQ(UINT64_MAX, sale_v4.sold_query_id);
+}
+
+TEST(convert, to_uint64) {
+    ASSERT_EQ(0ULL, convert::to_uint64(td::make_refint(0)).move_as_ok());
+    ASSERT_TRUE(convert::to_uint64(td::make_refint(-1)).is_error());
+    ASSERT_TRUE(convert::to_uint64(td::dec_string_to_int256(std::string("18446744073709551616"))).is_error());
 }
 
 TEST(convert, to_raw_address) {

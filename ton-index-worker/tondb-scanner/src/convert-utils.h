@@ -7,6 +7,8 @@
 #include "crypto/block/block-parse.h"
 
 namespace convert {
+  td::Result<uint64_t> to_uint64(const td::RefInt256& value);
+
   td::Result<std::string> to_raw_address(td::Ref<vm::CellSlice> cs);
 
   std::string to_raw_address(block::StdAddress address);

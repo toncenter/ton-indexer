@@ -23,7 +23,7 @@ WITH c AS (
   SELECT id, mc_seqno, trace_id FROM _classifier_tasks
   WHERE (start_after IS NULL OR start_after <= COALESCE($3::timestamp, now()::timestamp))
     AND (claimed_at IS NULL OR claimed_at < now() - $2::interval)
-  ORDER BY mc_seqno, id LIMIT $1 FOR UPDATE SKIP LOCKED)
+  ORDER BY coalesce(mc_seqno, trace_sort_seqno), id LIMIT $1 FOR UPDATE SKIP LOCKED)
 UPDATE _classifier_tasks t SET claimed_at = now() FROM c WHERE t.id = c.id
 RETURNING t.id, t.mc_seqno, t.trace_id, t.claimed_at
 )SQL";
@@ -87,16 +87,10 @@ void ClassificationTaskRunner::claim() {
       once_ ? cutoff_.c_str() : nullptr});
   targets_.clear();
   if (!rows.empty()) claim_time_ = rows.front()[3].as<std::string>();
-  // A trace ID always wins, even on old queue rows containing both columns.
   // Coalesce duplicate rows so all their IDs are acknowledged in one commit.
   std::map<std::string, std::size_t> seen;
   for (const auto &row : rows) {
     const auto id = row[0].as<std::int32_t>();
-    if (row[1].is_null() && row[2].is_null()) {
-      txn.exec("DELETE FROM _classifier_tasks WHERE id=$1", pqxx::params{id});
-      ++malformed_;
-      continue;
-    }
     const bool trace = !row[2].is_null();
     const auto key = trace ? "trace:" + row[2].as<std::string>() : "block:" + row[1].as<std::string>();
     auto [it, inserted] = seen.emplace(key, targets_.size());
@@ -115,15 +109,13 @@ void ClassificationTaskRunner::claim() {
   }
   txn.commit();
   if (targets_.empty()) {
-    if (!rows.empty()) {
-      alarm_timestamp() = td::Timestamp::now();
-    } else if (once_) {
+    if (once_) {
       auto report = db_->queue_transaction();
       const auto [remaining, claimed, waiting] = report.query1<long long, long long, long long>(
           "SELECT count(*), count(*) FILTER (WHERE claimed_at IS NOT NULL), "
           "count(*) FILTER (WHERE start_after>now() AND claimed_at IS NULL) FROM _classifier_tasks");
       LOG(INFO) << "MCH tasks: runs=" << runs_ << " completed=" << acknowledged_
-                << " deferred=" << deferred_ << " failed=" << failed_ << " malformed=" << malformed_
+                << " deferred=" << deferred_ << " failed=" << failed_
                 << " changed_traces=" << changed_ << " unchanged_traces=" << unchanged_
                 << " remaining=" << remaining << " claimed=" << claimed << " waiting=" << waiting;
       finish();

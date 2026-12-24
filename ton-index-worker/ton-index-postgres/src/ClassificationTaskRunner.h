@@ -58,7 +58,7 @@ class ClassificationTaskRunner final : public td::actor::Actor {
   std::optional<mch::tasks::Database> db_;
   std::string claim_time_, cutoff_;
   std::map<std::int32_t, unsigned> attempts_;
-  std::uint64_t acknowledged_{}, deferred_{}, failed_{}, malformed_{}, runs_{}, changed_{}, unchanged_{};
+  std::uint64_t acknowledged_{}, deferred_{}, failed_{}, runs_{}, changed_{}, unchanged_{};
 
   // All spans and prepared rows borrow targets_ until the claim is drained.
   std::vector<Target> targets_;
