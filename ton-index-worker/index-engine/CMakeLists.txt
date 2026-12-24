@@ -5,7 +5,6 @@ add_library(index-engine-core
         src/TracePayloadBuffer.cpp
         src/ClassifyWorker.cpp
         src/ReplayRun.cpp
-        src/TaskPlanning.cpp
         src/BlockInterfacesDetector.cpp
         src/AccountDeltas.cpp
         src/Deployments.cpp

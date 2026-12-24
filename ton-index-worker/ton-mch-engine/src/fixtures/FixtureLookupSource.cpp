@@ -1,5 +1,6 @@
 #include "FixtureLookupSource.h"
 
+#include "host/HostDns.h"
 #include "host/HostNftFixedSale.h"
 #include "host/HostNftOffer.h"
 #include "parse/PSlice.h"  // load_address_value
@@ -64,6 +65,17 @@ Value FixtureLookupSource::fetch(const std::string &kind, const std::vector<Valu
     if (code_hashes_ == nullptr) return Value::null();
     auto it = code_hashes_->find(canonicalize_or_passthrough(args[0].str));
     return it == code_hashes_->end() ? Value::null() : it->second;
+  }
+  if (kind == "dns_item_state") {
+    if (account_states_ == nullptr) return Value::null();
+    auto it = account_states_->find(args[0].str);
+    if (it == account_states_->end() || it->second.t != VType::Str) return Value::null();
+    auto r_raw = td::base64_decode(td::Slice(it->second.str));
+    if (r_raw.is_error()) return Value::null();
+    auto r_cell = vm::std_boc_deserialize(r_raw.move_as_ok());
+    if (r_cell.is_error()) return Value::null();
+    auto r_item = parse_dns_item(r_cell.move_as_ok());
+    return r_item.is_ok() ? r_item.move_as_ok() : Value::null();
   }
   if (interfaces_ == nullptr) {
     return Value::null();

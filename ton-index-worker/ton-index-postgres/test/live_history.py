@@ -48,7 +48,7 @@ def run_suite(env, binary, migrate, worker, psql):
         error="schema version")
     for role in ("hot", "cold", "standalone"):
         assert sql("SELECT count(*) FROM _ton_indexer_progress", role) == "0"
-        run(worker, "--pg", "dbname=" + role, "--mch-enqueue-range", "1", "2")
+        run(worker, "--pg", "dbname=" + role, "--mch-repair-range", "1", "2")
         assert sql("SELECT count(*) FROM _classifier_tasks", role) == "2"
 
     run(migrate, "--role", "cold")

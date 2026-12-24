@@ -759,6 +759,31 @@ struct DnsWalletWrite {
   uint32_t op;
 };
 
+struct DnsAuctionOutbid {
+  block::StdAddress address;
+  td::RefInt256 amount;
+};
+
+struct DnsAuctionBid {
+  block::StdAddress bidder;
+  td::RefInt256 amount;
+  std::optional<std::string> opens;
+  std::optional<uint64_t> auction_end_time;
+  std::optional<DnsAuctionOutbid> outbid;
+};
+
+struct DnsAuctionEvent {
+  td::Bits256 transaction_hash;
+  uint64_t transaction_lt{0};
+  uint32_t transaction_now{0};
+  uint32_t mc_seqno{0};
+  block::StdAddress nft_item_address;
+  // The API needs only whether the transaction claimed or released the item.
+  bool claim{false};
+  bool release{false};
+  std::optional<DnsAuctionBid> bid;
+};
+
 struct GetGemsNftAuctionData {
   block::StdAddress address;
   bool end;
@@ -795,13 +820,13 @@ struct GetGemsNftFixPriceSaleData {
   block::StdAddress address;
   bool is_complete;
   uint32_t created_at;
-  block::StdAddress marketplace_address;
+  std::optional<block::StdAddress> marketplace_address;
   block::StdAddress nft_address;
   std::optional<block::StdAddress> nft_owner_address;
   td::RefInt256 full_price;
-  block::StdAddress marketplace_fee_address;
+  std::optional<block::StdAddress> marketplace_fee_address;
   td::RefInt256 marketplace_fee;
-  block::StdAddress royalty_address;
+  std::optional<block::StdAddress> royalty_address;
   td::RefInt256 royalty_amount;
   uint64_t last_transaction_lt;
   uint32_t last_transaction_now;
@@ -813,13 +838,13 @@ struct GetGemsNftFixPriceSaleV4Data {
   block::StdAddress address;
   bool is_complete;
   uint32_t created_at;
-  block::StdAddress marketplace_address;
+  std::optional<block::StdAddress> marketplace_address;
   block::StdAddress nft_address;
   std::optional<block::StdAddress> nft_owner_address;
   td::RefInt256 full_price;
-  block::StdAddress marketplace_fee_address;
+  std::optional<block::StdAddress> marketplace_fee_address;
   td::RefInt256 marketplace_fee;
-  block::StdAddress royalty_address;
+  std::optional<block::StdAddress> royalty_address;
   td::RefInt256 royalty_amount;
   uint32_t sold_at;
   uint64_t sold_query_id;
@@ -927,6 +952,7 @@ using BlockchainEvent = std::variant<JettonTransfer,
                                      JettonBurn,
                                      NFTTransfer,
                                      DnsWalletWrite,
+                                     DnsAuctionEvent,
                                      NominatorPoolEvent,
                                      NominatorPoolValidatorEvent,
                                      ValidatorEvent>;

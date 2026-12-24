@@ -30,6 +30,7 @@ matcher nft_fixed_sale_create {
         nft_address:    sale.nft
         nft_collection: account(deposit.data.nft.collection.address)
         nft_index:      deposit.data.nft.index
+        query_id:       deposit.data.query_id
         full_price:     amount(sale.initial_price)
         fee_amount:     amount(muldiv(sale.initial_price, sale.fee_bps, 10000))
         fee_address:    sale.fee_address

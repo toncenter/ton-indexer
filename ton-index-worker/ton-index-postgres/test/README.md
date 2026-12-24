@@ -8,7 +8,7 @@ Run as a regular user.
 ```bash
 pg=ton-index-worker/ton-index-postgres
 cmake --build build -j4 --target ton-index-postgres ton-index-postgres-migrate test-gramstat-postgres test-pgton \
-    classifier-failure-test test-pg-connection-actor test-archive-history test-state-writer test-live-state
+    classifier-failure-test test-pg-connection-actor test-archive-history test-state-writer test-live-state test-reclassify
 ctest --test-dir "build/$pg" --output-on-failure
 ```
 
@@ -25,6 +25,10 @@ The test also covers SQLSTATE 40001 and 40003 during COPY,
 out-of-order validator snapshots, PQ commitments, sparse events, COPY
 escaping and integer bounds. For a replay of historical blocks against a
 v1.3 reference, see [cold archive checks](../../../tests/pg-archive/README.md).
+
+The `reclassify_postgres` test covers trace selection, whole-block repair,
+idempotent retries, rollback, the live frontier, partition rotation and
+routing expired blocks from a hot queue to cold.
 
 The live test checks startup roles, explicit archive initialization, leader
 fencing, per-block versus global body deduplication, and progress after
@@ -47,11 +51,11 @@ The `live_state` test uses the production insert manager. It holds back one
 MC block until all 12 history connections have timed out and retried, then
 checks heartbeat and commit order. It exercises both recovery directions,
 loss of progress, a stale writer generation, quick starts, published and
-interrupted scans, and the seven-table transfer to hot. The rotation case
+interrupted scans, and the eight-table transfer to hot. The rotation case
 uses five-block partitions, fails one split publication and holds a lock
 on a message body partition. It checks the published split from another
-connection, automatic retry, startup with a backlog, and preservation of
-cold and standalone data. See the
+connection, automatic retry, startup with a backlog, retention of DNS auction
+events in hot, and preservation of cold and standalone data. See the
 [live worker checks](../../../tests/pg-state/README.md#live-worker) for a run
 against a node.
 

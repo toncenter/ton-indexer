@@ -1340,7 +1340,7 @@
    "group": "stonfi-v2-swaps",
    "name": "both partial absorb parent",
    "slug": "stonfi-v2-provide-both-partial",
-   "note": "synthetic: Two partial contributions combine and classify as one partial liquidity deposit"
+   "note": "synthetic: Two partial contributions without a final mint remain separate partial liquidity deposits"
   },
   "d1LUN7zLmbtIoyfnBEFjhC5nA5BkhddtO4eQqU_gcV0=": {
    "group": "nominator",
@@ -1689,6 +1689,92 @@
    "name": "Create post-quantum keys (RSVK v2, funded)",
    "slug": "create-pq-keys-v2",
    "note": "Local W5R1 execution with the public MyTonWallet SHA-512 vector"
+  },
+  "_Hkxhc9I3LVKriWyrMWsN1eckZAlDjPP7F_wfvpp_1Y=": {
+   "group": "dns",
+   "name": "DNS first bid",
+   "slug": "dns-first-bid",
+   "note": "A payment to the .ton collection deploys a new item and classifies as its first auction bid"
+  },
+  "nBjsslJOjIeRWiSob8HBPVbcWoKeJFovSonenNhlacg=": {
+   "group": "dns",
+   "name": "DNS testnet bid and outbid",
+   "slug": "dns-testnet-bid-outbid",
+   "note": "A testnet .ton bid refunds the previous bidder and classifies as an auction bid and outbid"
+  },
+  "kA6x1dvkZPr8JjcUGY2-ExyLFP4B579k-NjIspsRa5I=": {
+   "group": "dns",
+   "name": "DNS testnet op-0 renew",
+   "slug": "renew-dns-testnet-op0",
+   "note": "The owner sends an empty-comment payment to a testnet .ton item and classifies as a DNS renewal"
+  },
+  "8PPUZWwgB21CD18CKWvQLEWv9SqG4QP03tfcqwA5psU=": {
+   "group": "dns",
+   "name": "DNS renew with query id key",
+   "slug": "renew-dns-query-id-key",
+   "note": "A record change with no value and a key below 2^32 classifies as a DNS renewal"
+  },
+  "8A9Yfc9K3FpsK_TXp0P5IU_dUGHxZSVeehzu5xo0Q1c=": {
+   "group": "dns",
+   "name": "DNS edit content",
+   "slug": "dns-edit-content",
+   "note": "The owner edits the .ton item content and classifies as a DNS content edit"
+  },
+  "eXIl_PsCILUIlzUKsTP5KPjMcKZFDeNkkQD1UDeZTkE=": {
+   "group": "dns",
+   "name": "DNS release with payout",
+   "slug": "dns-release-payout",
+   "note": "The release pays the balance to the previous owner and classifies as one DNS release"
+  },
+  "90eBj4wNJNwsiZa-ZmnOND1W4Te0Bu4crgLCG1gJv90=": {
+   "group": "dns",
+   "name": "DNS claim with fill-up",
+   "slug": "dns-claim-fillup",
+   "note": "The winner claims the item with a fill-up and classifies as a DNS purchase plus a renewal"
+  },
+  "Zj5ENVTS1UB57ixoWk5SzPOXqAxUJQ9SyHMUGf6sLEY=": {
+   "group": "dns",
+   "name": "DNS claim without fill-up",
+   "slug": "dns-claim-no-fillup",
+   "note": "The winner claims the item with no fill-up and classifies as a DNS purchase plus a DNS change"
+  },
+  "uHEJ0Kf0v2y5TFLWn_QsFjkuw6xzrlVdeopkmJheTKk=": {
+   "group": "dns",
+   "name": "DNS claim by put on auction",
+   "slug": "dns-claim-put-on-auction",
+   "note": "The winner claims the item by putting it on a GetGems auction and classifies as a DNS purchase plus the auction listing"
+  },
+  "XiPpXxpgp155lwFJA7ov8NrW9topbjsqu1rOmj7_0-k=": {
+   "group": "dns",
+   "name": "DNS release during a running auction",
+   "slug": "dns-release-during-auction",
+   "note": "synthetic: A release during a running auction fails and names no previous owner"
+  },
+  "7MeHk3-PY8qlr_AhnF9SYFRNxUcX1qG-NCjYCCj7ipo=": {
+   "group": "dns",
+   "name": "DNS payment with no auction running",
+   "slug": "dns-payment-no-auction-rejected",
+   "note": "synthetic: A non-owner payment with no auction running fails and stays a TON transfer"
+  },
+  "jqlgfCdWGuBk5NvhuRY_UgSmXICs98NDs45Ma7zISXw=": {
+   "group": "dedust-liquidities",
+   "name": "Withdraw TON and jetton",
+   "slug": "withdraw-ton-and-jetton"
+  },
+  "HLTHeEB4Avf_m7j55oVgh_u3lzUMEz_02d2K1H_FdZ8=": {
+   "group": "stonfi-v2-swaps",
+   "name": "Stonfi v2 provide liquidity TON and jetton",
+   "slug": "stonfi-v2-provide-liquidity-ton-and-jetton"
+  },
+  "1WHD7-G2i0XjbI2dCyx-YJS8NYKxXK32HGEh6haDCmM=": {
+   "group": "stonfi-v2-swaps",
+   "name": "Stonfi v2 provide liquidity to two pools in one message",
+   "slug": "stonfi-v2-provide-liquidity-to-two-pools-in-one-message"
+  },
+  "HkMUVGJ6B_nXaVNTDrwkgseWn7pZQDpH6bx2MSSa8Iw=": {
+   "group": "stonfi-v2-swaps",
+   "name": "Stonfi v2 provide liquidity refunded",
+   "slug": "stonfi-v2-provide-liquidity-refunded"
   }
  }
 }

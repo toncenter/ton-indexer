@@ -123,6 +123,7 @@ matcher nft_put_on_sale {
             owner:                   account(sale.nft_owner_address) ?? addr_none()
             listing_address:         account(listing.data.new_owner) ?? addr_none()
             sale_address:            sale_init.msg.destination ?? addr_none()
+            query_id:                listing.data.query_id
             full_price:              amount(sd.full_price)
             marketplace_address:     mp(sd.marketplace_address)
             marketplace_fee_address: account(sd.marketplace_fee_address) ?? addr_none()
@@ -137,6 +138,7 @@ matcher nft_put_on_sale {
             owner:               account(auction.nft_owner) ?? addr_none()
             listing_address:     account(listing.data.new_owner) ?? addr_none()
             auction_address:     sale_init.msg.destination ?? addr_none()
+            query_id:            listing.data.query_id
             marketplace_address: mp(auction.mp_addr)
             mp_fee_address:      account(ad.mp_fee_addr)
             mp_fee_factor:       amount(ad.mp_fee_factor)
@@ -195,7 +197,7 @@ matcher getgems_auction_bid {
     # NFT item lookup miss keeps the bid row with null item index and collection.
     let item = lookup nft_item(nft_addr)
 
-    failed when bid.failed
+    failed when bid.failed or (bid.btype == "call_contract" and tx_failed(bid))
     out {
         amount:         amount(bid.msg.value)
         bidder:         source
@@ -207,13 +209,14 @@ matcher getgems_auction_bid {
 }
 
 matcher auction_bid {
-    produces        auction_bid
+    produces        auction_bid | renew_dns
     include_excess  false
 
     xor {
         btype ton_transfer @bid
         btype call_contract @bid
     }
+      -> maybe peek op TeleitemOutbid @outbid
 
     let source = bid.msg.source
     let raw_op = bid.msg.opcode
@@ -223,20 +226,31 @@ matcher auction_bid {
     let nft_addr = bid.msg.destination
     # NFT item lookup miss keeps a Fragment bid row with null item index and collection.
     let item = lookup nft_item(nft_addr)
-    let dns = item != null and (item.code_hash == "i1/8nr/TkGTY1fVuRlnIJrt1k5I/XKSHKL5NYK9vUfk=" or
-                                item.collection_address == "0:B774D95EB20543F186C06B371AB88AD704F7E256130CAF96189368A7D0CB6CCF")
+    let dns = is_dns_item(item)
     let fragment = is_teleitem(nft_addr)
     reject when not (dns or fragment)
     reject when lookup nft_auction(nft_addr) != null
 
+    # With no auction running, the .ton item rejects a payment from anyone but the owner with exit 406;
+    # that payment stays a transfer.
+    reject when dns and bid.msg.transaction.compute_exit_code == 406
+    # Every .ton bid refunds the previous bidder, so a successful payment without the refund renews the item.
+    let dns_renew = dns and outbid == null and not tx_failed(bid)
     failed when bid.failed
-    out {
-        amount:         amount(bid.msg.value)
-        bidder:         source
-        auction:        account(nft_addr)
-        nft_address:    account(nft_addr)
-        nft_item_index: item.index if item != null else null
-        nft_collection: account(item.collection_address) if item != null else null
+    produces switch {
+        when dns_renew => renew_dns out {
+            source:              source
+            destination:         nft_addr
+            collection_address?: account(item.collection_address)
+        }
+        else => auction_bid out {
+            amount:         amount(bid.msg.value)
+            bidder:         source
+            auction:        account(nft_addr)
+            nft_address:    account(nft_addr)
+            nft_item_index: item.index if item != null else null
+            nft_collection: account(item.collection_address) if item != null else null
+        }
     }
 }
 

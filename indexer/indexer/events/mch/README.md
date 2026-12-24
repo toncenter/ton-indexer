@@ -385,7 +385,7 @@ Every build expression can read `anchor`, the anchor block, and `consumed`, the 
 
 `CAPTURE.msg` is the message envelope with `msg_hash`, `tx_hash`, `tx_lt`, `direction`, `source`, `destination`, `value`, `opcode`, `created_lt`, `created_at`, `bounce`, `bounced` and `transaction`.
 The envelope set is closed: a field the trace loader does not carry (such as `fwd_fee`) faults, so a spec reads only the fields listed above (`msg_envelope` in `ton-index-worker/ton-mch-engine/src/ExprRuntime.cpp`).
-`CAPTURE.msg.transaction` carries `hash`, `lt`, `now`, `account`, `aborted`, `orig_status`, `end_status`, `compute_exit_code` and `network_global_id`.
+`CAPTURE.msg.transaction` carries `hash`, `lt`, `now`, `account`, `aborted`, `orig_status`, `end_status`, `state_hash_before`, `compute_exit_code` and `network_global_id`.
 `msg.source`, `msg.destination` and `msg.transaction.account` are raw address strings; wrap them in `account(...)` to compare or emit them as `AccountId`.
 
 Constructors are `asset(master)`, `ton_asset()`, `account(addr)`, `amount(x)` and `addr_none()`.
@@ -474,9 +474,14 @@ A miss in both tiers is `null`; a tier-2 read that fails logs one WARNING and re
 | `code_hash` | no | yes | the account's code hash as a padded base64 string |
 | `nft_offer` | no | yes | `nft`, `price`, `expires_at`, `buyer`, `recipient`, `seller`, `fee_address`, `fee_amount` |
 | `nft_fixed_sale` | no | yes | `seller`, `nft`, `initial_price`, `fee_address`, `fee_bps` |
+| `dns_item_state` | no | yes | `owner_address`, `max_bid_address`, `max_bid_amount`, `auction_end_time` |
 
 `code_hash` is tier-2 only because tier 1 holds detected interfaces, not account code.
 It returns `null` for an account with no state or no code, a destroyed account included, and the fixture path serves it from the fixture's `code_hashes` map.
+
+`dns_item_state` takes `msg.transaction.state_hash_before` instead of an address and reads the `.ton` item as that transaction found it.
+The cell DB holds only states at block boundaries, so a transaction that follows another one on the same item in its block misses, and so do the emulator and pruned states.
+The fixture path serves it from the fixture's `account_states` map of state hash to data BOC.
 
 A version-gated protocol compares `code_hash` against known constants and degrades to `null` on an unknown one:
 
@@ -598,6 +603,7 @@ venv/bin/python -m tests.utils.fixture_json pack /tmp/fixture.json -o tests/trac
 
 The JSON form is the fixture map one to one: msgpack bin values spell as `{"$b64": "<base64>"}` and a map with non-string keys as `{"$map": [[key, value], ...]}`.
 Fixture-path code-hash gates read the fixture's `code_hashes` map, which is added by hand for synthetic fixtures.
+State-hash lookups read the `account_states` map, added by hand from archived account states.
 
 ## 12. The gates
 

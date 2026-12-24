@@ -54,19 +54,27 @@ add_executable(test-live-state EXCLUDE_FROM_ALL test/LiveStateTest.cpp)
 target_link_libraries(test-live-state PRIVATE live-writer)
 add_dependencies(test-live-state ton-index-postgres-migrate test-archive-history)
 
-add_executable(ton-index-postgres src/main.cpp src/ClassificationTaskRunner.cpp)
-target_link_libraries(ton-index-postgres PRIVATE live-writer)
+add_library(reclassify-core STATIC
+    src/ClassificationTaskRunner.cpp
+    src/ReclassifyInput.cpp
+    src/ReclassifyPostgres.cpp
+    src/ReclassifyWriter.cpp
+)
+target_link_libraries(reclassify-core PUBLIC archive-history index-engine-core)
+
+add_executable(ton-index-postgres src/main.cpp)
+target_link_libraries(ton-index-postgres PRIVATE live-writer reclassify-core)
 target_link_options(ton-index-postgres PUBLIC -rdynamic)
 
 install(TARGETS ton-index-postgres RUNTIME DESTINATION bin)
 
 # Only the benchmark binary compiles the fixed-height source and timing probes.
 add_executable(bench-live-latency EXCLUDE_FROM_ALL
-    src/main.cpp src/ClassificationTaskRunner.cpp ../index-engine/src/IndexScheduler.cpp
+    src/main.cpp ../index-engine/src/IndexScheduler.cpp
     src/StateWriter.cpp src/HistoryWriter.cpp src/ProgressTracker.cpp)
 target_compile_definitions(bench-live-latency PRIVATE TON_BENCH_LIVE_LATENCY)
 target_include_directories(bench-live-latency PRIVATE test)
-target_link_libraries(bench-live-latency PRIVATE live-writer)
+target_link_libraries(bench-live-latency PRIVATE live-writer reclassify-core)
 target_link_options(bench-live-latency PRIVATE -rdynamic)
 add_dependencies(bench-live-latency ton-index-postgres-migrate)
 
@@ -150,4 +158,14 @@ if (Python3_Interpreter_FOUND AND GRAMSTAT_INITDB AND GRAMSTAT_PG_CTL)
         $<TARGET_FILE:test-archive-history> ${GRAMSTAT_INITDB} ${GRAMSTAT_PG_CTL}
         $<TARGET_FILE:ton-index-postgres-migrate> $<TARGET_FILE:ton-index-postgres>)
     set_tests_properties(gramstat_postgres pg_connection_actor archive_history live_history PROPERTIES SKIP_RETURN_CODE 77)
+
+    add_executable(test-reclassify EXCLUDE_FROM_ALL test/ReclassifyTest.cpp)
+    target_include_directories(test-reclassify PRIVATE src)
+    target_link_libraries(test-reclassify PRIVATE reclassify-core)
+    add_dependencies(test-reclassify ton-index-postgres-migrate ton-index-postgres)
+    add_test(NAME reclassify_postgres COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test/reclassify_pg.py
+        $<TARGET_FILE:test-reclassify> $<TARGET_FILE:ton-index-postgres> ${GRAMSTAT_INITDB} ${GRAMSTAT_PG_CTL}
+        $<TARGET_FILE:ton-index-postgres-migrate>)
+    set_tests_properties(reclassify_postgres PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 150)
 endif()

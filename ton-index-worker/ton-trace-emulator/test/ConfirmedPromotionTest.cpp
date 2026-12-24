@@ -20,6 +20,9 @@ class TestBlockData : public ton::validator::BlockData {
   td::BufferSlice data() const override {
     return {};
   }
+  block::BlockDataWithHashes data_with_hashes() const override {
+    return {};
+  }
   ton::FileHash file_hash() const override {
     return block_id().file_hash;
   }

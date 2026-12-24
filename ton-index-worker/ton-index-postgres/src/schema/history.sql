@@ -484,6 +484,26 @@ create table _ton_indexer_progress
     updated_at         timestamptz not null default now()
 );
 
+-- Retained with the full auction history even after the hot blocks expire.
+create table dns_auction_events
+(
+    tx_hash          tonhash primary key,
+    tx_lt            bigint not null,
+    tx_now           bigint not null,
+    mc_seqno         integer not null,
+    nft_item_address tonaddr not null,
+    claimed          boolean not null,
+    released         boolean not null,
+    bidder           tonaddr,
+    bid_amount       numeric,
+    opens            text,
+    auction_end_time bigint,
+    outbid_address   tonaddr,
+    refund_amount    numeric,
+    check ((bidder is null) = (bid_amount is null)),
+    check ((outbid_address is null) = (refund_amount is null))
+);
+
 create table pq_key_publications
 (
     msg_hash               tonhash primary key,

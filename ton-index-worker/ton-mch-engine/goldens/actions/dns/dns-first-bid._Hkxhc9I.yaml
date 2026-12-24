@@ -1,0 +1,61 @@
+# dns / DNS first bid
+# note: A payment to the .ton collection deploys a new item and classifies as its first auction bid
+# trace: _Hkxhc9I3LVKriWyrMWsN1eckZAlDjPP7F_wfvpp_1Y=
+actions:
+  - type: auction_bid
+    matcher: dns_first_bid
+    anchor: auction_bid@120711163000041
+    id: h9z5yZIF1aLT/933yNenkhnQkAGuI31Pp53vl/1au94=
+    success: true
+    source: 0:24658F45A9FEEE05ED0D06A0A19C5C665A9465259A6B5EC1ABB7194F4FCC3BCE
+    source_secondary: null
+    destination: 0:8B98C2771DA12C48E13AFE190639E5CC0E8D2434C84656A1478E47D3C0388F37
+    destination_secondary: null
+    asset: 0:B774D95EB20543F186C06B371AB88AD704F7E256130CAF96189368A7D0CB6CCF
+    asset_secondary: 0:8B98C2771DA12C48E13AFE190639E5CC0E8D2434C84656A1478E47D3C0388F37
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 997259531
+    opcode: null
+    data:
+      nft_index: 109507782688018369952408952981800016999244761513380068772639086508966848495616
+    tx_hashes:
+      - /Hkxhc9I3LVKriWyrMWsN1eckZAlDjPP7F/wfvpp/1Y=
+      - aQlQ+Zp/B1uBEOZHB6dm46IlyEHAW70OplvJtePQq6c=
+      - dCQtHoR0VxXvdM4YIdIPI4efEWDiFzcXp7nmLq/YFxc=
+    accounts:
+      - 0:24658F45A9FEEE05ED0D06A0A19C5C665A9465259A6B5EC1ABB7194F4FCC3BCE
+      - 0:8B98C2771DA12C48E13AFE190639E5CC0E8D2434C84656A1478E47D3C0388F37
+      - 0:B774D95EB20543F186C06B371AB88AD704F7E256130CAF96189368A7D0CB6CCF
+    start_lt: 120711163000041
+    end_lt: 120711163000044
+    start_utime: 1796298047
+    end_utime: 1796298047
+    mc_seqno_end: 109412115
+  - type: contract_deploy
+    anchor: contract_deploy#80048cb1@120711163000043
+    id: 37cDtR1g2XOXdsYkXsBv8iNSojSRF3jUiCved+hR7kA=
+    success: true
+    source: 0:B774D95EB20543F186C06B371AB88AD704F7E256130CAF96189368A7D0CB6CCF
+    source_secondary: null
+    destination: 0:8B98C2771DA12C48E13AFE190639E5CC0E8D2434C84656A1478E47D3C0388F37
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 997259531
+    opcode: 0x80048cb1
+    tx_hashes:
+      - aQlQ+Zp/B1uBEOZHB6dm46IlyEHAW70OplvJtePQq6c=
+      - dCQtHoR0VxXvdM4YIdIPI4efEWDiFzcXp7nmLq/YFxc=
+    accounts:
+      - 0:8B98C2771DA12C48E13AFE190639E5CC0E8D2434C84656A1478E47D3C0388F37
+      - 0:B774D95EB20543F186C06B371AB88AD704F7E256130CAF96189368A7D0CB6CCF
+    start_lt: 120711163000043
+    end_lt: 120711163000044
+    start_utime: 1796298047
+    end_utime: 1796298047
+    mc_seqno_end: 109412115

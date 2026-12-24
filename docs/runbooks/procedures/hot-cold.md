@@ -37,7 +37,8 @@ ton-index-worker/ton-index-postgres/init-hot-history.sh "$S"
 ```
 
 Скрипт проверяет высоту и хеш MC-блока в архиве и снимке, копирует таблицы
-валидаторов и `pq_key_publications` и устанавливает `F_hot=S`. При ошибке
+валидаторов, `pq_key_publications` и `dns_auction_events`, затем устанавливает
+`F_hot=S`. При ошибке
 устраните причину до запуска live. После успеха проверьте
 `F_hot = F_cold = W = S` и задайте `N=$((S + 1))`.
 

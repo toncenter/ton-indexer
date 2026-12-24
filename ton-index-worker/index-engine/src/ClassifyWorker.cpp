@@ -24,7 +24,7 @@ void ClassifyWorker::classify(ClassifyJob job, td::Promise<TraceClassificationRe
     }
     const auto key = td::base64_encode(job.input.trace.trace_id.as_slice());
     auto run = mch::classify(*prep_, key, job.input.txs, job.input.interfaces,
-                             &states, job.block->mc_block_.config_);
+                             &states, job.block->mc_block_.config_, job.block->cell_db_reader_);
     auto &r = run.classified;
     TraceClassificationResult result{std::move(job.input.trace), r.outcome, std::move(r.rows), std::move(r.failure_reason), false, std::move(r.rescue)};
     result.stats = std::move(run.stats);

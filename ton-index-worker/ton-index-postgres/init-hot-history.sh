@@ -6,7 +6,7 @@ umask 077
 [[ ${1:-} =~ ^[1-9][0-9]*$ ]] || { echo 'Expected snapshot MC seqno' >&2; exit 2; }
 height=$1
 tables=(validator_elections validator_election_participants validator_cycles validator_cycle_members
-        validator_complaints validator_round_results pq_key_publications)
+        validator_complaints validator_round_results pq_key_publications dns_auction_events)
 sql() { psql -XqAt -v ON_ERROR_STOP=1 -d "$@"; }
 
 snapshot=$(sql "$STATE_PG" -c "SELECT w.value,s.mc_root_hash::text FROM _ton_state_watermark w
@@ -57,4 +57,4 @@ cd "$dir"
   done
   echo "INSERT INTO _ton_indexer_progress(id,finalized_mc_seqno) VALUES(1,$height); COMMIT;"
 } | sql "$HOT_PG"
-echo "Verified seven tables at MC $height"
+echo "Verified ${#tables[@]} tables at MC $height"

@@ -279,6 +279,8 @@ Value msg_envelope(const Message *m) {
         {"aborted", Value::make_bool(m->tx->aborted)},
         {"orig_status", Value::make_str(m->tx->orig_status)},
         {"end_status", Value::make_str(m->tx->end_status)},
+        {"state_hash_before", m->tx->state_hash_before.empty() ? Value::null()
+                                                               : Value::make_str(m->tx->state_hash_before)},
         {"compute_exit_code", opt_int(m->tx->compute_exit_code)},
         {"network_global_id", opt_int(m->tx->network_global_id)},
     };

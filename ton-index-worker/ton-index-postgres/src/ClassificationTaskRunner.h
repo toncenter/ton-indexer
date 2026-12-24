@@ -1,55 +1,76 @@
 #pragma once
 
-#include "ClassifierWriter.h"
 #include "IndexScheduler.h"
-#include "TaskPlanning.h"
+#include "ReclassifyPostgres.h"
 
 #include <array>
 #include <deque>
+#include <functional>
+#include <map>
 
-// Claims `_classifier_tasks` rows, replays their seqno window through a task-mode
-// ReplayRun and replaces the rows via ClassifierWriter; deferred with backoff on
-// refusal or error.
-class ClassificationTaskRunner : public td::actor::Actor {
+namespace mch::tasks {
+// The integration driver replaces only the node. Planning, transactions and
+// queue acknowledgements still go through the production actor.
+using ReplayFixture = std::function<RunReport(std::span<const Target>)>;
+std::size_t replay_group_size(std::span<const Target> batch, Seqno active_blocks);
+}  // namespace mch::tasks
+
+class ClassificationTaskRunner final : public td::actor::Actor {
+  using Target = mch::tasks::Target;
+  using Batch = std::span<Target>;
+  using Prepared = mch::tasks::PreparedTarget;
+
  public:
-  ClassificationTaskRunner(std::string connection_string, std::string working_dir,
+  ClassificationTaskRunner(mch::tasks::Config config,
                            td::actor::ActorId<DbScanner> scanner, td::actor::ActorId<ParseManager> parser,
                            mch::ClassifyPolicy policy, std::shared_ptr<const mch::MchEnginePrep> prep,
-                           bool once, double poll_seconds, bool no_leader, td::Promise<td::Unit> done)
-      : connection_string_(std::move(connection_string)), working_dir_(std::move(working_dir)),
-        scanner_(scanner), parser_(parser), policy_(policy), prep_(std::move(prep)),
-        once_(once), no_leader_(no_leader), poll_seconds_(poll_seconds), done_(std::move(done)) {}
-
-  static std::uint64_t enqueue_range(const std::string &connection_string, std::uint32_t from, std::uint32_t to);
+                           bool once, double poll_seconds, td::Promise<td::Unit> done,
+                           mch::tasks::ReplayFixture fixture = {});
   void start_up() override;
   void alarm() override;
 
  private:
   void claim();
-  void prepare_run();
-  void oldest_received(td::Result<ton::BlockSeqno> oldest);
-  void run_finished(td::Result<mch::RunReport> report);
-  td::actor::Task<td::Unit> replace_results(mch::RunReport report);
-  td::actor::ActorOwn<pg::PgConnectionActor> writer_;
-  void defer(const std::vector<std::int32_t> &ids, bool refused = false);
-  void finish_run();
-  void print_stats();
+  void bounds_received(bool oldest, td::Result<ton::BlockSeqno> result);
+  void prepare_batch();
+  void block_checked(Target *target, td::Result<ton::validator::ConstBlockHandle> handle);
+  void schedule_replays();
+  void start_replay(std::size_t slot, Batch group);
+  void replay_finished(std::size_t slot, td::Result<mch::RunReport> report);
+  void collect(Target &target, const mch::BlockClassification &block);
+  void flush();
+  void finish_batch();
+  void write_batch(std::span<Prepared> batch);
+  void reject(const Target &target, const std::string &reason, bool failed = false);
+  void finish(td::Status error = td::Status::OK());
+  void fail(const std::exception &error);
 
-  std::string connection_string_, working_dir_, run_dir_;
+  mch::tasks::Config config_;
   td::actor::ActorId<DbScanner> scanner_;
   td::actor::ActorId<ParseManager> parser_;
   mch::ClassifyPolicy policy_;
   std::shared_ptr<const mch::MchEnginePrep> prep_;
   bool once_;
-  bool no_leader_;
-  bool offline_frontier_{false};
   double poll_seconds_;
   td::Promise<td::Unit> done_;
-  td::actor::ActorOwn<IndexScheduler> scheduler_;
-  std::deque<mch::TaskRun> pending_;
-  std::optional<mch::TaskPlanInput> input_;
+  mch::tasks::ReplayFixture fixture_;
+
+  std::optional<mch::tasks::Database> db_;
+  std::string claim_time_, cutoff_;
   std::map<std::int32_t, unsigned> attempts_;
-  std::uint64_t runs_{0}, seqnos_done_{0}, seqnos_ineligible_{0}, malformed_{0}, missing_metadata_{0}, run_errors_{0};
-  std::array<std::uint64_t, 4> refusals_{};
-  mch::ClassifierWriterStats writer_stats_;
+  std::uint64_t acknowledged_{}, deferred_{}, failed_{}, malformed_{}, runs_{}, changed_{}, unchanged_{};
+
+  // All spans and prepared rows borrow targets_ until the claim is drained.
+  std::vector<Target> targets_;
+  std::size_t checks_{};
+  std::uint32_t oldest_{}, newest_{}, active_blocks_{};
+  struct Replay {
+    Batch targets;
+    std::uint32_t blocks{};
+    td::actor::ActorOwn<IndexScheduler> scheduler;
+  };
+  std::array<Replay, 4> active_;
+  std::deque<Batch> pending_;
+  std::vector<Prepared> writes_;
+  std::size_t bytes_{};
 };

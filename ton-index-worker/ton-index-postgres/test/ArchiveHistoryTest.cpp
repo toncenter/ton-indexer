@@ -65,6 +65,9 @@ InsertTaskStruct fixture(std::uint32_t seqno) {
     tx.out_msgs.back().bounced = true;
     tx.out_msgs.push_back(publication(-239, 5));
     tx.out_msgs.back().source = tx.out_msgs.back().destination = "0:" + std::string(64, '1');
+    parsed.events_.emplace_back(schema::DnsAuctionEvent{
+        tx.hash, tx.lt, tx.now, seqno, tx.account, true, true,
+        schema::DnsAuctionBid{tx.account, coins, "release", UINT32_MAX, schema::DnsAuctionOutbid{tx.account, coins}}});
     parsed.events_.emplace_back(schema::JettonBurn{
         {}, tx.hash, tx.lt, tx.now, false, seqno, UINT64_MAX, wallet, wallet, wallet, coins, wallet, tx.in_msg->body});
     parsed.events_.emplace_back(schema::NominatorPoolEvent{

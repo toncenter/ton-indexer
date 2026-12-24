@@ -1,0 +1,32 @@
+# dns / DNS payment with no auction running
+# note: synthetic: A non-owner payment with no auction running fails and stays a TON transfer
+# trace: 7MeHk3-PY8qlr_AhnF9SYFRNxUcX1qG-NCjYCCj7ipo=
+actions:
+  - type: ton_transfer
+    anchor: ton_transfer@112311813000002
+    id: uhcuYGVnhVrkZ9TUkoWicunA8apD9NPfLfKJAxqgncE=
+    success: false
+    source: 0:B9A7DCE19431B56044254C69858E8DC11FEC5C0761DED415E386FBE4B4E116F5
+    source_secondary: null
+    destination: 0:0EEC08F205E5120975505CC5B84BF13429B7025CD9E2204BC36A40A06CABAB61
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 100000000
+    opcode: null
+    data:
+      comment_encrypted: false
+    tx_hashes:
+      - 7MeHk3+PY8qlr/AhnF9SYFRNxUcX1qG+NCjYCCj7ipo=
+      - LCawa5b7jXGLnRpf4yuNhXZaiT3dAllKrIStDuP5yAo=
+    accounts:
+      - 0:0EEC08F205E5120975505CC5B84BF13429B7025CD9E2204BC36A40A06CABAB61
+      - 0:B9A7DCE19431B56044254C69858E8DC11FEC5C0761DED415E386FBE4B4E116F5
+    start_lt: 112311813000002
+    end_lt: 112311813000003
+    start_utime: 1795706895
+    end_utime: 1795706895
+    mc_seqno_end: 100517800

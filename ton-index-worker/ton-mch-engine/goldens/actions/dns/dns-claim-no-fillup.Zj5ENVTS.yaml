@@ -1,0 +1,67 @@
+# dns / DNS claim without fill-up
+# note: The winner claims the item with no fill-up and classifies as a DNS purchase plus a DNS change
+# trace: Zj5ENVTS1UB57ixoWk5SzPOXqAxUJQ9SyHMUGf6sLEY=
+actions:
+  - type: change_dns
+    matcher: change_dns
+    anchor: change_dns@120718724000011
+    id: Uwnqb2K8e1p7/z1XjkiMdurIkGXWkrvrSCJOI8lSTxY=
+    success: true
+    source: 0:201934596C24402BAA237B7E10C536B9548F8242EC4B7ECF8A071E418EFFE671
+    source_secondary: null
+    destination: 0:AC0A9CCE9535761D695ED5E5BFECB1EF5D3D4B0FCF6E41780C485CB4BBED84B4
+    destination_secondary: null
+    asset: 0:B774D95EB20543F186C06B371AB88AD704F7E256130CAF96189368A7D0CB6CCF
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: null
+    opcode: null
+    data:
+      flags: 0
+      key: e8d44050873dba865aa7c170ab4cce64d90839a34dcfd6cf71d14e0205443b1b
+      record_value: 0:201934596C24402BAA237B7E10C536B9548F8242EC4B7ECF8A071E418EFFE671
+      value_schema: DNSSmcAddress
+    tx_hashes:
+      - Zj5ENVTS1UB57ixoWk5SzPOXqAxUJQ9SyHMUGf6sLEY=
+      - et41BbL9Ig7tGfDM+kWcNCQPiDzmtW52PZP03+bHYAE=
+    accounts:
+      - 0:201934596C24402BAA237B7E10C536B9548F8242EC4B7ECF8A071E418EFFE671
+      - 0:AC0A9CCE9535761D695ED5E5BFECB1EF5D3D4B0FCF6E41780C485CB4BBED84B4
+    start_lt: 120718724000011
+    end_lt: 120718724000012
+    start_utime: 1796301069
+    end_utime: 1796301069
+    mc_seqno_end: 109419570
+  - type: dns_purchase
+    matcher: dns_claim
+    anchor: dns_claim@120718724000011
+    id: uUUeuJSurm5UAuJIqqci5WwTnSDgqmIT7FAGdKmC2MM=
+    success: true
+    source: null
+    source_secondary: null
+    destination: 0:201934596C24402BAA237B7E10C536B9548F8242EC4B7ECF8A071E418EFFE671
+    destination_secondary: null
+    asset: 0:B774D95EB20543F186C06B371AB88AD704F7E256130CAF96189368A7D0CB6CCF
+    asset_secondary: 0:AC0A9CCE9535761D695ED5E5BFECB1EF5D3D4B0FCF6E41780C485CB4BBED84B4
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: null
+    opcode: null
+    data:
+      nft_index: 29436145807915076270064317667432035812838330982962357137004147851562290511872
+      price: 997201731
+      query_id: 0
+    tx_hashes:
+      - Zj5ENVTS1UB57ixoWk5SzPOXqAxUJQ9SyHMUGf6sLEY=
+      - et41BbL9Ig7tGfDM+kWcNCQPiDzmtW52PZP03+bHYAE=
+    accounts:
+      - 0:201934596C24402BAA237B7E10C536B9548F8242EC4B7ECF8A071E418EFFE671
+      - 0:AC0A9CCE9535761D695ED5E5BFECB1EF5D3D4B0FCF6E41780C485CB4BBED84B4
+    start_lt: 120718724000011
+    end_lt: 120718724000012
+    start_utime: 1796301069
+    end_utime: 1796301069
+    mc_seqno_end: 109419570

@@ -195,6 +195,7 @@ class BlockData final : public ton::validator::BlockData {
  public:
   explicit BlockData(unsigned seqno) : seqno_(seqno) {}
   td::BufferSlice data() const override { return {}; }
+  block::BlockDataWithHashes data_with_hashes() const override { return {}; }
   ton::FileHash file_hash() const override { return identity(seqno_); }
   ton::BlockIdExt block_id() const override { return {-1, ton::shardIdAll, seqno_, identity(seqno_), identity(seqno_)}; }
   td::Ref<vm::Cell> root_cell() const override { return {}; }

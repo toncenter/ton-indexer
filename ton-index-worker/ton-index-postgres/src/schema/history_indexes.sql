@@ -76,3 +76,7 @@ create index if not exists validator_cycles_election_idx on validator_cycles(ele
 create index if not exists validator_cycle_members_pubkey_idx on validator_cycle_members(validator_pubkey);
 create index if not exists validator_cycle_members_adnl_idx on validator_cycle_members(adnl_addr);
 create index if not exists validator_complaints_pubkey_idx on validator_complaints(validator_pubkey);
+
+create index if not exists dns_auction_events_item_idx on dns_auction_events (nft_item_address, tx_lt);
+create index if not exists dns_auction_events_bidder_idx on dns_auction_events (bidder, tx_lt, nft_item_address, tx_hash)
+    where bidder is not null;

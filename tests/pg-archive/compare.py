@@ -64,7 +64,7 @@ def check_states(transactions):
     print("state matches", dict(hits), "missing intermediate pairs", sum(missing["before"].values()))
 
 
-def compare_classification(expect_deferred=False):
+def compare_classification():
     for table in ("actions", "action_accounts"):
         left, right = read(REFERENCE, table), read(COLD, table)
         if table == "actions":
@@ -75,7 +75,7 @@ def compare_classification(expect_deferred=False):
             compare("unknown", [a for a in left if a["type"] == "unknown"],
                     [a for a in right if a["type"] == "unknown"])
         compare(table, left, right)
-    assert len(read(COLD, "_classifier_tasks")) == int(expect_deferred)
+    assert not read(COLD, "_classifier_tasks")
 
 
 def compare_live(mch):
@@ -84,7 +84,7 @@ def compare_live(mch):
     control = (os.environ["LIVE_CONTROL_DB"], os.getenv("LIVE_CONTROL_PORT", COLD[1]))
     bounds = (int(os.environ["A"]), int(os.environ["B"]))
     keys = {"blocks": "mc_block_seqno", "transactions": "mc_block_seqno",
-            "messages": "mc_seqno", "traces": "mc_seqno_end"}
+            "messages": "mc_seqno", "traces": "mc_seqno_end", "dns_auction_events": "mc_seqno"}
     if mch:
         keys.update(actions="trace_mc_seqno_end", action_accounts="trace_mc_seqno_end")
     for table, column in keys.items():
@@ -107,6 +107,7 @@ def main():
             # In v1.3 most pre-states predate the interval. Compare these
             # new fields against a separate cold run as well.
             if control := os.environ.get("COLD_CONTROL_DB"):
+                compare("dns_auction_events", read((control, COLD[1]), "dns_auction_events"), read(COLD, "dns_auction_events"))
                 compare("all transaction fields", read((control, COLD[1]), table), right)
             check_states(right)
         elif table == "traces":

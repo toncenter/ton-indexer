@@ -207,7 +207,8 @@ void BatchRunner::classify_trace(const std::string &trace_key, std::vector<schem
   }
   view.config = parsed_block->mc_block_.config_;
   auto run = mch::classify(*prep_, trace_key, txs, tier1_map,
-                           tier2_enabled_ ? &view.shard_states : nullptr, view.config);
+                           tier2_enabled_ ? &view.shard_states : nullptr, view.config,
+                           parsed_block->cell_db_reader_);
   auto &classified = run.classified;
   classify_stats_ += run.stats;
 

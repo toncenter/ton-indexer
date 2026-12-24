@@ -103,6 +103,9 @@ func CollectAddressesFromAction(addr_list *map[models.AccountAddress]bool, raw_a
 	if v := raw_action.NFTTransferResponseDestination; v != nil {
 		(*addr_list)[*v] = true
 	}
+	if v := raw_action.NFTTransferRealPrevOwner; v != nil {
+		(*addr_list)[*v] = true
+	}
 	if v := raw_action.JettonSwapSender; v != nil {
 		(*addr_list)[*v] = true
 	}
@@ -294,7 +297,7 @@ func ParseRawAction(raw *models.RawAction) (*models.Action, error) {
 			case "DNSStorageAddress":
 				details.Value.DnsStorageAddress = raw.ChangeDNSRecordValue
 			case "DNSText":
-				details.Value.DnsStorageAddress = raw.ChangeDNSRecordValue
+				details.Value.DnsText = raw.ChangeDNSRecordValue
 			}
 		}
 		details.Value.Flags = raw.ChangeDNSRecordFlags
@@ -603,7 +606,7 @@ func ParseRawAction(raw *models.RawAction) (*models.Action, error) {
 		details.Provider = preprocessStakingProvider(raw)
 		details.PayoutNft = raw.StakingDataTsNft
 		details.Asset = raw.Asset
-		if details.Provider != nil && *details.Provider == "tonstakers" {
+		if details.Provider != nil && *details.Provider == "liquid_staking" {
 			details.TokensBurnt = raw.Amount
 		} else if details.Provider != nil && *details.Provider == "ethena" {
 			details.TokensMinted = raw.StakingDataTokensMinted
@@ -842,8 +845,8 @@ func ParseRawAction(raw *models.RawAction) (*models.Action, error) {
 			DepositRecipient:    raw.Destination,
 			PoolCreatorContract: raw.DestinationSecondary,
 			ProvidedAsset:       raw.Asset,
-			Asset1:              raw.Asset,
-			Asset2:              raw.Asset2,
+			Asset1:              raw.Asset2,
+			Asset2:              raw.Asset2Secondary,
 			Amount:              raw.Amount,
 		}
 	case "coffee_staking_deposit":
@@ -948,6 +951,14 @@ func ParseRawAction(raw *models.RawAction) (*models.Action, error) {
 		details.NftCollection = raw.Asset
 		details.NftItemIndex = raw.NFTTransferNFTItemIndex
 		details.Value = raw.Value
+		details.PrevOwner = raw.NFTTransferRealPrevOwner
+		details.PayoutAmount = raw.NFTTransferPayoutAmount
+		act.Details = &details
+	case "dns_edit_content":
+		var details models.ActionDetailsDnsEditContent
+		details.Source = raw.Source
+		details.NftItem = raw.Destination
+		details.NftCollection = raw.Asset
 		act.Details = &details
 	case "nft_offer_create":
 		var details models.ActionDetailsNftOfferCreate

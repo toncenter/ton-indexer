@@ -1,5 +1,7 @@
 # Matches multisig v2 order creation, approval by opcode or comment, and execution.
 
+import "lib/common.mch"
+
 opcode MultisigNewOrder       = 0xF718510F
 opcode MultisigInitOrder      = 0x9C73FBA2
 opcode MultisigApprove        = 0xA762230F
@@ -78,7 +80,7 @@ matcher multisig_execute {
     out {
         query_id:               exec.body.query_id
         multisig:               exec.msg.destination
-        success:                not exec.failed
+        success:                not any_failed(exec)
         order_contract_address: exec.msg.source
         order_seqno:            exec.body.order_seqno
         expiration_date:        exec.body.expiration_date

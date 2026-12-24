@@ -5,6 +5,7 @@ matcher ethena_deposit {
 
     btype jetton_transfer @transfer -> btype jetton_mint @mint
 
+    reject when transfer.failed or mint.failed
     reject when transfer.data.asset != "0:086FA2A675F74347B08DD4606A549B8FDB98829CB282BC1949D3B12FBAED9DCC"
     reject when mint.data.asset     != "0:D0E545323C7ACB7102653C073377F7E3C67F122EB94D430A250739F109D4A57D"
     out {

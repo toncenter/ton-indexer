@@ -76,6 +76,15 @@ def history_data(db, hot=False, archive=False):
     db.execute("INSERT INTO _ton_indexer_progress(id,finalized_mc_seqno) VALUES (1,101)")
     if hot:
         db.execute("CREATE TABLE messages_old PARTITION OF messages FOR VALUES FROM (100) TO (101)")
+    for lt, item, mc, bidder, opens in [(10, ITEM, 100, ACCOUNT, 'deploy'), (11, ITEM, 100, ACCOUNT, None),
+                                         (12, ITEM, 100, SALE, None), (13, addr(7), 101, ACCOUNT, 'deploy'),
+                                         (14, addr(7), 103, SALE, None)]:
+        db.execute("""INSERT INTO dns_auction_events
+            (tx_hash,tx_lt,tx_now,mc_seqno,nft_item_address,claimed,released,bidder,bid_amount,opens,
+             auction_end_time,outbid_address,refund_amount)
+            VALUES (%s,%s,%s,%s,%s,false,false,%s,%s,%s,4102444700,%s,%s)""",
+            (key(lt), lt, lt, mc, item, bidder, BIG, opens, ACCOUNT if bidder == SALE else None,
+             BIG if bidder == SALE else None))
     block(db, 100, hot)
     db.execute("UPDATE actions SET type='nft_purchase',asset=%s", (COLLECTION,))
     for height in (100, 103):
@@ -137,6 +146,20 @@ def check_state(get):
     assert book[addr(33)]["interfaces"] is None
     records = get("dns/records", wallet=ACCOUNT)["records"]
     assert [r["self_assigned"] for r in records] == [False, False, False, True]
+    owner = get("dns/records", owner=ACCOUNT, limit=1)
+    assert owner["records"][0]["on_sale"] and owner["records"][0]["auction"]["max_bid_amount"] == str(BIG)
+    assert get("dns/records", owner=ACCOUNT, after=owner["next_cursor"])["records"] == []
+    assert get("dns/records", nft_item_address=[ITEM, addr(7)])["records"][0]["nft_item_address"] == ITEM
+    assert len(get("dns/activeAuctions", state="bidding")["auctions"]) == 4
+    first = get("dns/auctions", participant=ACCOUNT, limit=1)
+    assert first["auctions"][0]["participant"]["status"] == "leading"
+    assert first["auctions"][0]["auction_end_time"] == "4102444700"  # State is ahead of history.
+    second = get("dns/auctions", participant=ACCOUNT, after=first["next_cursor"], limit=1)
+    prior, = second["auctions"]
+    assert prior["domain"] == "mine.ton" and prior["bids_count"] == 3
+    assert prior["participant"]["bids_count"] == 2 and prior["participant"]["refund_amount"] == str(BIG)
+    assert prior["participant"]["last_bid_tx_hash"] == key(11) and not second["next_cursor"]
+    get("dns/auctions", participant=ACCOUNT, after="bad", status=422)
     auction = get("dns/activeAuctions", bidder=ACCOUNT, include_nft_items=True, limit=1)
     assert auction["auctions"][0]["nft_item"]["address"] == ITEM
     next_page = get("dns/activeAuctions", bidder=ACCOUNT, after=auction["next_cursor"])
@@ -314,6 +337,8 @@ def run(role, archive=False):
             history.execute("UPDATE _ton_indexer_progress SET finalized_mc_seqno=104")
             check_wallet(get)
             check_history(get, 103)
+            latest = get("dns/auctions", participant=ACCOUNT)["auctions"][0]
+            assert latest["participant"]["status"] == "outbid" and latest["auction_end_time"] == "4102444800"
             if archive:
                 row, = get("jetton/transfers", limit=2)["jetton_transfers"]
                 assert row["transaction_lt"] == "100"  # The retry uses cold's own F.

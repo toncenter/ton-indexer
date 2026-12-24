@@ -31,7 +31,7 @@ td::Result<GetGemsNftFixPriceSale::Result> GetGemsNftFixPriceSale::detect(
   }
   data.is_complete = stack[1].as_int()->to_long() != 0;
   data.created_at = stack[2].as_int()->to_long();
-  auto marketplace_address = convert::to_std_address(stack[3].as_slice());
+  auto marketplace_address = convert::to_optional_std_address(stack[3].as_slice());
   if (marketplace_address.is_error()) {
     return marketplace_address.move_as_error_prefix("marketplace address parsing failed: ");
   }
@@ -54,13 +54,13 @@ td::Result<GetGemsNftFixPriceSale::Result> GetGemsNftFixPriceSale::detect(
   }
 
   data.full_price = stack[6].as_int();
-  auto marketplace_fee_address = convert::to_std_address(stack[7].as_slice());
+  auto marketplace_fee_address = convert::to_optional_std_address(stack[7].as_slice());
   if (marketplace_fee_address.is_error()) {
     return marketplace_fee_address.move_as_error_prefix("marketplace fee address parsing failed: ");
   }
   data.marketplace_fee_address = marketplace_fee_address.move_as_ok();
   data.marketplace_fee = stack[8].as_int();
-  auto royalty_address = convert::to_std_address(stack[9].as_slice());
+  auto royalty_address = convert::to_optional_std_address(stack[9].as_slice());
   if (royalty_address.is_error()) {
     return royalty_address.move_as_error_prefix("royalty address parsing failed: ");
   }

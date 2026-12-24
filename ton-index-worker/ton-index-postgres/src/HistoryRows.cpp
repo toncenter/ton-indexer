@@ -796,6 +796,28 @@ void insert_jetton_transfers(PostgresTableTarget txn, const HistoryEvents& event
   stream.finish();
 }
 
+void insert_dns_auction_events(PostgresTableTarget txn, const std::vector<InsertTaskStruct>& tasks) {
+  PopulateTableStream stream(txn, "dns_auction_events", {
+      "tx_hash", "tx_lt", "tx_now", "mc_seqno", "nft_item_address", "claimed", "released",
+      "bidder", "bid_amount", "opens", "auction_end_time", "outbid_address", "refund_amount"}, 1000, false);
+  stream.setConflictDoNothing();
+  for (const auto& task : tasks) {
+    for (const auto& event : task.parsed_block_->get_events<schema::DnsAuctionEvent>()) {
+      const auto& bid = event.bid;
+      const auto* outbid = bid && bid->outbid ? &*bid->outbid : nullptr;
+      stream.insert_row(std::make_tuple(
+          event.transaction_hash, event.transaction_lt, event.transaction_now, task.mc_seqno_,
+          event.nft_item_address, event.claim, event.release,
+          bid ? std::optional{bid->bidder} : std::nullopt,
+          bid ? std::optional{bid->amount->to_dec_string()} : std::nullopt,
+          bid ? bid->opens : std::nullopt, bid ? bid->auction_end_time : std::nullopt,
+          outbid ? std::optional{outbid->address} : std::nullopt,
+          outbid ? std::optional{outbid->amount->to_dec_string()} : std::nullopt));
+    }
+  }
+  stream.finish();
+}
+
 void insert_nominator_pool_events(PostgresTableTarget txn, const std::vector<InsertTaskStruct>& tasks, bool with_copy) {
   std::initializer_list<std::string_view> columns = {
     "tx_hash", "tx_lt", "tx_now", "mc_seqno", "trace_id", "pool_address", "nominator_address",
@@ -1244,6 +1266,7 @@ void populate_history(PostgresTableTarget txn, const std::vector<InsertTaskStruc
   insert_jetton_transfers(txn, events, direct_copy);
   insert_jetton_burns(txn, events, direct_copy);
   insert_nft_transfers(txn, events, direct_copy);
+  insert_dns_auction_events(txn, tasks);
   insert_nominator_pool_events(txn, tasks, direct_copy);
   insert_nominator_pool_validator_events(txn, tasks, direct_copy);
   insert_validator_events(txn, tasks, direct_copy);

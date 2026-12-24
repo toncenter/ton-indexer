@@ -249,7 +249,9 @@ def suite(env, binary, migrate, psql):
     run(root / "init-hot-history.sh", "12", extra=sources, error="snapshot roots differ")
     sql(s, f"UPDATE _ton_state_snapshot SET mc_root_hash='{root_hash}'")
     report = run(root / "init-hot-history.sh", "12", extra=sources)
-    assert len(report.splitlines()) == 8 and "|0" not in report, report
+    assert "Verified 8 tables at MC 12" in report and "|0" not in report, report
+    events = "SELECT tx_hash FROM dns_auction_events ORDER BY tx_hash"
+    assert sql(h, events) == sql(c, events) != ""
     run(root / "init-hot-history.sh", "12", extra=sources, error="empty hot history")
     check(h, s, 12)
     check(c, s, 12)
@@ -259,7 +261,7 @@ def suite(env, binary, migrate, psql):
     run(*args(c, c, 13, 40))
     assert sql(c, "SELECT finalized_mc_seqno FROM _ton_indexer_progress") == "40"
     check(h, s, 39)
-    print("Seven snapshot tables and independent cold indexing OK")
+    print("Eight snapshot tables and independent cold indexing OK")
 
     h, s = create("rotate_hot", "hot"), create("rotate_state", "state")
     split = "SELECT seqno,lt,utime FROM _ton_hot_cold_split"
@@ -272,7 +274,9 @@ def suite(env, binary, migrate, psql):
         assert sql(h, "SELECT now()-last_heartbeat > interval '20 seconds' FROM _ton_indexer_leader") == "t"
         assert sql(h, blocks) == "100|113|14"
 
-    sql(h, """INSERT INTO blocks(workchain,shard,seqno,mc_block_seqno,end_lt,gen_utime)
+    sql(h, """INSERT INTO dns_auction_events(tx_hash,tx_lt,tx_now,mc_seqno,nft_item_address,claimed,released)
+              VALUES(repeat('a',64)::tonhash,1010,1700000101,101,('0:'||repeat('1',64))::tonaddr,true,false);
+              INSERT INTO blocks(workchain,shard,seqno,mc_block_seqno,end_lt,gen_utime)
               VALUES(0,1,1,106,9999,1800000000);
               CREATE SEQUENCE attempts;
               CREATE FUNCTION reject_once() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -305,6 +309,7 @@ def suite(env, binary, migrate, psql):
     with index(h, s, 130) as proc:
         wait(lambda: sql(h, blocks) == "120|130|11", proc)
         assert sql(h, split) == "121|9999|1800000000"
+        assert sql(h, "SELECT mc_seqno FROM dns_auction_events") == "101"
     for role in ("cold", "standalone"):
         db = create("keep_" + role, role)
         with index(db, db, 125):

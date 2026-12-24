@@ -110,7 +110,7 @@ Value TieredLookupSource::iface_value(const std::string &kind,
       // code_hash).
       const auto sale_value = [](const auto &s) {
         Value::Fields f;
-        f.emplace_back("marketplace_address", addr_str(s->marketplace_address));
+        f.emplace_back("marketplace_address", addr_str_opt(s->marketplace_address));
         f.emplace_back("nft_address", addr_str(s->nft_address));
         f.emplace_back("full_price",
                        s->full_price.is_null() ? Value::null() : Value::make_int(s->full_price));

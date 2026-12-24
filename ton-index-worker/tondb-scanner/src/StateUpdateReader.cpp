@@ -1,6 +1,7 @@
 #include "StateUpdateReader.h"
 #include "Statistics.h"
 #include "td/utils/HashMap.h"
+#include "vm/cells/CompactMerkleUpdate.h"
 #include "vm/cells/MerkleUpdate.h"
 #include "vm/excno.hpp"
 #include <algorithm>
@@ -72,12 +73,13 @@ td::Result<std::unique_ptr<StateUpdateReader>> StateUpdateReader::create(
   max_cells = std::min(max_cells, MAX_NEW_CELLS);
   if (!max_cells) return td::Status::Error(LIMIT_EXCEEDED, "State update cell limit");
   try {
-    TRY_STATUS(vm::MerkleUpdate::validate(update));
-    vm::CellSlice cs(vm::NoVm(), update);
-    if (cs.special_type() != vm::Cell::SpecialType::MerkleUpdate) {
-      return td::Status::Error("Invalid state update type");
+    TRY_RESULT(header, vm::AnyMerkleUpdate::unpack_validate_header(update));
+    if (!header.is_compact) {
+      TRY_STATUS(vm::MerkleUpdate::validate(update));
     }
-    auto proof = cs.prefetch_ref(1);
+    // Compact updates wrap the new root in a MerkleProof. The node has already
+    // applied the update, so check the unwrapped root against its persisted state.
+    const auto& proof = header.new_root;
     if (proof->get_hash(0) != expected_state->get_hash() ||
         proof->get_depth(0) != expected_state->get_depth()) {
       return td::Status::Error("State update does not match persisted post-state");

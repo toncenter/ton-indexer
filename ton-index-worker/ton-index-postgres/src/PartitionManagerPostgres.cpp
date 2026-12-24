@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <map>
+#include <span>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -172,22 +174,26 @@ bool default_partition_has_rows_in_range(pqxx::work& txn, const TableSpec& table
   return rows[0][0].as<bool>();
 }
 
-std::unordered_set<std::string> get_existing_partitions(pqxx::work& txn, std::string_view table_name) {
-  std::unordered_set<std::string> result;
+using PartitionNames = std::map<std::string, std::unordered_set<std::string>>;
+
+// A single catalog snapshot per lock acquisition, including tables with no children.
+PartitionNames get_existing_partitions(pqxx::work& txn, std::span<const TableSpec> tables) {
+  PartitionNames result;
+  std::vector<std::string> names;
+  for (const auto& table : tables) {
+    names.emplace_back(table.name);
+    result.try_emplace(names.back());
+  }
   auto rows = txn.exec(R"SQL(
-    SELECT child.relname
+    SELECT parent.relname, child.relname
     FROM pg_inherits
       JOIN pg_class parent ON parent.oid = pg_inherits.inhparent
-      JOIN pg_namespace parent_ns ON parent_ns.oid = parent.relnamespace
       JOIN pg_class child ON child.oid = pg_inherits.inhrelid
-      JOIN pg_namespace child_ns ON child_ns.oid = child.relnamespace
-    WHERE parent_ns.nspname = 'public'
-      AND child_ns.nspname = 'public'
-      AND parent.relname = $1
-  )SQL", pqxx::params{std::string{table_name}});
-  for (const auto& row : rows) {
-    result.insert(row[0].as<std::string>());
-  }
+    WHERE parent.relnamespace = 'public'::regnamespace
+      AND child.relnamespace = 'public'::regnamespace
+      AND parent.relname = ANY($1::name[])
+  )SQL", pqxx::params{names});
+  for (const auto& row : rows) result.at(row[0].as<std::string>()).insert(row[1].as<std::string>());
   return result;
 }
 
@@ -209,31 +215,52 @@ bool try_acquire_partition_manager_lock(pqxx::work& txn) {
 
 }  // namespace
 
-std::pair<std::uint32_t, std::uint32_t> PartitionManagerPostgres::get_action_seqno_bounds(
-    pqxx::connection& c) {
-  pqxx::work txn(c);
-  const auto existing = get_existing_partitions(txn, "actions");
-  const auto ranges = get_existing_partition_ranges(existing, "actions");
-  if (ranges.empty()) {
-    // Unpartitioned deployments store all seqnos in actions_default; once numbered
-    // range partitions exist, stay bounded to them so dropped windows stay refused.
-    if (existing.count(default_partition_name("actions")) > 0) {
-      return {1, UINT32_MAX};
+bool PartitionManagerPostgres::try_lock_classification_partitions(pqxx::transaction_base &txn) {
+  return txn.query_value<bool>("SELECT pg_try_advisory_xact_lock_shared($1::integer, $2::integer)",
+                               pqxx::params{partition_manager_lock_namespace, partition_manager_lock_id});
+}
+
+std::pair<std::uint32_t, std::uint32_t> PartitionManagerPostgres::classification_bounds(
+    pqxx::transaction_base &txn, bool require_numbered) {
+  // A default partition on hot must never absorb an expired block.
+  const auto rows = txn.exec(R"SQL(
+    SELECT p.relname, c.relname, pg_get_expr(c.relpartbound, c.oid)
+    FROM pg_inherits i JOIN pg_class p ON i.inhparent = p.oid JOIN pg_class c ON i.inhrelid = c.oid
+    WHERE p.relnamespace = 'public'::regnamespace
+      AND p.relname IN ('traces','actions','action_accounts')
+  )SQL");
+  using Bounds = std::pair<std::uint32_t, std::uint32_t>;
+  std::optional<Bounds> common;
+  for (const auto *table : {"traces", "actions", "action_accounts"}) {
+    bool has_default = false;
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> ranges;
+    for (const auto &row : rows) {
+      if (row[0].as<std::string>() != table) continue;
+      const auto expr = row[2].as<std::string>();
+      if (expr == "DEFAULT") {
+        has_default = true;
+        continue;
+      }
+      const auto range = parse_partition_name(table, row[1].as<std::string>());
+      if (!range || expr != "FOR VALUES FROM (" + std::to_string(range->first) + ") TO (" +
+                             std::to_string(range->second) + ")")
+        throw std::runtime_error("unrecognized classification partition");
+      ranges.push_back(*range);
     }
-    return {1, 0};
-  }
-  auto end = ranges.front().end;
-  for (const auto& range : ranges) {
-    if (range.start > end) {
-      throw std::runtime_error("Actions partitions contain a gap");
+    Bounds bounds{1, UINT32_MAX};
+    if (ranges.empty()) {
+      if (!has_default || require_numbered) throw std::runtime_error("missing classification partitions");
+    } else {
+      std::sort(ranges.begin(), ranges.end());
+      for (std::size_t i = 1; i < ranges.size(); ++i)
+        if (ranges[i-1].second != ranges[i].first) throw std::runtime_error("classification partition gap");
+      if (ranges.back().second > UINT32_MAX) throw std::runtime_error("invalid classification partition");
+      bounds = {ranges.front().first, ranges.back().second - 1};
     }
-    end = std::max(end, range.end);
+    if (common && *common != bounds) throw std::runtime_error("classification partition coverage differs");
+    common = bounds;
   }
-  if (ranges.front().start > UINT32_MAX) {
-    return {1, 0};
-  }
-  return {static_cast<std::uint32_t>(ranges.front().start),
-          static_cast<std::uint32_t>(std::min<std::uint64_t>(end - 1, UINT32_MAX))};
+  return *common;
 }
 
 void PartitionManagerPostgres::ensure_partitions(pqxx::connection& c, std::uint32_t min_seqno,
@@ -254,6 +281,26 @@ void PartitionManagerPostgres::ensure_partitions(pqxx::connection& c, std::uint3
   const auto future_partitions = std::min<std::uint64_t>(config_.precreate_count, available_future_partitions);
   const std::uint64_t last_start = last_batch_start + partition_size * future_partitions;
 
+  // Live batches normally need no DDL. Check coverage alongside active
+  // reclassifications, while excluding retention. Never upgrade a shared
+  // lock in place: concurrent creators could deadlock on each other.
+  {
+    pqxx::work probe(c);
+    if (try_lock_classification_partitions(probe)) {
+      const bool hot = is_hot(probe);
+      const auto partitions = get_existing_partitions(probe, history_tables);
+      if (std::ranges::all_of(partitions, [&](const auto& entry) {
+            if (!hot && entry.first == "message_contents_hot") return true;
+            auto ranges = get_existing_partition_ranges(entry.second, entry.first);
+            return skip_existing_covered_ranges(ranges, first_start) >= last_start + partition_size;
+          })) {
+        probe.commit();
+        return;
+      }
+    }
+  }
+
+  // Another manager could have changed the layout since the probe.
   pqxx::work txn(c);
   acquire_partition_manager_lock(txn);
 
@@ -261,11 +308,10 @@ void PartitionManagerPostgres::ensure_partitions(pqxx::connection& c, std::uint3
   std::size_t created_count = 0;
   std::size_t skipped_count = 0;
   const bool hot = is_hot(txn);
+  const auto partitions = get_existing_partitions(txn, history_tables);
   for (const auto& table : history_tables) {
-    if (!hot && table.name == "message_contents_hot") {
-      continue;
-    }
-    auto existing = get_existing_partitions(txn, table.name);
+    if (!hot && table.name == "message_contents_hot") continue;
+    const auto& existing = partitions.at(std::string(table.name));
     auto existing_ranges = get_existing_partition_ranges(existing, table.name);
     auto start = skip_existing_covered_ranges(existing_ranges, first_start);
     const auto target_end = last_start + partition_size;
@@ -351,8 +397,9 @@ bool publish_split(pqxx::work& txn, std::uint64_t boundary) {
 void drop_old_partitions(pqxx::work& txn, std::uint64_t drop_before) {
   std::stringstream query;
   std::size_t dropped_count = 0;
+  const auto partitions = get_existing_partitions(txn, history_tables);
   for (const auto& table : history_tables) {
-    auto existing = get_existing_partitions(txn, table.name);
+    const auto& existing = partitions.at(std::string(table.name));
     std::vector<PartitionToDrop> partitions_to_drop;
     for (const auto& name : existing) {
       auto range = parse_partition_name(table.name, name);
@@ -395,7 +442,7 @@ bool PartitionManagerPostgres::maintain(pqxx::connection& c, const std::string& 
   if (finalized <= config_.retention_mc_seqnos) return true;
 
   const auto cursor = finalized - config_.retention_mc_seqnos;
-  const auto ranges = get_existing_partition_ranges(get_existing_partitions(txn, "traces"), "traces");
+  const auto ranges = get_existing_partition_ranges(get_existing_partitions(txn, history_tables).at("traces"), "traces");
   if (ranges.empty()) return true;
 
   // A restart or a closed history gap can retire several partitions in one pass.

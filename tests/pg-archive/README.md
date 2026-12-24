@@ -45,14 +45,17 @@ same node archive and a separate working directory. The example targets an
 offline archive before frontier initialization.
 
 ```bash
-"$pg" --pg "dbname=$PGDATABASE" --mch-enqueue-range "$A" "$B"
+"$pg" --pg "dbname=$PGDATABASE" --mch-repair-range "$A" "$B"
 "$pg" --pg "dbname=$PGDATABASE" --db "$TON_DB" --working-dir "$WORK" \
   --mch-task-mode --mch-task-once --no-leader
 psql -X -c 'SELECT mc_seqno, trace_id, claimed_at, start_after FROM _classifier_tasks ORDER BY id LIMIT 20'
 ```
 
-Each task replaces its results in a separate transaction. A failed replacement
-preserves the previous results. The worker can exit with deferred tasks.
+Use `--mch-repair-range` for whole blocks, including traces that started
+before A. `--mch-enqueue-range` selects only traces fully inside the range.
+See the [task options](../../docs/runbooks/procedures/action-classifier.md).
+The worker replaces results in batches. A failed write preserves the previous
+results. The worker can exit with deferred tasks.
 
 ## Start a live history worker
 

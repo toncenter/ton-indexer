@@ -29,7 +29,6 @@ int main(int argc, char *argv[]) {
   td::set_default_failure_signal_handler().ensure();
 
   CHECK(vm::init_op_cp0());
-
   td::actor::ActorOwn<DbScanner> db_scanner_;
   td::actor::ActorOwn<ParseManager> parse_manager_;
   td::actor::ActorOwn<InsertManagerPostgres> insert_manager_;
@@ -52,7 +51,9 @@ int main(int argc, char *argv[]) {
   bool enable_classifier = false;
   bool mch_task_mode = false, mch_task_once = false;
   double mch_task_poll = 5;
-  std::optional<std::uint32_t> enqueue_from;
+  using mch::tasks::Selection;
+  std::optional<Selection> selection;
+  std::string pg_cold;
   mch::ClassifyPolicy mch_policy;
   bool force_index = false;
   bool no_leader = false;
@@ -482,7 +483,7 @@ int main(int argc, char *argv[]) {
   });
   mch_uint_option("mch-slow-job-threshold", "Seconds after which a classification is logged as slow (default: 5)", [&](std::uint64_t v) { mch_policy.slow_job_threshold_s = static_cast<double>(v); });
 
-  p.add_option('\0', "mch-task-mode", "Replay and replace explicit classifier tasks", [&]() {
+  p.add_option('\0', "mch-task-mode", "Process the shared queue after optional enqueue (enqueue alone exits)", [&]() {
     mch_task_mode = true;
   });
   p.add_option('\0', "mch-task-once", "Exit when no classifier tasks are ready to claim", [&]() {
@@ -505,13 +506,29 @@ int main(int argc, char *argv[]) {
     mch_task_poll = seconds;
     return td::Status::OK();
   });
-  p.add_checked_option('\0', "mch-enqueue-range", "A B: enqueue inclusive seqno range, then exit", [&](td::Slice value) {
-    auto seqno = task_seqno(value);
-    if (seqno.is_error()) return seqno.move_as_error();
-    if (enqueue_from) return td::Status::Error("Specify --mch-enqueue-range only once");
-    enqueue_from = seqno.move_as_ok();
+  p.add_checked_option('\0', "pg-cold", "Cold PostgreSQL DSN for classifier tasks (queue stays on --pg)", [&](td::Slice value) {
+    if (!pg_cold.empty() || value.empty()) return td::Status::Error("Specify --pg-cold once with a DSN");
+    pg_cold = value.str();
     return td::Status::OK();
   });
+  auto task_source = [&](td::Slice option, td::Slice help, Selection::Kind kind) {
+    p.add_checked_option('\0', option, help, [&, kind](td::Slice value) {
+      if (selection) return td::Status::Error("Specify only one classifier task source");
+      selection = Selection{kind};
+      if (kind == Selection::range || kind == Selection::repair) {
+        auto seqno = task_seqno(value);
+        if (seqno.is_error()) return seqno.move_as_error();
+        selection->first = seqno.move_as_ok();
+      } else {
+        selection->file = value.str();
+      }
+      return td::Status::OK();
+    });
+  };
+  task_source("mch-enqueue-traces", "FILE: base64 trace IDs with an optional tab-separated sort seqno", Selection::traces);
+  task_source("mch-enqueue-blocks", "FILE: enqueue complete traces ending in the listed MC blocks", Selection::blocks);
+  task_source("mch-enqueue-range", "A B: enqueue complete traces starting and ending inside [A,B]", Selection::range);
+  task_source("mch-repair-range", "A B: reclassify all traces ending in MC blocks A through B", Selection::repair);
 
   // scheduler settings
   p.add_checked_option('t', "threads", "Scheduler threads (default: 7)", [&](td::Slice fname) { 
@@ -552,7 +569,7 @@ int main(int argc, char *argv[]) {
   }
 #ifdef TON_BENCH_LIVE_LATENCY
   if (!from_seqno || to_seqno < from_seqno || to_seqno > INT32_MAX || !db_event_fifo_path.empty() ||
-      enqueue_from || mch_task_mode || no_leader || force_index) {
+      selection || mch_task_mode || no_leader || force_index) {
     LOG(ERROR) << "Live benchmark requires --from and --to, live leadership and no DB event FIFO";
     return 2;
   }
@@ -560,31 +577,33 @@ int main(int argc, char *argv[]) {
   live_latency::last = to_seqno;
   to_seqno = 0;  // Keep normal live startup, state and leadership.
 #endif
-  if (state_pg && (state_pg->empty() || enqueue_from || mch_task_mode || to_seqno)) {
+  if (state_pg && (state_pg->empty() || selection || mch_task_mode || to_seqno)) {
     LOG(ERROR) << "--state-pg requires a nonempty connection string and live indexing";
     return 2;
   }
-  if (enqueue_from) {
+  if (selection && selection->first) {
     if (S.ok().size() != 1) {
-      LOG(ERROR) << "--mch-enqueue-range requires two seqnos: A B";
+      LOG(ERROR) << "Expected two seqnos for the classifier range";
       return 2;
     }
     auto to = task_seqno(td::Slice(S.ok().front()));
-    if (to.is_error() || to.ok() < *enqueue_from) {
-      LOG(ERROR) << "Invalid --mch-enqueue-range end seqno";
+    if (to.is_error() || to.ok() < selection->first) {
+      LOG(ERROR) << "Invalid end seqno";
       return 2;
     }
-    try {
-      const auto rows = ClassificationTaskRunner::enqueue_range(credential.get_connection_string(), *enqueue_from, to.ok());
-      LOG(INFO) << "Enqueued " << rows << " classifier tasks";
-      return 0;
-    } catch (const std::exception &e) {
-      LOG(ERROR) << "Enqueue failed: " << e.what();
-      return 1;
+    selection->last = to.ok();
+  } else {
+    for (const char *arg : S.ok()) {
+      if (selection || mch_task_mode || std::string_view(arg) == "reclassify") {
+        LOG(ERROR) << "Unexpected classifier argument: " << arg;
+        return 2;
+      }
+      LOG(WARNING) << "Ignoring unexpected positional argument: " << arg;
     }
   }
-  for (const char *arg : S.ok()) {
-    LOG(WARNING) << "Ignoring unexpected positional argument: " << arg;
+  if (!pg_cold.empty() && !selection && !mch_task_mode) {
+    LOG(ERROR) << "--pg-cold requires a classifier task source or --mch-task-mode";
+    return 2;
   }
   if (mch_task_once && !mch_task_mode) {
     LOG(ERROR) << "--mch-task-once requires --mch-task-mode";
@@ -598,6 +617,22 @@ int main(int argc, char *argv[]) {
     LOG(ERROR) << "Classification workers and trace cap must be positive";
     return 2;
   }
+  mch::tasks::Config task_config;
+  if (selection || mch_task_mode) {
+    task_config = {.primary = credential.get_connection_string(), .cold = pg_cold, .work = working_dir,
+                   .testnet = testnet, .no_leader = no_leader, .live_margin = mch_policy.live_margin};
+  }
+  auto enqueue = [&] {
+    try {
+      const auto count = mch::tasks::enqueue(task_config, *selection);
+      LOG(INFO) << "Enqueued " << count << " classifier tasks";
+      return 0;
+    } catch (const std::exception &e) {
+      LOG(ERROR) << "Enqueue failed: " << e.what();
+      return 1;
+    }
+  };
+  if (selection && !mch_task_mode) return enqueue();
   if (working_dir.size() == 0) {
     LOG(ERROR) << "Please specify working directory with -W or --working-dir";
     std::_Exit(2);
@@ -725,6 +760,7 @@ int main(int argc, char *argv[]) {
               << " max_buffered_txs=" << mch_policy.max_buffered_txs;
   }
   if (mch_task_mode) {
+    if (selection && enqueue()) return 1;
     scheduler.run_in_context([&] {
       auto done = td::PromiseCreator::lambda([finish_requested, exit_status](td::Result<td::Unit> result) {
         if (result.is_error()) {
@@ -734,8 +770,8 @@ int main(int argc, char *argv[]) {
         finish_requested->store(true);
       });
       task_runner_ = td::actor::create_actor<ClassificationTaskRunner>(
-          "mch-tasks", credential.get_connection_string(), working_dir, db_scanner_.get(), parse_manager_.get(),
-          mch_policy, mch_prep, mch_task_once, mch_task_poll, no_leader, std::move(done));
+          "mch-tasks", std::move(task_config), db_scanner_.get(), parse_manager_.get(), mch_policy, mch_prep,
+          mch_task_once, mch_task_poll, std::move(done));
     });
   } else {
     scheduler.run_in_context([&, watcher = std::move(watcher)] {

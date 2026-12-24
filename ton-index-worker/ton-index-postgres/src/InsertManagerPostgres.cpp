@@ -268,7 +268,8 @@ void InsertManagerPostgres::get_partitioned_seqno_bounds(
     td::Promise<std::pair<std::uint32_t, std::uint32_t>> promise) {
   try {
     pqxx::connection c(credential_.get_connection_string());
-    promise.set_result(PartitionManagerPostgres::get_action_seqno_bounds(c));
+    pqxx::read_transaction txn(c);
+    promise.set_result(PartitionManagerPostgres::classification_bounds(txn, false));
   } catch (const std::exception& e) {
     promise.set_error(td::Status::Error(ErrorCode::DB_ERROR, PSLICE() << "Error reading actions partition bounds: " << e.what()));
   }

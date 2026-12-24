@@ -22,7 +22,7 @@ def exercise(binary, env, psql):
         proc = subprocess.run([binary, mode], env=env, text=True, cwd=env["PGHOST"],
                               capture_output=True, timeout=20)
         assert proc.returncode and message in proc.stderr, proc.stderr
-        for table in ("blocks", "traces", "actions", "action_accounts", "_classifier_failed_traces"):
+        for table in ("blocks", "traces", "actions", "action_accounts", "_classifier_failed_traces", "dns_auction_events"):
             assert sql(f"SELECT count(*) FROM {table}") == "0", (mode, table)
     # pg_current_xact_id() reports the top-level xid even inside a savepoint.
     sql("""
@@ -68,6 +68,8 @@ def exercise(binary, env, psql):
     assert sql("SELECT now,total_fees,account_state_status_before,account_state_balance_after "
                "FROM transactions") == f"{stamp}|{coins}|nonexist|0"
     assert sql("SELECT import_fee FROM messages WHERE direction='in'") == str(coins)
+    assert sql("SELECT mc_seqno,claimed,released,bid_amount,opens,auction_end_time,refund_amount "
+               "FROM dns_auction_events") == f"11|t|t|{coins}|release|{stamp}|{coins}"
     assert sql("SELECT count(*) FROM pq_key_publications") == "1"
     assert sql("SELECT network_global_id,created_at,encode(ml_dsa_44_hash,'hex'),"
                "encode(slh_dsa_sha2_192s_hash,'hex') FROM pq_key_publications p "
@@ -87,7 +89,7 @@ def exercise(binary, env, psql):
     assert sql("SELECT unfreeze_utime,total_stake,bonuses FROM validator_round_results") == f"{stamp}|{coins}|{coins}"
     def classification():
         return [sql(f"SELECT to_jsonb(t) FROM {table} t ORDER BY to_jsonb(t)")
-                for table in ("actions", "action_accounts", "_classifier_failed_traces")]
+                for table in ("actions", "action_accounts", "_classifier_failed_traces", "dns_auction_events")]
 
     sql("""
         DROP TRIGGER check_xid ON actions;

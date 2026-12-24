@@ -125,7 +125,7 @@ case $2 in
       sql -p "${COLD_PORT:-5010}" -d "$COLD_CONTROL_DB" -c "COPY (SELECT * FROM $table) TO STDOUT" |
         sql -c "COPY $table FROM STDIN"
     done
-    "$binary" --pg "$dsn" --mch-enqueue-range "$A" "$B"
+    "$binary" --pg "$dsn" --mch-repair-range "$A" "$B"
     worker tasks tasks -
     PYTHONPATH="$dir" python3 -c 'import compare; compare.compare_classification()'
     [[ $(sql -c 'SELECT count(*) FROM _ton_indexer_progress') == 0 ]]
@@ -179,7 +179,7 @@ case $2 in
       worker skip_all "$A" "$B" --enable-classifier
       [[ $(sql -c "SELECT count(*) FROM actions WHERE trace_mc_seqno_end > $middle") == 0 ]]
       [[ $(sql -c "SELECT count(*) FROM actions WHERE trace_mc_seqno_end <= $middle") -gt 0 ]]
-      "$binary" --pg "$dsn" --mch-enqueue-range "$((middle+1))" "$B"
+      "$binary" --pg "$dsn" --mch-repair-range "$((middle+1))" "$B"
       worker upper_tasks tasks -
     fi
     ;;

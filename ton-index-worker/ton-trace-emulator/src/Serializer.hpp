@@ -629,13 +629,13 @@ struct GetGemsNftFixPriceSaleSchema {
   block::StdAddress address;
   bool is_complete;
   uint32_t created_at;
-  block::StdAddress marketplace_address;
+  std::optional<block::StdAddress> marketplace_address;
   block::StdAddress nft_address;
   std::optional<block::StdAddress> nft_owner_address;
   td::RefInt256 full_price;
-  block::StdAddress marketplace_fee_address;
+  std::optional<block::StdAddress> marketplace_fee_address;
   td::RefInt256 marketplace_fee;
-  block::StdAddress royalty_address;
+  std::optional<block::StdAddress> royalty_address;
   td::RefInt256 royalty_amount;
 
   MSGPACK_DEFINE(address, is_complete, created_at, marketplace_address, nft_address, nft_owner_address, full_price, marketplace_fee_address, marketplace_fee, royalty_address, royalty_amount);
