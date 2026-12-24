@@ -22,7 +22,7 @@ x-app: &app
 
 services:
   service-db:
-    image: postgres:18-bookworm
+    image: postgres:19-bookworm
     environment:
       POSTGRES_PASSWORD: fixture-service
       POSTGRES_DB: webhooks

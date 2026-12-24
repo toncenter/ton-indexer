@@ -87,7 +87,7 @@ fi
 sql -Atc "select account::text from latest_account_states where code_hash is not null order by 1 limit 16" > "$run/accounts"
 test -s "$run/accounts"
 chmod 644 "$run/accounts"
-docker run --rm --network host --env PGPASSWORD postgres:18 pg_dump -Fc "$dsn" > "$run/db.dump"
+docker run --rm --network host --env PGPASSWORD postgres:19-bookworm pg_dump -Fc "$dsn" > "$run/db.dump"
 "$api" -pg "$dsn" -bind "127.0.0.1:$API_PORT" -threads 2 "${net[@]}" > "$run/api.log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT

@@ -89,15 +89,15 @@ jobs:
       run: |
         sudo apt-get update
         sudo apt-get install -y build-essential clang-20 ccache git cmake ninja-build zlib1g-dev libcurl4-openssl-dev libsecp256k1-dev libmicrohttpd-dev libsodium-dev liblz4-dev libjemalloc-dev libhiredis-dev python3-yaml postgresql-common
-        if ! apt-cache show postgresql-18 >/dev/null 2>&1; then
+        if ! apt-cache show postgresql-19 >/dev/null 2>&1; then
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
         fi
-        sudo apt-get install -y postgresql-18 postgresql-server-dev-18
+        sudo apt-get install -y postgresql-19 postgresql-server-dev-19
 
     - name: Install pgton for the private test clusters
       run: |
         cmake -S ton-index-worker/pgton -B build-pgton -DCMAKE_BUILD_TYPE=Release \
-          -DPG_CONFIG=/usr/lib/postgresql/18/bin/pg_config
+          -DPG_CONFIG=/usr/lib/postgresql/19/bin/pg_config
         cmake --build build-pgton
         sudo cmake --install build-pgton
 
@@ -122,7 +122,7 @@ jobs:
       run: |
         cmake -S . -B build \
           -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
-          -DGRAMSTAT_PG_CONFIG=/usr/lib/postgresql/18/bin/pg_config \
+          -DGRAMSTAT_PG_CONFIG=/usr/lib/postgresql/19/bin/pg_config \
           -DPORTABLE=1 \
           -DTON_ARCH=x86-64 \
           -DCMAKE_C_COMPILER="$CC" \

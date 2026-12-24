@@ -358,7 +358,7 @@ def main():
         parser.error("provide --benchmark ROWS (>=1000) together with --output FILE")
     with psycopg.connect(host=str(args.socket), port=5432, dbname="postgres", user="postgres",
                          autocommit=True, prepare_threshold=None) as db:
-        assert db.info.server_version // 10000 == 18
+        assert db.info.server_version // 10000 == 19
         db.execute("CREATE EXTENSION pgton")
         version = scalar(db, "SELECT extversion FROM pg_extension WHERE extname='pgton'")
         print(f"PostgreSQL {db.info.server_version}, pgton {version}, {args.image}")

@@ -121,12 +121,14 @@ COPY ton-emulate-go/entrypoint.sh /app/entrypoint.sh
 ENTRYPOINT [ "/app/entrypoint.sh" ]
 
 ## pgton extension builder
-FROM postgres:18-bookworm AS pgton-builder
+FROM postgres:19-bookworm AS postgres-base
+
+FROM postgres-base AS pgton-builder
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
          build-essential \
          cmake \
-         postgresql-server-dev-18 \
+         postgresql-server-dev-${PG_MAJOR} \
     && rm -rf /var/lib/apt/lists/*
 COPY ton-index-worker/cmake /app/cmake
 COPY ton-index-worker/pgton /app/pgton
@@ -153,13 +155,13 @@ COPY --chown=10001:10001 ton-webhooks/integration/testdata /tests/ton-webhooks/i
 ENTRYPOINT ["/usr/local/bin/test-endpoint"]
 
 ## postgresql service image base
-FROM postgres:18-bookworm AS postgres-pgton
-COPY --from=pgton-builder /app/build/pgton-1.0.so /usr/lib/postgresql/18/lib/
-COPY --from=pgton-builder /app/build/pgton.control /usr/share/postgresql/18/extension/
-COPY ton-index-worker/pgton/pgton--1.0.sql /usr/share/postgresql/18/extension/
-RUN chmod 0755 /usr/lib/postgresql/18/lib/pgton-1.0.so \
-    && chmod 0644 /usr/share/postgresql/18/extension/pgton.control \
-                   /usr/share/postgresql/18/extension/pgton--1.0.sql
+FROM postgres-base AS postgres-pgton
+COPY --from=pgton-builder /app/build/pgton-1.0.so /usr/lib/postgresql/${PG_MAJOR}/lib/
+COPY --from=pgton-builder /app/build/pgton.control /usr/share/postgresql/${PG_MAJOR}/extension/
+COPY ton-index-worker/pgton/pgton--1.0.sql /usr/share/postgresql/${PG_MAJOR}/extension/
+RUN chmod 0755 /usr/lib/postgresql/${PG_MAJOR}/lib/pgton-1.0.so \
+    && chmod 0644 /usr/share/postgresql/${PG_MAJOR}/extension/pgton.control \
+                   /usr/share/postgresql/${PG_MAJOR}/extension/pgton--1.0.sql
 
 
 ## patroni postgresql service image

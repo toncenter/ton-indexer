@@ -1,5 +1,5 @@
 # docker-compose.yml
-# Local development Patroni cluster with PostgreSQL 18:
+# Local development Patroni cluster with PostgreSQL 19:
 # - 3-node etcd DCS
 # - 3-node Patroni/PostgreSQL cluster
 # - HAProxy endpoint:
@@ -17,12 +17,11 @@
 # - published ports bind to 127.0.0.1 unless PATRONI_BIND_ADDR is set
 # - database passwords must be provided via environment/.env
 
-# Use separate volumes so a v1.3 logical subscription cannot start on v1.4.
-name: ton-indexer-v14
+# Keep both the database and etcd volumes separate from earlier clusters.
+name: ton-indexer-v14-pg19
 
 x-patroni-env: &patroni-env
-  PATRONI_SCOPE: pg18-dev
-  PATRONI_DATA_DIR: /var/lib/postgresql/18/docker
+  PATRONI_SCOPE: pg19-dev
   PG_ADMIN_PASSWORD: ${PATRONI_ADMIN_PASSWORD:?Set PATRONI_ADMIN_PASSWORD in .env}
   POSTGRES_SUPERUSER_PASSWORD: ${PATRONI_POSTGRES_PASSWORD:?Set PATRONI_POSTGRES_PASSWORD in .env}
   POSTGRES_REPLICATION_PASSWORD: ${PATRONI_REPLICATION_PASSWORD:?Set PATRONI_REPLICATION_PASSWORD in .env}
@@ -30,7 +29,7 @@ x-patroni-env: &patroni-env
 
 x-state-env: &state-env
   <<: *patroni-env
-  PATRONI_SCOPE: pg18-state-dev
+  PATRONI_SCOPE: pg19-state-dev
   WAL_COMPRESSION: "on"
   CHECKPOINT_TIMEOUT: "15min"
 
@@ -147,13 +146,13 @@ services:
         context: .
         dockerfile: Dockerfile
         target: patroni-postgres
-      image: local/patroni-postgres:18
+      image: local/patroni-postgres:19
       entrypoint: ["/bin/bash", "-ec"]
       command:
         - |
-          mkdir -p "$${PATRONI_DATA_DIR}" /var/run/postgresql
+          mkdir -p "$${PGDATA}" /var/run/postgresql
           chown -R postgres:postgres /var/lib/postgresql /var/run/postgresql
-          chmod 700 "$${PATRONI_DATA_DIR}"
+          chmod 700 "$${PGDATA}"
           rm -f /tmp/post_bootstrap.sh /tmp/patroni.yml
 
           cat > /tmp/post_bootstrap.sh <<'EOF'
@@ -218,8 +217,8 @@ services:
           postgresql:
             listen: 0.0.0.0:5432
             connect_address: $${PATRONI_NAME}:5432
-            data_dir: $${PATRONI_DATA_DIR}
-            bin_dir: /usr/lib/postgresql/18/bin
+            data_dir: $${PGDATA}
+            bin_dir: /usr/lib/postgresql/$${PG_MAJOR}/bin
             authentication:
               superuser:
                 username: postgres
@@ -291,7 +290,7 @@ services:
 
   haproxy:
     <<: *haproxy-common
-    container_name: haproxy-pg18
+    container_name: haproxy-pg19
     depends_on:
       - patroni1
       - patroni2
@@ -310,7 +309,7 @@ services:
     hostname: patroni-cold1
     environment:
       <<: *patroni-env
-      PATRONI_SCOPE: pg18-cold-dev
+      PATRONI_SCOPE: pg19-cold-dev
       PATRONI_NAME: patroni-cold1
     volumes:
       - patroni-cold1_data:/var/lib/postgresql
@@ -324,7 +323,7 @@ services:
     hostname: patroni-cold2
     environment:
       <<: *patroni-env
-      PATRONI_SCOPE: pg18-cold-dev
+      PATRONI_SCOPE: pg19-cold-dev
       PATRONI_NAME: patroni-cold2
     volumes:
       - patroni-cold2_data:/var/lib/postgresql
@@ -338,7 +337,7 @@ services:
     hostname: patroni-cold3
     environment:
       <<: *patroni-env
-      PATRONI_SCOPE: pg18-cold-dev
+      PATRONI_SCOPE: pg19-cold-dev
       PATRONI_NAME: patroni-cold3
     volumes:
       - patroni-cold3_data:/var/lib/postgresql
@@ -348,7 +347,7 @@ services:
 
   haproxy-cold:
     <<: *haproxy-common
-    container_name: haproxy-pg18-cold
+    container_name: haproxy-pg19-cold
     depends_on:
       - patroni-cold1
       - patroni-cold2
@@ -402,7 +401,7 @@ services:
 
   haproxy-state:
     <<: *haproxy-common
-    container_name: haproxy-pg18-state
+    container_name: haproxy-pg19-state
     depends_on:
       - patroni-state1
       - patroni-state2

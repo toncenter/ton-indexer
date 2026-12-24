@@ -9,7 +9,7 @@ python3 -m pip install 'psycopg[binary]>=3.2,<4'
 tests/pgton/run.sh
 ```
 
-The script uses the repository's PostgreSQL 18 Docker stages. It installs pgton
+The script uses the repository's PostgreSQL 19 Docker stages. It installs pgton
 in a disposable builder to run `pg_regress basic`, then tests the production image
 using a private Unix socket with networking disabled. The database and container
 are removed on exit. Use a local Docker daemon with access to the temporary directory.
@@ -73,7 +73,7 @@ PGDATABASE=i101c_solo_standalone PGPORT=5010 \
   python3 tests/pgton/benchmark.py --mainnet build/pgton/mainnet.json
 ```
 
-PostgreSQL 18 `EXPLAIN (ANALYZE, SERIALIZE ...)` measures server output
+PostgreSQL 19 `EXPLAIN (ANALYZE, SERIALIZE ...)` measures server output
 conversion for message bodies with hashes and for account addresses with
 code and data hashes. It excludes network transfer and client decoding.
 
@@ -113,7 +113,7 @@ four runs following a warmup, with 128 MiB each for work and maintenance memory.
 
 ## Binary clients
 
-Use a new, disposable PostgreSQL 18 database with pgton installed on the
+Use a new, disposable PostgreSQL 19 database with pgton installed on the
 server and the trusted snapshot exported above. Set libpq connection
 parameters in the environment. The replay creates the extension and tables.
 

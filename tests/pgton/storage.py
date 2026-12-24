@@ -1,4 +1,4 @@
-"""Replay the fixed mainnet sample on a private PostgreSQL 18 server."""
+"""Replay the fixed mainnet sample on a private PostgreSQL 19 server."""
 import argparse
 from hashlib import sha256
 import json

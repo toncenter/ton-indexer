@@ -27,6 +27,7 @@ __pycache__/
 # Distribution / packaging
 .Python
 build/
+ton-index-worker/build/
 develop-eggs/
 dist/
 downloads/

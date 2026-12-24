@@ -108,7 +108,7 @@ services:
     shm_size: 2G
     restart: unless-stopped
     volumes:
-      - postgres_data:/var/lib/postgresql/
+      - postgres_data_pg19:/var/lib/postgresql/
     networks:
       internal:
     logging:
@@ -206,7 +206,7 @@ services:
       internal:
 
 volumes:
-  postgres_data:
+  postgres_data_pg19:
     external: false
   ton_index_workdir:
     external: false

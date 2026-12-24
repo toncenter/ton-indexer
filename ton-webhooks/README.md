@@ -15,7 +15,7 @@ is described by [api/openapi.yaml](api/openapi.yaml).
 
 ```text
 clients ──> gateway (auth, quotas) ──> api ────┐
-                                               ├──> service PostgreSQL 18
+                                               ├──> service PostgreSQL 19
 indexer history PostgreSQL ───────> worker ────┘
 indexer state PostgreSQL (optional) ───┘ │
                                          └──> Smokescreen ──> subscriber endpoints
@@ -31,7 +31,7 @@ One binary runs three commands:
 
 External parts:
 
-- **Service database**: a dedicated PostgreSQL 18 database. It stores
+- **Service database**: a dedicated PostgreSQL 19 database. It stores
   subscriptions, addresses, cursors, the pending batch of each subscription,
   the delivery log and the outbox of management events.
 - **Source** uses read-only PostgreSQL connections to the v1.4 indexer.
@@ -49,7 +49,7 @@ roles, encryption keys and units. They can share one Smokescreen.
 - Linux amd64 with systemd 249 or newer (for the provided playbooks).
 - Go 1.26.3 to build. The service is pure Go and builds with `CGO_ENABLED=0`;
   native TON libraries are not needed.
-- PostgreSQL 18 for the service database.
+- PostgreSQL 19 for the service database.
 - Read-only access to the indexer databases.
 - A host for Smokescreen with a working DNS resolver.
 
@@ -121,7 +121,7 @@ there is no limit on their total size. Monitor the memory of the worker host.
 
 ### Service database
 
-- Use a dedicated database on PostgreSQL 18. Do not use the indexer database:
+- Use a dedicated database on PostgreSQL 19. Do not use the indexer database:
   `migrate` refuses to run in a database that looks like one.
 - Create two roles. The migration role owns the schema. The runtime role gets
   only `SELECT`, `INSERT`, `UPDATE`, `DELETE` on tables and usage of

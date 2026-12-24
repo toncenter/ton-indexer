@@ -77,6 +77,10 @@ live() {
   sql -v first="$A" -v last="$middle" -f ton-index-worker/ton-index-postgres/init-archive-progress.sql
   # Two later commits survived a crash with a gap at middle+1.
   worker suffix "$((middle+2))" "$((middle+3))" "${opts[@]}"
+  [[ $(sql -c "SELECT finalized_mc_seqno = $middle AND
+                      (SELECT array_agg(seqno ORDER BY seqno) FROM blocks
+                       WHERE workchain = -1 AND seqno > finalized_mc_seqno) = ARRAY[$((middle+2)), $((middle+3))]
+               FROM _ton_indexer_progress WHERE id = 1") == t ]]
   protect_history "$((middle+2))" "$((middle+3))"
   # --from must not override persisted progress. Keep the following live
   # tail small and stop only our own disposable worker after reaching B.
@@ -93,7 +97,6 @@ live() {
       wait "$job" || true
       trap - EXIT
       grep "Resuming history at $((middle+1)) " "$out/follow.log"
-      [[ $(grep -c "Found 2 committed MC blocks beyond the live frontier" "$out/follow.log") == 1 ]]
       [[ $(sql -c "SELECT min(seqno)=$A AND count(DISTINCT seqno) FILTER (WHERE seqno <= $B)=$((B-A+1))
                             FROM blocks WHERE workchain=-1") == t ]]
       [[ $(sql -c "SELECT count(*) FROM blocks_default") == 0 ]]

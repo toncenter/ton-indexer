@@ -3,7 +3,7 @@
 Run from an unchanged **v1.3** checkout with a Release build of `ton-index-postgres-migrate`,
 `ton-index-postgres`, `ton-index-go` and `ton-smc-scanner`. Point `scripts` at this directory
 in the v1.4 checkout. Use a Linux host with Docker, GNU time, Python 3, psql, createdb,
-a local TON node and an isolated PostgreSQL 18 primary with pgton on localhost.
+a local TON node and an isolated PostgreSQL 19 primary with pgton on localhost.
 Supply `PGPASSWORD` in the environment for the postgres user. The script mounts the node read-only,
 uses the archive owner's UID, and runs the built binaries in a compatible worker image.
 The image and ports can be overridden with `IMAGE`, `PGPORT`, `API_PORT`.
@@ -25,7 +25,7 @@ have been created between the heights. They do not measure a full snapshot scan.
 
 The private output directory contains the revision, submodules, binary hashes, invocation
 parameters, SQL, row digests, API requests and responses, state samples, logs and a custom
-format dump. Keep it outside Compose volumes. Restore `db.dump` with PostgreSQL 18
+format dump. Keep it outside Compose volumes. Restore `db.dump` with PostgreSQL 19
 `pg_restore --exit-on-error -d <empty_database>` and pgton installed. Re-run
 `psql -XAt -v ON_ERROR_STOP=1 -v a="$A" -v b="$B" -d <database> -f checks.sql`.
 Compare the output except `bytes` rows (table and index sizes can vary).

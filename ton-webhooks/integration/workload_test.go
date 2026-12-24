@@ -308,7 +308,7 @@ func TestWorkloadMeasurement(t *testing.T) {
 			storeOK(t, servicePool.Ping(ctx))
 			sourceTrace.count.Store(0)
 			serviceTrace.count.Store(0)
-			// Optional indexer-like concurrent writes in another DB on the same PG18
+			// Optional indexer-like concurrent writes in another DB on the same PG19
 			// instance: the service and writer genuinely share WAL and fsync resources.
 			writerStop := make(chan struct{})
 			writerDone := make(chan struct{})

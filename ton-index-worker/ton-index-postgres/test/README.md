@@ -153,9 +153,9 @@ a planned switchover to a streaming candidate.
 ```bash
 psql -XAtc "SELECT state,query FROM pg_stat_activity WHERE application_name='actor_switch'"
 test_patroni_ctl() { docker compose -f docker-compose-patroni.yml exec -T patroni1 patronictl -c /tmp/patroni.yml "$@"; }
-test_patroni_ctl list pg18-dev
-test_patroni_ctl switchover pg18-dev --leader "$leader" --candidate "$candidate" --force
-test_patroni_ctl list pg18-dev
+test_patroni_ctl list pg19-dev
+test_patroni_ctl switchover pg19-dev --leader "$leader" --candidate "$candidate" --force
+test_patroni_ctl list pg19-dev
 ```
 
 The in-flight query must fail. The actor must reconnect to a different, writable

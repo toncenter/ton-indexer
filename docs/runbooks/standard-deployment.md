@@ -86,7 +86,7 @@ sudo install -m 0755 \
 
 ## 3. Подготовить PostgreSQL host
 
-Установить PostgreSQL штатным способом для выбранного Linux-дистрибутива и
+Установить PostgreSQL 19 штатным способом для выбранного Linux-дистрибутива и
 запустить его через systemd. В `postgresql.conf` слушать только private address:
 
 ```conf
@@ -112,29 +112,25 @@ CREATE DATABASE ton_index OWNER ton_indexer;
 
 ### Собрать и установить расширение pgton
 
-Его нужно собрать против той же major-версии
-PostgreSQL, которая запущена на этом host. Нельзя собирать расширение, например,
-с headers PostgreSQL 19 и устанавливать его в PostgreSQL 18. pgton 1.0 требует
-PostgreSQL 18 или новее и не собирается с более старыми версиями.
-
-Установить build dependencies. В примере используется PostgreSQL 18; для более
-новой major-версии заменить `18` во всех командах ниже:
+Для версии 1.4 собирайте pgton 1.0 с заголовками PostgreSQL 19. На всех
+узлах, включая реплики, основная версия сервера должна совпадать с версией
+заголовков при сборке. Для новой версии используйте чистый каталог сборки.
 
 ```bash
 sudo apt update
-sudo apt install -y build-essential cmake postgresql-server-dev-18
+sudo apt install -y build-essential cmake postgresql-server-dev-19
 ```
 
 На PostgreSQL host должен быть доступен тот же checkout `ton-indexer`, из
 которого собираются остальные компоненты. Из корня репозитория выполнить:
 
 ```bash
-mkdir -p build-pgton
-cd build-pgton
+mkdir -p build-pgton-19
+cd build-pgton-19
 
 cmake \
   -DCMAKE_BUILD_TYPE=Release \
-  -DPG_CONFIG=/usr/lib/postgresql/18/bin/pg_config \
+  -DPG_CONFIG=/usr/lib/postgresql/19/bin/pg_config \
   ../ton-index-worker/pgton
 
 cmake --build . --target pgton -j16

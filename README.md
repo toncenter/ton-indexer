@@ -1,7 +1,7 @@
 # TON Indexer
 
 > [!NOTE]
-> Be careful upgrading the indexer. Only patch-level upgrades are supported. Major and minor version changes require a new database.
+> Version 1.4 uses PostgreSQL 19 with pgton 1.0. Start with empty databases and reindex from scratch. Only patch-level indexer upgrades are supported.
 
 TON Indexer is a robust indexing system that extracts, transforms, and loads data from the TON blockchain into a PostgreSQL database. It enables efficient querying of blocks, transactions, messages, account states, NFTs, Jettons and Actions through a powerful API.
 
@@ -81,7 +81,7 @@ Once the stack is running, the REST API and interactive Swagger are available at
 
 ## How to point TON Index worker to existing PostgreSQL instance
 
-Create an empty database with [pgton 1.0](ton-index-worker/pgton/README.md) installed on each server. Set
+Create an empty PostgreSQL 19 database with [pgton 1.0](ton-index-worker/pgton/README.md) installed on each server, including replicas. Set
 the PostgreSQL host, port, database, user and password file in `.env`. With
 the images built, run the migration once before starting the two services.
 

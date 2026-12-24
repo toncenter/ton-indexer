@@ -108,14 +108,15 @@ and other callers that need Base64 in either protocol format.
 
 ## Build extension
 
-Build against the PostgreSQL server major version on the target host. From the
-repository root with PostgreSQL 18 server headers and CMake installed, run
+The extension requires PostgreSQL 18 or later to build. TON Indexer 1.4 uses
+PostgreSQL 19. Build against the server major version on the target host.
+From the repository root with PostgreSQL 19 server headers and CMake installed, run
 
 ```bash
-cmake -S ton-index-worker/pgton -B build-pgton -DCMAKE_BUILD_TYPE=Release \
-  -DPG_CONFIG=/usr/lib/postgresql/18/bin/pg_config
-cmake --build build-pgton
-sudo cmake --install build-pgton
+cmake -S ton-index-worker/pgton -B build-pgton-19 -DCMAKE_BUILD_TYPE=Release \
+  -DPG_CONFIG=/usr/lib/postgresql/19/bin/pg_config
+cmake --build build-pgton-19
+sudo cmake --install build-pgton-19
 ```
 
 The migrator creates the extension before creating tables. If the migration

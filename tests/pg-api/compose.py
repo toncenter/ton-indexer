@@ -60,7 +60,8 @@ def run(args, tmp):
         compose("up", "-d", "--no-build", "--pull", "never")
         addr = compose("port", "index-api", "8081")
         assert sql("SELECT major, minor, role FROM ton_db_version") == "1|4|standalone"
-        assert sql("SELECT count(*) FROM pg_extension WHERE extname='pgton'") == "1"
+        assert sql("SELECT current_setting('server_version_num')::int / 10000") == "19"
+        assert sql("SELECT extversion FROM pg_extension WHERE extname='pgton'") == "1.0"
         target = args.first + 15
         for attempt in range(2):
             if attempt:
