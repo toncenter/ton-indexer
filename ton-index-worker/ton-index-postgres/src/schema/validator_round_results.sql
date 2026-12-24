@@ -1,7 +1,3 @@
-#pragma once
-
-namespace elector::postgres {
-inline constexpr const char* SCHEMA_SQL = R"SQL(
 CREATE TABLE IF NOT EXISTS public.validator_round_results (
     election_id bigint PRIMARY KEY,
     vset_hash tonhash NOT NULL,
@@ -12,5 +8,3 @@ CREATE TABLE IF NOT EXISTS public.validator_round_results (
     unfreeze_tx_lt bigint NOT NULL,
     unfreeze_tx_hash tonhash NOT NULL
 );
-)SQL";
-}

@@ -122,8 +122,10 @@ case $2 in
     # for the production task path from a verified scratch archive.
     : "${COLD_CONTROL_DB:?}"
     for table in blocks traces; do
-      sql -p "${COLD_PORT:-5010}" -d "$COLD_CONTROL_DB" -c "COPY (SELECT * FROM $table) TO STDOUT" |
-        sql -c "COPY $table FROM STDIN"
+      columns=$(sql -c "SELECT string_agg(quote_ident(attname), ',' ORDER BY attnum)
+        FROM pg_attribute WHERE attrelid='public.$table'::regclass AND attnum > 0 AND NOT attisdropped")
+      sql -p "${COLD_PORT:-5010}" -d "$COLD_CONTROL_DB" -c "COPY (SELECT $columns FROM $table) TO STDOUT" |
+        sql -c "COPY $table ($columns) FROM STDIN"
     done
     "$binary" --pg "$dsn" --mch-repair-range "$A" "$B"
     worker tasks tasks -

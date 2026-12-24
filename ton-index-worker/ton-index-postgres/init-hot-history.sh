@@ -20,6 +20,13 @@ archive=$(sql "$COLD_PG" -c "SELECT seqno,root_hash::text FROM blocks WHERE work
     AND seqno=mc_block_seqno AND mc_block_seqno=$height")
 [[ $archive == "$snapshot" ]] || { echo 'Cold and state snapshot roots differ' >&2; exit 1; }
 
+# Use the same named columns on both sides, independently of physical order.
+columns=()
+for table in "${tables[@]}"; do
+  columns+=("$(sql "$COLD_PG" -c "SELECT string_agg(quote_ident(attname), ',' ORDER BY attnum)
+    FROM pg_attribute WHERE attrelid='public.$table'::regclass AND attnum > 0 AND NOT attisdropped")")
+done
+
 dir=$(mktemp -d)
 trap 'rm -rf -- "$dir"' EXIT
 cd "$dir"
@@ -31,8 +38,9 @@ cd "$dir"
         OR EXISTS (SELECT FROM blocks WHERE mc_block_seqno>$height) THEN
       RAISE EXCEPTION 'Cold archive must end at $height';
     END IF; END \$\$;"
-  for table in "${tables[@]}"; do
-    echo "\copy $table TO '$table.data'"
+  for i in "${!tables[@]}"; do
+    table=${tables[i]}
+    echo "\copy $table (${columns[i]}) TO '$table.data'"
   done
   echo "COMMIT;"
 } | sql "$COLD_PG"
@@ -45,10 +53,12 @@ cd "$dir"
         OR EXISTS (SELECT FROM _ton_indexer_progress) OR EXISTS (SELECT FROM blocks) THEN
       RAISE EXCEPTION 'Expected empty hot history';
     END IF; END \$\$;"
-  for table in "${tables[@]}"; do
+  for i in "${!tables[@]}"; do
+    table=${tables[i]}
+    cols=${columns[i]}
     echo "CREATE TEMP TABLE imported (LIKE $table) ON COMMIT DROP;"
-    echo "\copy imported FROM '$table.data'"
-    echo "INSERT INTO $table SELECT * FROM imported;
+    echo "\copy imported ($cols) FROM '$table.data'"
+    echo "INSERT INTO $table ($cols) SELECT $cols FROM imported;
       DO \$\$ BEGIN
       IF EXISTS ((TABLE imported EXCEPT ALL TABLE $table) UNION ALL (TABLE $table EXCEPT ALL TABLE imported))
         THEN RAISE EXCEPTION 'Data mismatch in $table'; END IF; END \$\$;

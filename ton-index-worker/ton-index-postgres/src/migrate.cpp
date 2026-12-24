@@ -4,11 +4,8 @@
 
 #include "td/utils/OptionParser.h"
 #include "td/utils/port/signals.h"
-#include "GramstatSchema.h"
 #include "Pgton.h"
 #include "Schema.h"
-#include "TokenStatesSchema.h"
-#include "ValidatorRoundResultsSchema.h"
 #include "version.h"
 
 namespace {
@@ -81,22 +78,24 @@ void migrate(const Options& options) {
     if (history) {
       apply(schema::history);
       apply(options.role == "hot" ? schema::hot : schema::cold);
-      apply(gramstat::postgres::SCHEMA_SQL);
-      apply(jetton_history::postgres::SCHEMA_SQL);
-      apply(nft_history::postgres::SCHEMA_SQL);
-      apply(elector::postgres::SCHEMA_SQL);
+      apply(schema::token_states);
+      apply(schema::validator_round_results);
+      apply(schema::gramstat);
     }
     apply("CREATE TABLE ton_db_version (id integer PRIMARY KEY CHECK (id = 1), "
           "major integer NOT NULL, minor integer NOT NULL, patch integer NOT NULL, "
           "role text NOT NULL CHECK (role IN ('standalone','hot','cold','state')));\n"
-          "INSERT INTO ton_db_version VALUES (1, " + std::to_string(latest_version.major) + ", " +
+          "INSERT INTO ton_db_version (id, major, minor, patch, role) VALUES (1, " + std::to_string(latest_version.major) + ", " +
           std::to_string(latest_version.minor) + ", " + std::to_string(latest_version.patch) + ", " +
           txn.quote(options.role) + ");");
   }
   // Also allow adding secondary indexes after the initial bulk load.
   if (options.indexes) {
     if (state) apply(schema::state_indexes);
-    if (history) apply(schema::history_indexes);
+    if (history) {
+      apply(schema::history_indexes);
+      apply(schema::gramstat_indexes);
+    }
   }
   txn.commit();
 }

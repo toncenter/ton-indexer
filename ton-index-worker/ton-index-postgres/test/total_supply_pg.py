@@ -113,6 +113,18 @@ def main():
                 assert sql("SELECT to_regclass('ton_db_version') IS NULL", db) == "t"
                 run(*args, "--no-create-indexes")
                 assert sql(installed, db) == "1.0"
+                history_tables = ("gramstat.account_deltas", "gramstat.deployments", "jetton_wallet_states",
+                                  "nft_item_states", "validator_round_results")
+                history_indexes = ("gramstat.account_deltas_gen_utime_idx", "gramstat.deployments_code_account_lt_idx",
+                                   "gramstat.deployments_gen_utime_idx", "gramstat.deployments_mc_seqno_idx",
+                                   "nft_item_states_owner_account_idx")
+
+                def present(names):
+                    objects = ", ".join(f"'{name}'" for name in names)
+                    return sql(f"SELECT count(to_regclass(name)) FROM unnest(ARRAY[{objects}]) AS t(name)", db)
+
+                assert present(history_tables) == ("0" if role == "state" else str(len(history_tables)))
+                assert present(history_indexes) == "0"
                 if role == "standalone":
                     # Simulate an older catalog in this private initdb cluster.
                     for version in ("0.1", "0.2"):
@@ -122,6 +134,7 @@ def main():
                     assert sql("SELECT to_regclass('pq_key_publications_wallet_lt_idx') IS NULL", db) == "t"
                 run(*args)
                 run(migrate, "--pg", db, "--role", role)
+                assert present(history_indexes) == ("0" if role == "state" else str(len(history_indexes)))
                 assert sql("SELECT major,minor,patch,role FROM ton_db_version", db) == f"1\t4\t0\t{role}"
                 opposite = "hot" if role == "state" else "state"
                 wrong = subprocess.run([migrate, "--pg", db, "--role", opposite], capture_output=True, timeout=90)

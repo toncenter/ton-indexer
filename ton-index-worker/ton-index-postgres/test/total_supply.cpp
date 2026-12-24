@@ -2,10 +2,9 @@
 
 #include "GramstatPostgres.h"
 #include "PartitionManagerPostgres.h"
+#include "Schema.h"
 #include "Storage.h"
 #include "TokenStatesPostgres.h"
-#include "TokenStatesSchema.h"
-#include "ValidatorRoundResultsSchema.h"
 #include "ValidatorRoundResultsPostgres.h"
 #include "postgresql_tools.h"
 
@@ -77,10 +76,8 @@ void check_block_replay(pqxx::connection& connection, bool legacy_key) {
 void check_jetton_history(pqxx::connection& connection, pqxx::connection& observer) {
     {
         pqxx::work txn(connection);
-        txn.exec0(jetton_history::postgres::SCHEMA_SQL);
-        txn.exec0(jetton_history::postgres::SCHEMA_SQL);
-        txn.exec0(nft_history::postgres::SCHEMA_SQL);
-        txn.exec0(nft_history::postgres::SCHEMA_SQL);
+        txn.exec0(schema::token_states);
+        txn.exec0(schema::token_states);
         txn.commit();
     }
     const auto address = block::StdAddress(0, td::Bits256::zero());
@@ -207,8 +204,8 @@ void check_jetton_history(pqxx::connection& connection, pqxx::connection& observ
 void check_round_results(pqxx::connection& connection, pqxx::connection& observer) {
     {
         pqxx::work txn(connection);
-        txn.exec0(elector::postgres::SCHEMA_SQL);
-        txn.exec0(elector::postgres::SCHEMA_SQL);
+        txn.exec0(schema::validator_round_results);
+        txn.exec0(schema::validator_round_results);
         txn.commit();
     }
     std::vector<InsertTaskStruct> tasks;
@@ -314,6 +311,43 @@ void check_resume(pqxx::connection& connection, pqxx::connection& observer) {
     }
 }
 
+void check_partition_windows(pqxx::connection& connection, pqxx::connection& observer, PartitionManagerConfig config) {
+    PartitionManagerPostgres manager(config);
+    {
+        pqxx::work txn(connection);
+        for (std::string table : {"messages", "jetton_wallet_states"}) {
+            txn.exec0("CREATE TABLE " + table + "_p_97_99 PARTITION OF " + table + " FOR VALUES FROM (97) TO (99)");
+        }
+        txn.exec0("INSERT INTO nft_item_states (account, mc_seqno, gen_utime, last_tx_lt) "
+                  "VALUES (('0:' || repeat('0',64))::tonaddr, 99, 0, 0)");
+        txn.commit();
+    }
+    bool rejected = false;
+    try {
+        manager.ensure_partitions(connection, 97, 102);
+    } catch (const std::runtime_error& error) {
+        rejected = std::string_view(error.what()).find("nft_item_states_default contains rows") != std::string_view::npos;
+    }
+    CHECK(rejected && count(observer, "nft_item_states_default") == 1);
+    CHECK(pqxx::read_transaction(observer).query_value<bool>("SELECT to_regclass('messages_p_96_97') IS NULL"));
+    {
+        pqxx::work txn(connection);
+        txn.exec0("DELETE FROM nft_item_states_default WHERE mc_seqno = 99");
+        txn.commit();
+    }
+    manager.ensure_partitions(connection, 100, 103);
+    manager.ensure_partitions(connection, 97, 102);
+    manager.ensure_partitions(connection, 97, 102);
+    for (std::string table : {"messages", "jetton_wallet_states"}) {
+        for (const auto* suffix : {"96_97", "97_99", "99_100", "100_102", "102_104"}) {
+            CHECK(count(observer, table + "_p_" + suffix) == 0);
+        }
+    }
+    for (const auto* suffix : {"96_98", "98_100", "100_102", "102_104"}) {
+        CHECK(count(observer, std::string("nft_item_states_p_") + suffix) == 0);
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -324,20 +358,8 @@ int main(int argc, char** argv) {
         CHECK(std::string_view(argv[2]) == "partitions");
         const auto role = storage::read_role(argv[1]);
         const bool hot = role == storage::Role::Hot;
-        {
-            pqxx::work txn(connection);
-            for (std::string table : {"jetton_wallet_states", "nft_item_states"}) {
-                txn.exec0("CREATE TABLE " + table + "_p_0_99 PARTITION OF " + table + " FOR VALUES FROM (0) TO (99)");
-            }
-            txn.commit();
-        }
         PartitionManagerConfig config{.enabled = true, .partition_size_mc_seqnos = 2, .precreate_count = 0};
-        PartitionManagerPostgres(config).ensure_partitions(connection, 100, 103);
-        PartitionManagerPostgres(config).ensure_partitions(connection, 99, 99);
-        PartitionManagerPostgres(config).ensure_partitions(connection, 100, 103); // idempotent
-        for (std::string table : {"jetton_wallet_states", "nft_item_states"}) {
-            CHECK(count(observer, table + "_p_99_100") == 0);
-        }
+        check_partition_windows(connection, observer, config);
         check_jetton_history(connection, observer);
         check_round_results(connection, observer);
         {
@@ -348,10 +370,10 @@ int main(int argc, char** argv) {
                       "repeat('0',64)::tonhash, repeat('0',64)::tonhash, "
                       "1329227995784915872903807060280344575, 4294967295 FROM (VALUES(100),(102)) AS t(n)");
             if (hot) {
-                txn.exec0("INSERT INTO message_contents_hot "
+                txn.exec0("INSERT INTO message_contents_hot (mc_seqno, hash, body) "
                           "SELECT mc_seqno, msg_hash, 'te6ccgEBAQEAAwAAAgE=' FROM messages");
             } else {
-                txn.exec0("INSERT INTO message_contents SELECT msg_hash, 'te6ccgEBAQEAAwAAAgE=' FROM messages "
+                txn.exec0("INSERT INTO message_contents (hash, body) SELECT msg_hash, 'te6ccgEBAQEAAwAAAgE=' FROM messages "
                           "ON CONFLICT DO NOTHING");
             }
             txn.exec0("INSERT INTO blocks(workchain,shard,seqno,mc_block_seqno,end_lt,gen_utime, "
@@ -392,7 +414,6 @@ int main(int argc, char** argv) {
     }
     {
         pqxx::work txn(connection);
-        // The ordinary migrations create these domains before Gramstat's 1.3.2 DDL.
         txn.exec0("CREATE EXTENSION pgton;");
         gramstat::postgres::ensure_schema(txn);
         gramstat::postgres::ensure_schema(txn);

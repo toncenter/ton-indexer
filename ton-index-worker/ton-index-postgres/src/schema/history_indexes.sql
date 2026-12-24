@@ -80,3 +80,4 @@ create index if not exists validator_complaints_pubkey_idx on validator_complain
 create index if not exists dns_auction_events_item_idx on dns_auction_events (nft_item_address, tx_lt);
 create index if not exists dns_auction_events_bidder_idx on dns_auction_events (bidder, tx_lt, nft_item_address, tx_hash)
     where bidder is not null;
+create index if not exists nft_item_states_owner_account_idx on nft_item_states (owner, account) where existing is true and owner is not null;

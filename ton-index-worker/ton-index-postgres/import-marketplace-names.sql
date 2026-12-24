@@ -13,7 +13,7 @@ CREATE TEMP TABLE names_input (
     address tonaddr PRIMARY KEY,
     name text NOT NULL CHECK (btrim(name) <> '')
 ) ON COMMIT DROP;
-\copy names_input FROM pstdin WITH (FORMAT csv, HEADER MATCH)
+\copy names_input (address, name) FROM pstdin WITH (FORMAT csv, HEADER MATCH)
 
 INSERT INTO marketplace_names AS m (address, name)
 SELECT address, name FROM names_input

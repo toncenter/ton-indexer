@@ -248,8 +248,13 @@ def suite(env, binary, migrate, psql):
     run(root / "init-hot-history.sh", "11", extra=sources, error="Expected a published state")
     run(root / "init-hot-history.sh", "12", extra=sources, error="snapshot roots differ")
     sql(s, f"UPDATE _ton_state_snapshot SET mc_root_hash='{root_hash}'")
+    # Recreate a column at the end to give hot and cold different physical layouts.
+    sql(h, "ALTER TABLE validator_elections DROP COLUMN failed; "
+           "ALTER TABLE validator_elections ADD COLUMN failed boolean NOT NULL")
     report = run(root / "init-hot-history.sh", "12", extra=sources)
     assert "Verified 8 tables at MC 12" in report and "|0" not in report, report
+    elections = "SELECT to_jsonb(e) FROM validator_elections e ORDER BY election_id"
+    assert sql(h, elections) == sql(c, elections) != ""
     events = "SELECT tx_hash FROM dns_auction_events ORDER BY tx_hash"
     assert sql(h, events) == sql(c, events) != ""
     run(root / "init-hot-history.sh", "12", extra=sources, error="empty hot history")

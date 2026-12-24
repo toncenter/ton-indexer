@@ -31,8 +31,9 @@ struct PreparedCopyBatch {
               Data data, const std::string& order_by = {}) {
     if (!data.chunks) return;
     const char* source = data.binary ? " FROM STDIN (FORMAT binary)" : " FROM STDIN";
+    const auto fields = " (" + columns + ")";
     if (conflict.empty()) {
-      commands.push_back({"COPY " + table + " (" + columns + ")" + source, std::move(data.chunks)});
+      commands.push_back({"COPY " + table + fields + source, std::move(data.chunks)});
       return;
     }
 
@@ -44,13 +45,10 @@ struct PreparedCopyBatch {
       commands.push_back({"CREATE TEMP TABLE IF NOT EXISTS " + stage +
                           " ON COMMIT DELETE ROWS AS SELECT " + columns + " FROM " + table + " WITH NO DATA", {}});
     }
-    // Session staging tables can contain extra columns, e.g. generated pagination IDs.
-    auto projection = session_staging ? columns : "*";
-    auto fields = session_staging ? " (" + columns + ")" : "";
     commands.push_back({"COPY pg_temp." + stage + fields + source, std::move(data.chunks)});
-    auto select = "SELECT " + projection + " FROM pg_temp." + stage + " WHERE true";
+    auto select = "SELECT " + columns + " FROM pg_temp." + stage + " WHERE true";
     if (!order_by.empty()) select += " ORDER BY " + order_by;
-    commands.push_back({"INSERT INTO " + table + " (" + columns + ") " + select + conflict, {}});
+    commands.push_back({"INSERT INTO " + table + fields + " " + select + conflict, {}});
   }
 };
 

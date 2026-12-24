@@ -234,10 +234,12 @@ void prepare_vesting(PreparedCopyBatch& batch, const std::vector<InterfaceRow>& 
                               "AS SELECT source_mc_seqno, vesting_contract_address, wallet_address "
                               "FROM vesting_whitelist WITH NO DATA", {}});
   }
-  batch.commands.push_back({"COPY pg_temp.stage_vesting_whitelist FROM STDIN", std::move(rows)});
+  batch.commands.push_back({"COPY pg_temp.stage_vesting_whitelist "
+                            "(source_mc_seqno, vesting_contract_address, wallet_address) FROM STDIN", std::move(rows)});
   batch.commands.push_back({R"SQL(
     INSERT INTO vesting_whitelist (source_mc_seqno, vesting_contract_address, wallet_address)
-    SELECT w.* FROM pg_temp.stage_vesting_whitelist w JOIN vesting_contracts v
+    SELECT w.source_mc_seqno, w.vesting_contract_address, w.wallet_address
+    FROM pg_temp.stage_vesting_whitelist w JOIN vesting_contracts v
     ON v.address = w.vesting_contract_address AND v.source_mc_seqno = w.source_mc_seqno
     ON CONFLICT DO NOTHING
   )SQL", {}});

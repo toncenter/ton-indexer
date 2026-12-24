@@ -1,5 +1,5 @@
 #include "GramstatPostgres.h"
-#include "GramstatSchema.h"
+#include "Schema.h"
 
 #include "postgresql_tools.h"
 
@@ -8,7 +8,8 @@ namespace gramstat::postgres {
 void ensure_schema(pqxx::work& txn) {
     // Serialize first-time DDL when leader and standby start together.
     txn.exec("SELECT pg_advisory_xact_lock(hashtext('gramstat.schema'))");
-    txn.exec0(SCHEMA_SQL);
+    txn.exec0(schema::gramstat);
+    txn.exec0(schema::gramstat_indexes);
 }
 
 void insert_deployments(PostgresTableTarget txn, const std::vector<InsertTaskStruct>& tasks) {

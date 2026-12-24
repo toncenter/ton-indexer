@@ -37,7 +37,7 @@ add_library(archive-history STATIC
     src/TokenStatesPostgres.cpp
     src/ValidatorRoundResultsPostgres.cpp
 )
-target_include_directories(archive-history PUBLIC src)
+target_include_directories(archive-history PUBLIC src PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(archive-history PUBLIC tondb-scanner pqxx pg-connection-actor mch-classify)
 
 add_executable(test-archive-history EXCLUDE_FROM_ALL test/ArchiveHistoryTest.cpp)
@@ -79,7 +79,8 @@ target_link_options(bench-live-latency PRIVATE -rdynamic)
 add_dependencies(bench-live-latency ton-index-postgres-migrate)
 
 # Embed readable SQL in the binary, including for standalone deployment.
-foreach(name common state history cold hot state_indexes history_indexes)
+foreach(name common state history cold hot token_states validator_round_results gramstat
+             state_indexes history_indexes gramstat_indexes)
     set(path "${CMAKE_CURRENT_SOURCE_DIR}/src/schema/${name}.sql")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
     file(READ "${path}" SQL_${name})
@@ -113,7 +114,7 @@ add_test(NAME pgton_writer COMMAND test-pgton
     ${CMAKE_CURRENT_SOURCE_DIR}/../../ton-index-go/index/models/testdata/pgton.txt)
 
 add_executable(test-gramstat-postgres EXCLUDE_FROM_ALL test/total_supply.cpp src/GramstatPostgres.cpp src/TokenStatesPostgres.cpp src/ValidatorRoundResultsPostgres.cpp src/PartitionManagerPostgres.cpp)
-target_include_directories(test-gramstat-postgres PRIVATE src)
+target_include_directories(test-gramstat-postgres PRIVATE src ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(test-gramstat-postgres PRIVATE tondb-scanner pqxx)
 add_dependencies(test-gramstat-postgres ton-index-postgres-migrate)
 add_dependencies(test-archive-history ton-index-postgres-migrate)

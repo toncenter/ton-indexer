@@ -25,7 +25,6 @@ namespace {
 struct TableSpec {
   std::string_view name;
   std::string_view partition_key;
-  bool align_range_end = false;
 };
 
 struct PartitionRange {
@@ -54,8 +53,8 @@ constexpr std::array<TableSpec, 16> history_tables{{
     {"nominator_pool_events", "mc_seqno"},
     {"nominator_pool_validator_events", "mc_seqno"},
     {"validator_events", "mc_seqno"},
-    {"jetton_wallet_states", "mc_seqno", true},
-    {"nft_item_states", "mc_seqno", true},
+    {"jetton_wallet_states", "mc_seqno"},
+    {"nft_item_states", "mc_seqno"},
     {"traces", "mc_seqno_end"},
     {"actions", "trace_mc_seqno_end"},
     {"action_accounts", "trace_mc_seqno_end"},
@@ -129,33 +128,17 @@ std::vector<PartitionRange> get_existing_partition_ranges(const std::unordered_s
   return ranges;
 }
 
-std::uint64_t skip_existing_covered_ranges(const std::vector<PartitionRange>& existing_ranges,
-                                           std::uint64_t start) {
-  auto next_start = start;
-  for (const auto& range : existing_ranges) {
-    if (range.end <= next_start) {
-      continue;
-    }
-    if (range.start > next_start) {
-      break;
-    }
-    next_start = range.end;
+std::vector<PartitionRange> uncovered_ranges(const std::unordered_set<std::string>& existing,
+                                             std::string_view table_name, PartitionRange target) {
+  std::vector<PartitionRange> gaps;
+  for (const auto& range : get_existing_partition_ranges(existing, table_name)) {
+    if (range.end <= target.start) continue;
+    if (range.start >= target.end) break;
+    if (range.start > target.start) gaps.push_back({target.start, range.start});
+    target.start = range.end;
   }
-  return next_start;
-}
-
-std::optional<PartitionRange> find_overlapping_range(const std::vector<PartitionRange>& existing_ranges,
-                                                     std::uint64_t start, std::uint64_t end) {
-  for (const auto& range : existing_ranges) {
-    if (range.end <= start) {
-      continue;
-    }
-    if (range.start >= end) {
-      break;
-    }
-    return range;
-  }
-  return std::nullopt;
+  if (target.start < target.end) gaps.push_back(target);
+  return gaps;
 }
 
 bool default_partition_has_rows_in_range(pqxx::work& txn, const TableSpec& table,
@@ -279,7 +262,7 @@ void PartitionManagerPostgres::ensure_partitions(pqxx::connection& c, std::uint3
       ((std::numeric_limits<std::uint64_t>::max() - partition_size) / partition_size) * partition_size;
   const auto available_future_partitions = (max_safe_start - last_batch_start) / partition_size;
   const auto future_partitions = std::min<std::uint64_t>(config_.precreate_count, available_future_partitions);
-  const std::uint64_t last_start = last_batch_start + partition_size * future_partitions;
+  const PartitionRange target{first_start, last_batch_start + partition_size * (future_partitions + 1)};
 
   // Live batches normally need no DDL. Check coverage alongside active
   // reclassifications, while excluding retention. Never upgrade a shared
@@ -291,8 +274,7 @@ void PartitionManagerPostgres::ensure_partitions(pqxx::connection& c, std::uint3
       const auto partitions = get_existing_partitions(probe, history_tables);
       if (std::ranges::all_of(partitions, [&](const auto& entry) {
             if (!hot && entry.first == "message_contents_hot") return true;
-            auto ranges = get_existing_partition_ranges(entry.second, entry.first);
-            return skip_existing_covered_ranges(ranges, first_start) >= last_start + partition_size;
+            return uncovered_ranges(entry.second, entry.first, target).empty();
           })) {
         probe.commit();
         return;
@@ -306,60 +288,37 @@ void PartitionManagerPostgres::ensure_partitions(pqxx::connection& c, std::uint3
 
   std::stringstream query;
   std::size_t created_count = 0;
-  std::size_t skipped_count = 0;
   const bool hot = is_hot(txn);
   const auto partitions = get_existing_partitions(txn, history_tables);
   for (const auto& table : history_tables) {
     if (!hot && table.name == "message_contents_hot") continue;
     const auto& existing = partitions.at(std::string(table.name));
-    auto existing_ranges = get_existing_partition_ranges(existing, table.name);
-    auto start = skip_existing_covered_ranges(existing_ranges, first_start);
-    const auto target_end = last_start + partition_size;
-    if (start > first_start) {
-      skipped_count += (std::min(start, target_end) - first_start + partition_size - 1) / partition_size;
-    }
-    while (start < target_end) {
-      if (std::numeric_limits<std::uint64_t>::max() - start < partition_size) {
-        break;
-      }
-      // A converted 1.3.2 heap ends at max(mc_seqno)+1, possibly mid-window.
-      // Fill the rest of that window, even if the next full one already exists.
-      const auto end = start + partition_size - (table.align_range_end ? start % partition_size : 0);
-      const auto name = partition_name(table.name, start, end);
-      if (existing.count(name) != 0) {
+    for (const auto& gap : uncovered_ranges(existing, table.name, target)) {
+      auto start = gap.start;
+      while (start < gap.end) {
+        const auto end = std::min(gap.end, start + (partition_size - start % partition_size));
+        const auto name = partition_name(table.name, start, end);
+        if (default_partition_has_rows_in_range(txn, table, existing, start, end)) {
+          std::stringstream error;
+          error << "Cannot create Postgres history partition " << name << " for " << table.name
+                << " seqno range [" << start << ", " << end << "): " << default_partition_name(table.name)
+                << " contains rows in that range. Migrate or detach the default partition before enabling "
+                   "--pg-manage-partitions.";
+          throw std::runtime_error(error.str());
+        }
+        query << "CREATE TABLE IF NOT EXISTS " << qualified_name(name)
+              << " PARTITION OF " << qualified_name(table.name)
+              << " FOR VALUES FROM (" << start << ") TO (" << end << ");\n";
+        ++created_count;
         start = end;
-        continue;
       }
-      auto overlapping_range = find_overlapping_range(existing_ranges, start, end);
-      if (overlapping_range.has_value()) {
-        start = overlapping_range->end;
-        ++skipped_count;
-        continue;
-      }
-      if (default_partition_has_rows_in_range(txn, table, existing, start, end)) {
-        std::stringstream error;
-        error << "Cannot create Postgres history partition " << name << " for " << table.name
-              << " seqno range [" << start << ", " << end << "): " << default_partition_name(table.name)
-              << " contains rows in that range. Migrate or detach the default partition before enabling "
-                 "--pg-manage-partitions.";
-        throw std::runtime_error(error.str());
-      }
-      query << "CREATE TABLE IF NOT EXISTS " << qualified_name(name)
-            << " PARTITION OF " << qualified_name(table.name)
-            << " FOR VALUES FROM (" << start << ") TO (" << end << ");\n";
-      ++created_count;
-      start = end;
     }
   }
 
   if (created_count > 0) {
-    const auto last_end = last_start + partition_size;
     LOG(INFO) << "Creating " << created_count << " Postgres history partitions for seqno range ["
-              << first_start << ", " << last_end << ")";
+              << target.start << ", " << target.end << ")";
     txn.exec(query.str()).no_rows();
-  }
-  if (skipped_count > 0) {
-    LOG(INFO) << "Skipped " << skipped_count << " already covered Postgres history partition ranges";
   }
   txn.commit();
 }

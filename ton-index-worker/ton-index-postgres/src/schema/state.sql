@@ -63,15 +63,15 @@ create table jetton_masters
 
 create table jetton_wallets
 (
-    source_mc_seqno integer not null,
     id                  bigserial not null,
+    last_transaction_lt bigint,
+    source_mc_seqno     integer not null,
+    code_hash           tonhash,
+    data_hash           tonhash,
     address             tonaddr   not null primary key,
     balance             numeric(78,0),
     owner               tonaddr,
-    jetton              tonaddr,
-    last_transaction_lt bigint,
-    code_hash           tonhash,
-    data_hash           tonhash
+    jetton              tonaddr
 ) with (fillfactor = 70, autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_threshold = 50000);
 
 create table getgems_nft_sales
@@ -208,26 +208,26 @@ create table vesting_whitelist
 
 create table telemint_nft_items
 (
-    source_mc_seqno integer not null,
-    address             tonaddr   not null primary key,
-    token_name          varchar,
-    bidder_address      tonaddr,
-    bid                 numeric(78,0),
+    last_transaction_lt bigint,
     bid_ts              bigint,
-    min_bid             numeric(78,0),
     end_time            bigint,
-    beneficiary_address tonaddr,
-    initial_min_bid     numeric(78,0),
-    max_bid             numeric(78,0),
-    min_bid_step        numeric(78,0),
     min_extend_time     bigint,
     duration            bigint,
     royalty_numerator   bigint,
     royalty_denominator bigint,
-    royalty_destination tonaddr,
-    last_transaction_lt bigint,
+    source_mc_seqno     integer not null,
     code_hash           tonhash,
-    data_hash           tonhash
+    data_hash           tonhash,
+    address             tonaddr   not null primary key,
+    token_name          varchar,
+    bidder_address      tonaddr,
+    bid                 numeric(78,0),
+    min_bid             numeric(78,0),
+    beneficiary_address tonaddr,
+    initial_min_bid     numeric(78,0),
+    max_bid             numeric(78,0),
+    min_bid_step        numeric(78,0),
+    royalty_destination tonaddr
 ) with (fillfactor = 70, autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_threshold = 50000);
 
 create table marketplace_names

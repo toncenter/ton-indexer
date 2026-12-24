@@ -41,6 +41,10 @@ def exercise(binary, migrate, env, psql, prefix, external, role):
 
     subprocess.run(command + ["-c", "CREATE DATABASE " + db["PGDATABASE"]], env=env, check=True)
     subprocess.run([migrate, "--pg", "dbname=" + db["PGDATABASE"], "--role", role], env=db, check=True)
+    if role == "state":
+        # Session staging inherits physical column order from the target.
+        sql("ALTER TABLE vesting_whitelist DROP COLUMN source_mc_seqno; "
+            "ALTER TABLE vesting_whitelist ADD COLUMN source_mc_seqno integer NOT NULL")
     sql(f"""INSERT INTO _ton_state_watermark(id,value,writer_epoch) VALUES(1,100,'{epoch}');
         CREATE TABLE commits(mc int PRIMARY KEY, owners text, accounts int, stage oid);
         CREATE FUNCTION observe() RETURNS trigger LANGUAGE plpgsql AS $$
