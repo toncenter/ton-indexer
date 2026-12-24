@@ -18,7 +18,7 @@ func buildNFTCollectionsQuery(req models.NFTCollectionRequest, settings models.R
 	clmn_query := ` N.address, N.next_item_index, N.owner_address, N.collection_content, 
 				    N.data_hash, N.code_hash, N.last_transaction_lt`
 	from_query := ` nft_collections as N`
-	filter_list := []string{"not N.destroyed"}
+	var filter_list []string
 	filter_query := ``
 	orderby_query := ` order by id asc`
 	limit_query, err := limitQuery(lim_req, settings)
@@ -62,11 +62,11 @@ func buildNFTItemsQuery(req models.NFTItemRequest, settings models.RequestSettin
                 A.address, A.nft_owner,
                 T.address`
 	from_query := ` nft_items as N 
-                left join nft_collections as C on N.collection_address = C.address and not C.destroyed
-                left join getgems_nft_sales as S on N.owner_address = S.address and N.address = S.nft_address and not S.destroyed
-                left join getgems_nft_auctions as A on N.owner_address = A.address and N.address = A.nft_addr and not A.destroyed
-                left join telemint_nft_items as T on N.address = T.address and not T.destroyed and T.end_time > extract(epoch from now())`
-	filter_list := []string{"not N.destroyed"}
+                left join nft_collections as C on N.collection_address = C.address
+                left join getgems_nft_sales as S on N.owner_address = S.address and N.address = S.nft_address
+                left join getgems_nft_auctions as A on N.owner_address = A.address and N.address = A.nft_addr
+                left join telemint_nft_items as T on N.address = T.address and T.end_time > extract(epoch from now())`
+	var filter_list []string
 	filter_query := ``
 	orderby_query := ` order by N.id asc`
 	limit_query, err := limitQuery(lim_req, settings)

@@ -69,7 +69,18 @@ std::vector<InsertData> other_interfaces(bool empty) {
   dex.address = address('7');
   dex.is_stable = true;
   dex.fee = 0.01;
-  return {vest, multi, order, pool, dex};
+  schema::JettonMasterDataV2 master{};
+  master.address = address('8');
+  master.total_supply = td::make_refint(100);
+  schema::JettonWalletDataV2 wallet{};
+  wallet.address = address('9');
+  wallet.jetton = master.address;
+  wallet.owner = address('a');
+  wallet.balance = td::make_refint(50);
+  schema::NFTCollectionDataV2 collection{};
+  collection.address = address('b');
+  collection.next_item_index = td::make_refint(1);
+  return {vest, multi, order, pool, dex, master, wallet, collection};
 }
 
 class Test final : public Actor {

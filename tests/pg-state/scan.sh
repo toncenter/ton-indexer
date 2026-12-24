@@ -44,10 +44,18 @@ scan() {
 
 check() {
   local height=$1
-  sql "SELECT (to_jsonb(s) - 'id' - 'source_mc_seqno') || jsonb_build_object('code_boc', c.code_boc)
+  sql "SELECT (to_jsonb(s) - 'source_mc_seqno') || jsonb_build_object('code_boc', c.code_boc)
        FROM latest_account_states s LEFT JOIN account_codes c USING(code_hash) ORDER BY s.account::text" \
     > "$out/state$height.jsonl"
-  diff -q "$REFERENCE/state$height.jsonl" "$out/state$height.jsonl"
+  python3 - "$REFERENCE/state$height.jsonl" "$out/state$height.jsonl" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1]) as reference, open(sys.argv[2]) as snapshot:
+    for old, new in zip(map(json.loads, reference), map(json.loads, snapshot), strict=True):
+        old.pop("timestamp")
+        assert old == new, old["account"]
+PY
   [[ $(sql "SELECT bool_and(source_mc_seqno=$height) FROM latest_account_states") == t ]]
   [[ $(sql 'SELECT count(*) FROM _ton_state_watermark') == 0 ]]
   [[ $(sql 'SELECT count(*) FROM contract_methods WHERE cardinality(methods)>0') -gt 0 ]]
@@ -66,11 +74,9 @@ scan initial "$A"
 check "$A"
 scan next "$B"
 check "$B"
-sql 'SELECT account,id FROM latest_account_states ORDER BY account::text' > "$out/ids"
 scan replay "$B"
 scan older "$A"
 check "$B"
-sql 'SELECT account,id FROM latest_account_states ORDER BY account::text' | diff -q "$out/ids" -
 if [[ $2 == standalone ]]; then
   [[ $(sql 'SELECT count(*) FROM _ton_indexer_progress') == 0 ]]
   [[ $(sql 'SELECT count(*) FROM blocks') == 0 ]]

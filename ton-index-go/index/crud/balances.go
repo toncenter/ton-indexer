@@ -434,7 +434,7 @@ func checkJettonWallets(
 	const query = `
 		SELECT address, owner, jetton
 		FROM jetton_wallets
-		WHERE address = ANY($1::tonaddr[]) AND NOT destroyed`
+		WHERE address = ANY($1::tonaddr[])`
 	ctx, cancel := requestContext(settings)
 	defer cancel()
 	rows, err := conn.Query(ctx, query, candidates)

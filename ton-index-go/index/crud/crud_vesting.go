@@ -77,7 +77,7 @@ func buildVestingContractsQuery(req models.VestingContractsRequest, settings mod
 		V.vesting_sender_address, V.owner_address, V.vesting_total_amount`
 
 	from_query := `vesting_contracts V`
-	filter_list := []string{"not V.destroyed"}
+	var filter_list []string
 	filter_query := ``
 	orderby_query := ` ORDER BY V.id ASC`
 

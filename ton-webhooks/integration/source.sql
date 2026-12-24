@@ -213,8 +213,7 @@ create table if not exists jetton_wallets
     jetton              tonaddr,
     last_transaction_lt bigint,
     code_hash           tonhash,
-    data_hash           tonhash,
-    destroyed           boolean   not null default false
+    data_hash           tonhash
 ) with (fillfactor = 70, autovacuum_vacuum_scale_factor = 0.03);
 create table if not exists jetton_transfers
 (

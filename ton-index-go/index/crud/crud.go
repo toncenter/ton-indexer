@@ -190,13 +190,13 @@ func QueryMetadataImpl(addr_list []models.AccountAddress, conn SQLQueryer, setti
 			t.index, m.is_nsfw, m.is_scam
 		FROM (
 			SELECT address, 'nft_items' AS type, index FROM nft_items
-			WHERE address = ANY($1::tonaddr[]) AND NOT destroyed
+			WHERE address = ANY($1::tonaddr[])
 			UNION ALL
 			SELECT address, 'nft_collections', NULL FROM nft_collections
-			WHERE address = ANY($1::tonaddr[]) AND NOT destroyed
+			WHERE address = ANY($1::tonaddr[])
 			UNION ALL
 			SELECT address, 'jetton_masters', NULL FROM jetton_masters
-			WHERE address = ANY($1::tonaddr[]) AND NOT destroyed
+			WHERE address = ANY($1::tonaddr[])
 		) t LEFT JOIN address_metadata m USING (address, type)`
 
 	rows, err := conn.Query(ctx, query, tonaddrArrayParam(addr_list))
@@ -309,7 +309,7 @@ func QueryAddressBookImpl(addr_list []models.AccountAddress, conn SQLQueryer, se
 			SELECT DISTINCT ON (d.nft_item_owner) d.nft_item_owner, d.domain
 			FROM dns_entries d
 			WHERE d.nft_item_owner = ANY($1::tonaddr[])
-			  AND d.nft_item_owner::text = d.dns_wallet::text AND NOT d.destroyed`
+			  AND d.nft_item_owner::text = d.dns_wallet::text`
 	if settings.DnsSelfAssignedOnly {
 		query += ` AND ` + dnsWriterIsOwner
 	}

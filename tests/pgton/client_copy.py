@@ -61,7 +61,7 @@ if __name__ == "__main__":
         result["message_contents"] = compare(db, "message_contents", "hash,body", "hash")
         result["account_codes"] = compare(db, "account_codes", "code_hash,code_boc", "code_hash")
         result["latest_account_states"] = compare(db, "latest_account_states", """
-            source_mc_seqno,account,hash,balance,balance_extra_currencies,account_status,timestamp,
+            source_mc_seqno,account,hash,balance,balance_extra_currencies,account_status,
             last_trans_hash,last_trans_lt,frozen_hash,data_hash,code_hash,data_boc
         """, "account")
     with args.output.open("x") as f:

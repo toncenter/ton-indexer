@@ -362,8 +362,8 @@ func (f *readerFixture) putPayload(t *testing.T, table string, raw json.RawMessa
 		return
 	}
 	if table == "jetton_wallets" {
-		f.stateDB().exec(t, `INSERT INTO jetton_wallets(address,balance,owner,jetton,last_transaction_lt,code_hash,data_hash,destroyed)
-			SELECT address,balance,owner,jetton,last_transaction_lt,code_hash,data_hash,destroyed
+		f.stateDB().exec(t, `INSERT INTO jetton_wallets(address,balance,owner,jetton,last_transaction_lt,code_hash,data_hash)
+			SELECT address,balance,owner,jetton,last_transaction_lt,code_hash,data_hash
 			FROM json_populate_record(null::jetton_wallets,$1::json) ON CONFLICT DO NOTHING`, string(raw))
 	} else if f.state != nil {
 		f.exec(t, `INSERT INTO message_contents_hot

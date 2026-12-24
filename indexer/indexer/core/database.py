@@ -547,7 +547,6 @@ class JettonWallet(Base):
     last_transaction_lt = Column(BigInteger)
     code_hash = Column(TonHash)
     data_hash = Column(TonHash)
-    destroyed = Column(Boolean, default=False)
 
     transfers: List["JettonTransfer"] = relationship("JettonTransfer",
                                                      foreign_keys=[address],
@@ -574,7 +573,6 @@ class JettonMaster(Base):
     code_hash = Column(TonHash)
     data_hash = Column(TonHash)
     last_transaction_lt = Column(BigInteger)
-    destroyed = Column(Boolean, default=False)
 
 
 class JettonTransfer(Base):
@@ -622,7 +620,6 @@ class NFTCollection(Base):
     data_hash = Column(TonHash)
     code_hash = Column(TonHash)
     last_transaction_lt = Column(BigInteger)
-    destroyed = Column(Boolean, default=False)
 
     items: List["NFTItem"] = relationship('NFTItem',
                                           foreign_keys=[address],
@@ -640,7 +637,6 @@ class NFTItem(Base):
     last_transaction_lt = Column(BigInteger)
     code_hash = Column(TonHash)
     data_hash = Column(TonHash)
-    destroyed = Column(Boolean, default=False)
 
     collection: Optional[NFTCollection] = relationship('NFTCollection',
                                                        foreign_keys=[collection_address],
@@ -684,7 +680,6 @@ class NftSale(Base):
     royalty_address = Column(TonAddr)
     royalty_amount = Column(Numeric)
     code_hash = Column(TonHash)
-    destroyed = Column(Boolean, default=False)
 
 
 class NftAuction(Base):
@@ -703,7 +698,6 @@ class NftAuction(Base):
     max_bid = Column(Numeric)
     min_bid = Column(Numeric)
     code_hash = Column(TonHash)
-    destroyed = Column(Boolean, default=False)
 
 
 class MultisigOrder(Base):
@@ -723,7 +717,6 @@ class MultisigOrder(Base):
     last_transaction_lt = Column(BigInteger)
     code_hash = Column(TonHash)
     data_hash = Column(TonHash)
-    destroyed = Column(Boolean, default=False)
 
 
 class LatestAccountState(Base):
@@ -734,7 +727,6 @@ class LatestAccountState(Base):
     data_hash = Column(TonHash)
     frozen_hash = Column(TonHash)
     account_status = Column(String)
-    timestamp = Column(Integer)
     last_trans_lt = Column(BigInteger)
     balance: int = Column(Numeric)
     data_boc: str = Column(TonBytes)

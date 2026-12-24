@@ -4,13 +4,11 @@ create type dex_type as enum ('dedust');
 create table latest_account_states
 (
     source_mc_seqno integer not null,
-    id                       bigserial not null,
     account                  tonaddr   not null primary key,
     hash                     tonhash   not null,
     balance                  numeric(38,0),
     balance_extra_currencies jsonb,
     account_status           account_status_type,
-    timestamp                bigint,
     last_trans_hash          tonhash,
     last_trans_lt            bigint,
     frozen_hash              tonhash,
@@ -29,8 +27,7 @@ create table nft_collections
     collection_content  jsonb,
     last_transaction_lt bigint,
     code_hash           tonhash,
-    data_hash           tonhash,
-    destroyed           boolean   not null default false
+    data_hash           tonhash
 ) with (fillfactor = 70, autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_threshold = 50000);
 
 create table nft_items
@@ -46,8 +43,7 @@ create table nft_items
     content             jsonb,
     last_transaction_lt bigint,
     code_hash           tonhash,
-    data_hash           tonhash,
-    destroyed           boolean   not null default false
+    data_hash           tonhash
 ) with (fillfactor = 70, autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_threshold = 50000);
 
 create table jetton_masters
@@ -62,8 +58,7 @@ create table jetton_masters
     jetton_wallet_code_hash tonhash,
     last_transaction_lt     bigint,
     code_hash               tonhash,
-    data_hash               tonhash,
-    destroyed               boolean   not null default false
+    data_hash               tonhash
 ) with (fillfactor = 70, autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_threshold = 50000);
 
 create table jetton_wallets
@@ -76,8 +71,7 @@ create table jetton_wallets
     jetton              tonaddr,
     last_transaction_lt bigint,
     code_hash           tonhash,
-    data_hash           tonhash,
-    destroyed           boolean   not null default false
+    data_hash           tonhash
 ) with (fillfactor = 70, autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_threshold = 50000);
 
 create table getgems_nft_sales
@@ -99,8 +93,7 @@ create table getgems_nft_sales
     data_hash               tonhash,
     sold_at                 bigint,
     sold_query_id           numeric,
-    jetton_price_dict       jsonb,
-    destroyed               boolean   not null default false
+    jetton_price_dict       jsonb
 ) with (fillfactor = 70, autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_threshold = 50000);
 
 create table getgems_nft_auctions
@@ -135,8 +128,7 @@ create table getgems_nft_auctions
     jetton_wallet       tonaddr,
     jetton_master       tonaddr,
     is_broken_state     boolean,
-    public_key          varchar,
-    destroyed           boolean   not null default false
+    public_key          varchar
 ) with (fillfactor = 70, autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_threshold = 50000);
 
 create table multisig
@@ -150,8 +142,7 @@ create table multisig
     proposers           tonaddr[],
     last_transaction_lt bigint,
     code_hash           tonhash,
-    data_hash           tonhash,
-    destroyed           boolean   not null default false
+    data_hash           tonhash
 ) with (fillfactor = 70, autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_threshold = 50000);
 
 create table multisig_orders
@@ -170,8 +161,7 @@ create table multisig_orders
     signers             tonaddr[],
     last_transaction_lt bigint,
     code_hash           tonhash,
-    data_hash           tonhash,
-    destroyed           boolean   not null default false
+    data_hash           tonhash
 ) with (fillfactor = 70, autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_threshold = 50000);
 
 create table dns_entries
@@ -188,8 +178,7 @@ create table dns_entries
     max_bid_amount      numeric,
     auction_end_time    bigint,
     last_fill_up_time   bigint,
-    last_transaction_lt bigint,
-    destroyed           boolean not null default false
+    last_transaction_lt bigint
 ) with (fillfactor = 70, autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_threshold = 50000);
 
 create table vesting_contracts
@@ -206,8 +195,7 @@ create table vesting_contracts
     owner_address          tonaddr,
     last_transaction_lt    bigint,
     code_hash              tonhash,
-    data_hash              tonhash,
-    destroyed              boolean   not null default false
+    data_hash              tonhash
 ) with (fillfactor = 70, autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_threshold = 50000);
 
 create table vesting_whitelist
@@ -239,8 +227,7 @@ create table telemint_nft_items
     royalty_destination tonaddr,
     last_transaction_lt bigint,
     code_hash           tonhash,
-    data_hash           tonhash,
-    destroyed           boolean   not null default false
+    data_hash           tonhash
 ) with (fillfactor = 70, autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_threshold = 50000);
 
 create table marketplace_names
@@ -262,14 +249,12 @@ create table dex_pools
     fee                 double precision,
     last_transaction_lt bigint,
     code_hash           tonhash,
-    data_hash           tonhash,
-    destroyed           boolean   not null default false
+    data_hash           tonhash
 ) with (fillfactor = 70, autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_threshold = 50000);
 
 create table nominator_pools
 (
     source_mc_seqno integer not null,
-    id                     bigserial not null,
     address                tonaddr   not null primary key,
     state                  integer,
     nominators_count       integer,
@@ -283,8 +268,7 @@ create table nominator_pools
     active_nominators      jsonb     not null default '[]'::jsonb,
     last_transaction_lt    bigint,
     code_hash              tonhash,
-    data_hash              tonhash,
-    destroyed              boolean   not null default false
+    data_hash              tonhash
 ) with (fillfactor = 70, autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_threshold = 50000);
 
 create table contract_methods

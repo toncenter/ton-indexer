@@ -73,7 +73,5 @@ for table in tables:
     for group in (live, snapshot):
         for row in group.values():
             row.pop("source_mc_seqno", None)
-            if table == "latest_account_states":
-                row.pop("timestamp")  # shard snapshot time vs last change
     compare(table, live, snapshot)
 print("All batch schedules and reconstructible rows at the final snapshot match")

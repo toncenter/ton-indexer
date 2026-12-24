@@ -26,7 +26,7 @@ def full_scan(binary, scanner, migrate, env, psql, prefix="snapshot", dns=None):
         run(psql, "-X", "-v", f"first={first}", "-v", f"seqno={height}", "-f", publish_sql, error=error)
 
     def contents():
-        return [sql(f"SELECT to_jsonb(t)-'id' FROM {table} t ORDER BY 1") for table in
+        return [sql(f"SELECT to_jsonb(t) FROM {table} t ORDER BY 1") for table in
                 ("latest_account_states", "account_codes", "contract_methods", "_ton_state_scan_ranges")]
 
     expected = None

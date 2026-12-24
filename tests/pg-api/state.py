@@ -30,10 +30,10 @@ def state_data(db):
     db.execute("""INSERT INTO jetton_masters(source_mc_seqno,address,total_supply,mintable,
         admin_address,jetton_wallet_code_hash,last_transaction_lt,code_hash,data_hash)
         VALUES (104,%s,%s,true,%s,%s,104,%s,%s)""", (MASTER, BIG, ACCOUNT, CODE, CODE, CODE))
-    for address, balance, destroyed in [(WALLET, BIG, False), (addr(22), 0, False), (addr(21), 42, True)]:
+    for address, balance in [(WALLET, BIG), (addr(22), 0), (addr(21), 42)]:
         db.execute("""INSERT INTO jetton_wallets(source_mc_seqno,address,balance,owner,jetton,
-            last_transaction_lt,destroyed) VALUES (104,%s,%s,%s,%s,104,%s)""",
-                   (address, balance, ACCOUNT, MASTER, destroyed))
+            last_transaction_lt) VALUES (104,%s,%s,%s,%s,104)""", (address, balance, ACCOUNT, MASTER))
+    db.execute("DELETE FROM jetton_wallets WHERE address=%s", (addr(21),))
     db.execute("""INSERT INTO nft_collections(source_mc_seqno,address,next_item_index,owner_address,
         last_transaction_lt,code_hash,data_hash) VALUES (104,%s,%s,%s,104,%s,%s)""",
                (COLLECTION, BIG + 1, ACCOUNT, CODE, CODE))
@@ -123,6 +123,7 @@ def check_state(get):
     wallets = get("jetton/wallets", owner_address=ACCOUNT, exclude_zero_balance=True)
     row, = wallets["jetton_wallets"]
     assert row["address"] == WALLET and row["balance"] == str(BIG) and "mintless_info" not in row
+    assert not get("jetton/wallets", address=addr(21))["jetton_wallets"]
     assert len(get("jetton/wallets")["jetton_wallets"]) == 2
     assert get("jetton/masters")["jetton_masters"][0]["total_supply"] == str(BIG)
     meta = get("metadata", address=WALLET)
@@ -242,7 +243,7 @@ def check_pagination(db, get):
         insert = f"""INSERT INTO {table} (address,{columns})
             SELECT %s,{columns} FROM {table} ORDER BY id LIMIT 1"""
         db.execute(insert, (addr(1000 + i),))
-        ids = db.execute(f"SELECT address::text,id FROM {table} WHERE NOT destroyed ORDER BY id").fetchall()
+        ids = db.execute(f"SELECT address::text,id FROM {table} ORDER BY id").fetchall()
         first, = get(path, limit=1, x_no_metadata=True, **filters)[field]
         db.execute(f"UPDATE {table} SET source_mc_seqno=105 WHERE address=%s", (first["address"],))
         new = addr(100 + i)

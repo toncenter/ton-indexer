@@ -15,16 +15,17 @@ def read(reference, table, key="address"):
     result = {}
     for row in map(json.loads, rows.splitlines()):
         row.pop("id", None)
+        if reference and row.pop("destroyed", False):
+            continue
         if not reference and table != "contract_methods":
             assert row.pop("source_mc_seqno") == int(os.environ["B"])
         if table == "jetton_wallets":
             for field in list(row):
                 if field.startswith("mintless_"):
                     del row[field]
-        if table == "latest_account_states":
-            # The archive timestamps the last change. The scanner timestamps the shard snapshot.
+        if reference and table == "latest_account_states":
             row.pop("timestamp")
-            if reference and row["account_status"] == "nonexist":
+            if row["account_status"] == "nonexist":
                 continue
         assert row[key] not in result
         result[row[key]] = row

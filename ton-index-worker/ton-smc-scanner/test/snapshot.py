@@ -10,7 +10,7 @@ from pg_connection_actor import fault, temporary_server
 from full_scan import full_scan
 
 
-def exercise(binary, env, psql, order):
+def exercise(binary, env, psql, order, create_indexes=None):
     def sql(query):
         return subprocess.check_output([psql, "-XqAt", "-v", "ON_ERROR_STOP=1", "-c", query],
                                        env=env, text=True).strip()
@@ -18,6 +18,21 @@ def exercise(binary, env, psql, order):
     def write(mode):
         subprocess.run([binary, mode], env=env, check=True, timeout=20)
 
+    def pagination_ids():
+        return {table: sql(f"SELECT address,id FROM {table} ORDER BY address") for table in
+                ("jetton_masters", "jetton_wallets", "nft_collections", "nft_items",
+                 "multisig", "multisig_orders", "vesting_contracts")}
+
+    def unique_ids():
+        return set(sql("""SELECT i.indrelid::regclass FROM pg_index i
+            JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=i.indkey[0]
+            WHERE a.attname='id' AND i.indisunique AND i.indisvalid AND i.indnkeyatts=1
+              AND i.indpred IS NULL AND NOT i.indisprimary""").splitlines())
+
+    if env["PGDATABASE"] == "state":
+        assert not sql("""SELECT table_name FROM information_schema.columns WHERE table_schema='public' AND (
+            column_name='destroyed' OR (table_name='latest_account_states' AND column_name IN ('id','timestamp'))
+            OR (table_name='nominator_pools' AND column_name='id'))""")
     sql("ALTER TABLE nft_items ADD CONSTRAINT reject_fixture CHECK (false)")
     write("reject")
     for table in ("nft_items", "multisig", "vesting_contracts", "vesting_whitelist"):
@@ -35,8 +50,15 @@ def exercise(binary, env, psql, order):
     assert sql("SELECT active_nominators->0->>'balance' FROM nominator_pools") == "99"
     assert sql("SELECT pool_type,dex FROM dex_pools") == "stable|dedust"
     assert sql("SELECT count(*) FROM vesting_whitelist") == "2"
+    ids = pagination_ids()
+    assert all(ids.values())
+    if create_indexes:
+        assert not unique_ids().intersection(ids)
+        subprocess.run(create_indexes, env=env, check=True)
+    assert ids.keys() <= unique_ids()
     write("empty")
     write(order)
+    assert pagination_ids() == ids
     assert sql("SELECT count(*) FROM vesting_whitelist") == "0"
     assert sql("SELECT source_mc_seqno FROM vesting_contracts") == "102"
     assert sql(owners) == "786"
@@ -54,9 +76,12 @@ def main():
         for role in ("state", "standalone", "cold", "hot"):
             subprocess.run([psql, "-Xq", "-c", "CREATE DATABASE " + role], env=env, check=True)
             db = dict(env, PGDATABASE=role)
-            subprocess.run([migrate, "--pg", "dbname=" + role, "--role", role], env=db, check=True)
-            if role in ("state", "standalone"):
-                exercise(binary, db, psql, "items-first" if role == "state" else "markets-first")
+            init = [migrate, "--pg", "dbname=" + role, "--role", role]
+            subprocess.run(init + (["--no-create-indexes"] if role == "state" else []), env=db, check=True)
+            if role == "state":
+                exercise(binary, db, psql, "items-first", create_indexes=init)
+            elif role == "standalone":
+                exercise(binary, db, psql, "markets-first")
             else:
                 proc = subprocess.run([scanner, "--pg", "dbname=" + role, "--db", "unused", "--account-states",
                                        "--seqno", "101"], env=db, timeout=10, text=True, capture_output=True)

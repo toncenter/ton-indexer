@@ -19,7 +19,7 @@ func buildJettonMastersQuery(req models.JettonMasterRequest, settings models.Req
 	clmn_query := ` J.address, J.total_supply, J.mintable, J.admin_address, J.jetton_content, 
 		J.jetton_wallet_code_hash, J.code_hash, J.data_hash, J.last_transaction_lt`
 	from_query := ` jetton_masters as J`
-	filter_list := []string{"not J.destroyed"}
+	var filter_list []string
 	filter_query := ``
 	orderby_query := ` order by id asc`
 	limit_query, err := limitQuery(lim_req, settings)
@@ -57,7 +57,7 @@ func buildJettonWalletsQuery(req models.JettonWalletRequest, settings models.Req
 
 	clmn_query := `J.address, J.balance, J.owner, J.jetton, J.last_transaction_lt, J.code_hash, J.data_hash`
 	from_query := `jetton_wallets as J`
-	filter_list := []string{"not J.destroyed"}
+	var filter_list []string
 	filter_query := ``
 	limit_query, err := limitQuery(lim_req, settings)
 	if err != nil {
@@ -318,7 +318,7 @@ func queryJettonWalletsTokenInfo(addr_list []models.AccountAddress, conn SQLQuer
 
 	query := `SELECT jw.address, jw.owner, jw.balance, jw.jetton 
 			  FROM jetton_wallets jw 
-			  WHERE jw.address = ANY($1::tonaddr[]) AND NOT jw.destroyed`
+			  WHERE jw.address = ANY($1::tonaddr[])`
 
 	rows, err := conn.Query(ctx, query, tonaddrArrayParam(addr_list))
 	if err != nil {

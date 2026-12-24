@@ -11,7 +11,8 @@ ctest --test-dir build/ton-index-worker/ton-smc-scanner --output-on-failure
 The test uses a temporary PostgreSQL cluster. It checks the state and
 standalone schemas, rejects hot and cold, puts an NFT and its sale or auction
 in separate transactions in each arrival order, and drops a COMMIT reply.
-It checks rollback, whitelist replacement and rejection of older values.
+It checks rollback, whitelist replacement, rejection of older values and
+stable pagination IDs with immediate and deferred unique indexes.
 
 ## Compare with the 1.3 scanner
 
@@ -31,10 +32,10 @@ PGPORT=5020 tests/pg-state/scan.sh scanner_state state
 PGPORT=5010 tests/pg-state/scan.sh scanner_alone standalone
 ```
 
-The script mounts TON DB read-only. It reconstructs the old account shape
-by joining `account_codes`, compares all fields including serialized cells,
-repeats the newer snapshot, then submits the older one. It checks stable
-account IDs and verifies that the scanner leaves the progress tables empty.
+The script mounts TON DB read-only. It joins `account_codes` and compares
+the retained fields including serialized cells, ignoring the v1.3 timestamp.
+It repeats the newer snapshot, then submits the older one and verifies
+that the scanner leaves the progress tables empty.
 The reference sample should include contracts with detectable methods and
 retain the same accounts at the second height. The script keeps logs and
 the two scratch databases available for inspection.
@@ -50,10 +51,8 @@ PGPORT=5020 tests/pg-state/scan.sh scanner_extended state --archive
 ```
 
 This scans the archive's account list at B and compares the reconstructed
-accounts, methods and token, marketplace and DNS tables. The archive retains
-deleted accounts and timestamps the last change. The scanner sees existing
-accounts at the shard snapshot time. The direct scanner comparison above
-checks timestamps as well.
+accounts, methods and token, marketplace and DNS tables. The comparison
+excludes deleted accounts, destroyed interfaces and the v1.3 timestamp.
 
 ## Check the snapshot dependencies
 
@@ -175,8 +174,7 @@ Compare `replay_single`, `replay_batch` and `replay_random` by natural key,
 including heights and payloads. Check the final watermark, commit boundaries
 and the last transaction height of each surviving account and interface
 against the archive. Compare the result to `replay_final` without generated
-IDs, row heights or account timestamps, which have different snapshot
-semantics. Code and method dictionaries may retain additional entries.
+IDs or row heights. Code and method dictionaries may retain additional entries.
 The [synthetic cases](../../ton-index-worker/ton-index-postgres/test/README.md#state-writer)
 cover historical DNS authors, which cannot be reconstructed from a snapshot.
 

@@ -226,8 +226,7 @@ func (db *DbClient) GetNominatorPools(nominatorAddr string, settings models.Requ
 		SELECT p.address, nominator->>'balance', nominator->>'pending_balance'
 		FROM nominator_pools p
 		CROSS JOIN LATERAL jsonb_array_elements(p.active_nominators) nominator
-		WHERE p.destroyed = false
-		  AND p.active_nominators @> $1::jsonb
+		WHERE p.active_nominators @> $1::jsonb
 		  AND nominator->>'address' = $2
 		ORDER BY p.address
 	`
@@ -268,7 +267,7 @@ func (db *DbClient) GetPool(poolAddr string, settings models.RequestSettings) (*
 		       validator_reward_share, max_nominators_count, min_validator_stake::text,
 		       min_nominator_stake::text, nominators_count, active_nominators
 		FROM nominator_pools
-		WHERE address = $1 AND destroyed = false
+		WHERE address = $1
 		LIMIT 1
 	`
 

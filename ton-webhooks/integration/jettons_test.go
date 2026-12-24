@@ -424,7 +424,7 @@ func TestJettonRequiredContext(t *testing.T) {
 
 func TestJettonOwnershipAndSelfTransfer(t *testing.T) {
 	for _, mode := range []string{"standalone", "hot"} {
-		for _, change := range []string{"newer_wallet", "wrong_owner", "wrong_master", "wrong_address", "destroyed", "self"} {
+		for _, change := range []string{"newer_wallet", "wrong_owner", "wrong_master", "wrong_address", "self"} {
 			t.Run(mode+"/"+change, func(t *testing.T) {
 				f, c, r, filter := fullJetton(t, mode)
 				want := 1
@@ -438,9 +438,6 @@ func TestJettonOwnershipAndSelfTransfer(t *testing.T) {
 					want = 0
 				case "wrong_address":
 					changes["address"] = fixtureAccount
-					want = 0
-				case "destroyed":
-					changes["destroyed"] = true
 					want = 0
 				case "self":
 					changes["owner"] = c.Transfer.Source

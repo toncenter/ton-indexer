@@ -30,7 +30,7 @@ type snapshot map[string]*writerPayload
 func loadItems(ctx context.Context, conn *pgx.Conn, roots []string, seqno int) (snapshot, error) {
 	rows, err := conn.Query(ctx, `
         SELECT address::text, source_mc_seqno FROM nft_items
-        WHERE NOT destroyed AND collection_address = ANY($1::tonaddr[])`, roots)
+        WHERE collection_address = ANY($1::tonaddr[])`, roots)
 	if err != nil {
 		return nil, err
 	}

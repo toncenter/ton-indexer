@@ -39,7 +39,7 @@ def suite(env, binary, migrate, psql):
 
     def rows(h, s):
         return (sql(h, "SELECT to_jsonb(b) FROM blocks b ORDER BY seqno"),
-                sql(s, "SELECT to_jsonb(a)-'id' FROM latest_account_states a ORDER BY 1"))
+                sql(s, "SELECT to_jsonb(a) FROM latest_account_states a ORDER BY 1"))
 
     def wait(test, proc, seconds=10):
         for _ in range(seconds * 10):

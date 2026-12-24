@@ -13,7 +13,7 @@ import (
 func buildMultisigQuery(multisig_req models.MultisigRequest, settings models.RequestSettings) (string, error) {
 	lim_req := multisig_req.GetLimitParams()
 
-	conditions := []string{"not m.destroyed"}
+	var conditions []string
 
 	if len(multisig_req.Address) > 0 {
 		conditions = append(conditions, filterByArray("m.address", multisig_req.Address))
@@ -63,7 +63,7 @@ func buildMultisigQuery(multisig_req models.MultisigRequest, settings models.Req
 func buildMultisigOrderQuery(order_req models.MultisigOrderRequest, settings models.RequestSettings) (string, error) {
 	lim_req := order_req.GetLimitParams()
 
-	conditions := []string{"not destroyed"}
+	var conditions []string
 
 	if len(order_req.Address) > 0 {
 		conditions = append(conditions, filterByArray("address", order_req.Address))
@@ -185,7 +185,7 @@ func (db *DbClient) QueryMultisigs(
 			"address, multisig_address, order_seqno, threshold, sent_for_execution, approvals_mask, approvals_num, expiration_date, " +
 			"order_boc, signers, last_transaction_lt, code_hash, data_hash " +
 			"FROM multisig_orders m " +
-			"WHERE multisig_address = ANY($1::tonaddr[]) AND NOT m.destroyed " +
+			"WHERE multisig_address = ANY($1::tonaddr[]) " +
 			"ORDER BY id")
 		orders, err := queryMultisigOrderImpl(ordersQuery, conn, settings, addresses)
 		if err != nil {

@@ -267,8 +267,8 @@ void prepare_changes(PreparedCopyBatch& batch, const Delta& delta) {
     ), owners AS (
       SELECT n.address, COALESCE(s.nft_owner_address, a.nft_owner, n.owner_address) AS owner
       FROM touched t JOIN nft_items n USING (address)
-      LEFT JOIN getgems_nft_sales s ON s.address=n.owner_address AND s.nft_address=n.address AND NOT s.destroyed
-      LEFT JOIN getgems_nft_auctions a ON a.address=n.owner_address AND a.nft_addr=n.address AND NOT a.destroyed
+      LEFT JOIN getgems_nft_sales s ON s.address=n.owner_address AND s.nft_address=n.address
+      LEFT JOIN getgems_nft_auctions a ON a.address=n.owner_address AND a.nft_addr=n.address
     )
     UPDATE nft_items n SET real_owner=o.owner FROM owners o
     WHERE n.address=o.address AND n.real_owner IS DISTINCT FROM o.owner

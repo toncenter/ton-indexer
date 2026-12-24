@@ -82,8 +82,7 @@ void AccountRows::add(const ContractCode& code) {
 void AccountRows::add(const schema::AccountState& a, std::uint32_t seqno, std::int32_t max_depth) {
   auto data = store_account_data(a, max_depth) ? serialize(a.data) : std::nullopt;
   accounts.write(seqno, a.account, a.hash, a.balance.grams, CopyBinaryRows::Jsonb{currencies(a.balance.extra_currencies)},
-      a.account_status, std::uint64_t{a.timestamp}, a.last_trans_hash, a.last_trans_lt,
-      a.frozen_hash, a.data_hash, a.code_hash, data);
+      a.account_status, a.last_trans_hash, a.last_trans_lt, a.frozen_hash, a.data_hash, a.code_hash, data);
 }
 
 void append_accounts(PreparedCopyBatch& batch, std::vector<AccountRows> parts) {
@@ -93,7 +92,7 @@ void append_accounts(PreparedCopyBatch& batch, std::vector<AccountRows> parts) {
   methods.setConflictDoNothing();
   PopulateTableStream accounts(batch, "latest_account_states", {
       "source_mc_seqno", "account", "hash", "balance", "balance_extra_currencies", "account_status",
-      "timestamp", "last_trans_hash", "last_trans_lt", "frozen_hash", "data_hash", "code_hash", "data_boc"}, 1000);
+      "last_trans_hash", "last_trans_lt", "frozen_hash", "data_hash", "code_hash", "data_boc"}, 1000);
   accounts.setConflictDoUpdate({"account"}, "latest_account_states.source_mc_seqno <= EXCLUDED.source_mc_seqno",
       {{"data_boc", "CASE WHEN latest_account_states.data_hash = EXCLUDED.data_hash AND "
                      "latest_account_states.data_boc IS NOT NULL THEN latest_account_states.data_boc "
@@ -114,40 +113,40 @@ namespace {
 void prepare_nfts(PreparedCopyBatch& batch, const std::vector<InterfaceRow>& values, bool live) {
   StateTable items(batch, "nft_items", {
       "source_mc_seqno", "address", "init", "index", "collection_address", "owner_address", "content",
-      "last_transaction_lt", "code_hash", "data_hash", "real_owner", "destroyed"});
+      "last_transaction_lt", "code_hash", "data_hash", "real_owner"});
   StateTable dns(batch, "dns_entries", {
       "source_mc_seqno", "nft_item_address", "nft_item_owner", "domain", "dns_next_resolver", "dns_wallet",
       "dns_site_adnl", "dns_storage_bag_id", "max_bid_address", "max_bid_amount", "auction_end_time",
-      "last_fill_up_time", "last_transaction_lt", "destroyed"}, "nft_item_address");
+      "last_fill_up_time", "last_transaction_lt"}, "nft_item_address");
   StateTable sales(batch, "getgems_nft_sales", {
       "source_mc_seqno", "address", "is_complete", "created_at", "marketplace_address", "nft_address",
       "nft_owner_address", "full_price", "marketplace_fee_address", "marketplace_fee", "royalty_address",
       "royalty_amount", "sold_at", "sold_query_id", "jetton_price_dict", "last_transaction_lt", "code_hash",
-      "data_hash", "destroyed"});
+      "data_hash"});
   StateTable auctions(batch, "getgems_nft_auctions", {
       "source_mc_seqno", "address", "end_flag", "end_time", "mp_addr", "nft_addr", "nft_owner", "last_bid",
       "last_member", "min_step", "mp_fee_addr", "mp_fee_factor", "mp_fee_base", "royalty_fee_addr",
       "royalty_fee_factor", "royalty_fee_base", "max_bid", "min_bid", "created_at", "last_bid_at",
       "is_canceled", "activated", "step_time", "last_query_id", "jetton_wallet", "jetton_master",
-      "is_broken_state", "public_key", "last_transaction_lt", "code_hash", "data_hash", "destroyed"});
+      "is_broken_state", "public_key", "last_transaction_lt", "code_hash", "data_hash"});
   std::unordered_set<block::StdAddress> touched;
   const auto sale = [&](std::uint32_t seqno, const auto& s, std::optional<std::uint32_t> sold,
                         std::optional<std::uint64_t> query, std::optional<std::string> prices) {
     touched.insert(s.nft_address);
     sales.insert_row(std::make_tuple(seqno, s.address, s.is_complete, s.created_at, s.marketplace_address,
         s.nft_address, s.nft_owner_address, s.full_price, s.marketplace_fee_address, s.marketplace_fee,
-        s.royalty_address, s.royalty_amount, sold, query, prices, s.last_transaction_lt, s.code_hash, s.data_hash, false));
+        s.royalty_address, s.royalty_amount, sold, query, prices, s.last_transaction_lt, s.code_hash, s.data_hash));
   };
   for (const auto& [seqno, value] : values) {
     if (const auto* n = std::get_if<schema::NFTItemDataV2>(&value)) {
       touched.insert(n->address);
       items.insert_row(std::make_tuple(seqno, n->address, n->init, n->index, n->collection_address, n->owner_address,
-          content(n->content), n->last_transaction_lt, n->code_hash, n->data_hash, n->owner_address, false));
+          content(n->content), n->last_transaction_lt, n->code_hash, n->data_hash, n->owner_address));
       if (n->dns_entry) {
         const auto& d = *n->dns_entry;
         dns.insert_row(std::make_tuple(seqno, n->address, n->owner_address, d.domain, d.next_resolver, d.wallet,
             d.site_adnl, d.storage_bag_id, d.max_bid_address, d.max_bid_amount, d.auction_end_time,
-            d.last_fill_up_time, n->last_transaction_lt, false));
+            d.last_fill_up_time, n->last_transaction_lt));
       }
     } else if (const auto* s = std::get_if<schema::GetGemsNftFixPriceSaleData>(&value)) {
       sale(seqno, *s, {}, {}, {});
@@ -161,7 +160,7 @@ void prepare_nfts(PreparedCopyBatch& batch, const std::vector<InterfaceRow>& val
           a->nft_owner, a->last_bid, a->last_member, a->min_step, a->mp_fee_addr, a->mp_fee_factor, a->mp_fee_base,
           a->royalty_fee_addr, a->royalty_fee_factor, a->royalty_fee_base, a->max_bid, a->min_bid, a->created_at,
           a->last_bid_at, a->is_canceled, a->activated, a->step_time, a->last_query_id, a->jetton_wallet,
-          a->jetton_master, a->is_broken_state, key, a->last_transaction_lt, a->code_hash, a->data_hash, false));
+          a->jetton_master, a->is_broken_state, key, a->last_transaction_lt, a->code_hash, a->data_hash));
     }
   }
   if (live) {
@@ -191,9 +190,8 @@ void prepare_nfts(PreparedCopyBatch& batch, const std::vector<InterfaceRow>& val
       SELECT n.address, COALESCE(s.nft_owner_address, a.nft_owner, n.owner_address) AS owner,
              greatest(n.source_mc_seqno, s.source_mc_seqno, a.source_mc_seqno) AS height
       FROM pg_temp.touched_nfts t JOIN nft_items n ON n.address = t.address
-      LEFT JOIN getgems_nft_sales s ON s.address = n.owner_address AND s.nft_address = n.address AND NOT s.destroyed
-      LEFT JOIN getgems_nft_auctions a ON a.address = n.owner_address AND a.nft_addr = n.address AND NOT a.destroyed
-      WHERE NOT n.destroyed
+      LEFT JOIN getgems_nft_sales s ON s.address = n.owner_address AND s.nft_address = n.address
+      LEFT JOIN getgems_nft_auctions a ON a.address = n.owner_address AND a.nft_addr = n.address
     )
     UPDATE nft_items n SET real_owner = o.owner, source_mc_seqno = o.height
     FROM owners o WHERE n.address = o.address AND n.real_owner IS DISTINCT FROM o.owner
@@ -204,7 +202,7 @@ void prepare_vesting(PreparedCopyBatch& batch, const std::vector<InterfaceRow>& 
   StateTable vesting(batch, "vesting_contracts", {
       "source_mc_seqno", "address", "vesting_start_time", "vesting_total_duration", "unlock_period",
       "cliff_duration", "vesting_total_amount", "vesting_sender_address", "owner_address", "last_transaction_lt",
-      "code_hash", "data_hash", "destroyed"});
+      "code_hash", "data_hash"});
   CopyTextRows whitelist;
   bool found = false;
   for (const auto& [seqno, value] : values) {
@@ -213,7 +211,7 @@ void prepare_vesting(PreparedCopyBatch& batch, const std::vector<InterfaceRow>& 
     found = true;
     vesting.insert_row(std::make_tuple(seqno, v->address, v->vesting_start_time, v->vesting_total_duration,
         v->unlock_period, v->cliff_duration, v->vesting_total_amount, v->vesting_sender_address, v->owner_address,
-        v->last_transaction_lt, v->code_hash, v->data_hash, false));
+        v->last_transaction_lt, v->code_hash, v->data_hash));
     for (const auto& wallet : v->whitelist) whitelist.write(std::make_tuple(seqno, v->address, wallet));
   }
   if (!found) return;
@@ -243,32 +241,31 @@ void prepare_vesting(PreparedCopyBatch& batch, const std::vector<InterfaceRow>& 
 void prepare_interfaces(PreparedCopyBatch& batch, const std::vector<InterfaceRow>& values) {
   StateTable masters(batch, "jetton_masters", {
       "source_mc_seqno", "address", "total_supply", "mintable", "admin_address", "jetton_content",
-      "jetton_wallet_code_hash", "last_transaction_lt", "code_hash", "data_hash", "destroyed"});
+      "jetton_wallet_code_hash", "last_transaction_lt", "code_hash", "data_hash"});
   StateTable wallets(batch, "jetton_wallets", {
-      "source_mc_seqno", "address", "balance", "owner", "jetton", "last_transaction_lt", "code_hash", "data_hash",
-      "destroyed"});
+      "source_mc_seqno", "address", "balance", "owner", "jetton", "last_transaction_lt", "code_hash", "data_hash"});
   StateTable collections(batch, "nft_collections", {
       "source_mc_seqno", "address", "next_item_index", "owner_address", "collection_content", "last_transaction_lt",
-      "code_hash", "data_hash", "destroyed"});
+      "code_hash", "data_hash"});
   StateTable multisig(batch, "multisig", {
       "source_mc_seqno", "address", "next_order_seqno", "threshold", "signers", "proposers", "last_transaction_lt",
-      "code_hash", "data_hash", "destroyed"});
+      "code_hash", "data_hash"});
   StateTable orders(batch, "multisig_orders", {
       "source_mc_seqno", "address", "multisig_address", "order_seqno", "threshold", "sent_for_execution",
       "approvals_mask", "approvals_num", "expiration_date", "order_boc", "signers", "last_transaction_lt",
-      "code_hash", "data_hash", "destroyed"});
+      "code_hash", "data_hash"});
   StateTable pools(batch, "nominator_pools", {
       "source_mc_seqno", "address", "state", "nominators_count", "stake_amount_sent", "validator_amount",
       "validator_address", "validator_reward_share", "max_nominators_count", "min_validator_stake", "min_nominator_stake",
-      "active_nominators", "last_transaction_lt", "code_hash", "data_hash", "destroyed"});
+      "active_nominators", "last_transaction_lt", "code_hash", "data_hash"});
   StateTable telemint(batch, "telemint_nft_items", {
       "source_mc_seqno", "address", "token_name", "bidder_address", "bid", "bid_ts", "min_bid", "end_time",
       "beneficiary_address", "initial_min_bid", "max_bid", "min_bid_step", "min_extend_time", "duration",
       "royalty_numerator", "royalty_denominator", "royalty_destination", "last_transaction_lt", "code_hash",
-      "data_hash", "destroyed"});
+      "data_hash"});
   StateTable dex(batch, "dex_pools", {
       "source_mc_seqno", "address", "asset_1", "asset_2", "reserve_1", "reserve_2", "pool_type", "dex", "fee",
-      "last_transaction_lt", "code_hash", "data_hash", "destroyed"});
+      "last_transaction_lt", "code_hash", "data_hash"});
 
   std::unordered_set<block::StdAddress> nft_addresses;
   for (const auto& [seqno, value] : values) {
@@ -277,34 +274,34 @@ void prepare_interfaces(PreparedCopyBatch& batch, const std::vector<InterfaceRow
   for (const auto& [seqno, value] : values) {
     if (auto* m = std::get_if<schema::JettonMasterDataV2>(&value)) {
       masters.insert_row(std::make_tuple(seqno, m->address, m->total_supply, m->mintable, m->admin_address,
-          content(m->jetton_content), m->jetton_wallet_code_hash, m->last_transaction_lt, m->code_hash, m->data_hash, false));
+          content(m->jetton_content), m->jetton_wallet_code_hash, m->last_transaction_lt, m->code_hash, m->data_hash));
     } else if (auto* w = std::get_if<schema::JettonWalletDataV2>(&value)) {
       wallets.insert_row(std::make_tuple(seqno, w->address, w->balance, w->owner, w->jetton,
-          w->last_transaction_lt, w->code_hash, w->data_hash, false));
+          w->last_transaction_lt, w->code_hash, w->data_hash));
     } else if (auto* c = std::get_if<schema::NFTCollectionDataV2>(&value)) {
       collections.insert_row(std::make_tuple(seqno, c->address, c->next_item_index, c->owner_address,
-          content(c->collection_content), c->last_transaction_lt, c->code_hash, c->data_hash, false));
+          content(c->collection_content), c->last_transaction_lt, c->code_hash, c->data_hash));
     } else if (auto* m = std::get_if<schema::MultisigContractData>(&value)) {
       multisig.insert_row(std::make_tuple(seqno, m->address, m->next_order_seqno, m->threshold, m->signers,
-          m->proposers, m->last_transaction_lt, m->code_hash, m->data_hash, false));
+          m->proposers, m->last_transaction_lt, m->code_hash, m->data_hash));
     } else if (auto* o = std::get_if<schema::MultisigOrderData>(&value)) {
       orders.insert_row(std::make_tuple(seqno, o->address, o->multisig_address, o->order_seqno, o->threshold,
           o->sent_for_execution, o->approvals_mask, o->approvals_num, o->expiration_date, boc(o->order), o->signers,
-          o->last_transaction_lt, o->code_hash, o->data_hash, false));
+          o->last_transaction_lt, o->code_hash, o->data_hash));
     } else if (auto* p = std::get_if<schema::NominatorPoolData>(&value)) {
       pools.insert_row(std::make_tuple(seqno, p->address, p->state, p->nominators_count, p->stake_amount_sent,
           p->validator_amount, p->validator_address, p->validator_reward_share, p->max_nominators_count,
           p->min_validator_stake, p->min_nominator_stake, nominators(p->nominators), p->last_transaction_lt,
-          p->code_hash, p->data_hash, false));
+          p->code_hash, p->data_hash));
     } else if (auto* t = std::get_if<schema::TelemintData>(&value)) {
       if (!nft_addresses.count(t->address)) continue;
       telemint.insert_row(std::make_tuple(seqno, t->address, without_nuls(t->token_name), t->bidder_address, t->bid,
           t->bid_ts, t->min_bid, t->end_time, t->beneficiary_address, t->initial_min_bid, t->max_bid, t->min_bid_step,
           t->min_extend_time, t->duration, t->royalty_numerator, t->royalty_denominator, t->royalty_destination,
-          t->last_transaction_lt, t->code_hash, t->data_hash, false));
+          t->last_transaction_lt, t->code_hash, t->data_hash));
     } else if (auto* d = std::get_if<schema::DedustPoolData>(&value)) {
       dex.insert_row(std::make_tuple(seqno, d->address, d->asset_1, d->asset_2, d->reserve_1, d->reserve_2,
-          d->is_stable ? "stable" : "volatile", "dedust", d->fee, d->last_transaction_lt, d->code_hash, d->data_hash, false));
+          d->is_stable ? "stable" : "volatile", "dedust", d->fee, d->last_transaction_lt, d->code_hash, d->data_hash));
     }
   }
   masters.finish();

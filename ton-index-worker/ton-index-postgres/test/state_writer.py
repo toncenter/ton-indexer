@@ -85,12 +85,15 @@ def exercise(binary, migrate, env, psql, prefix, external, role):
         assert sql("SELECT count(*) FROM account_codes") == "3"
         assert sql("SELECT count(*) FROM contract_methods") == "3"
         assert sql("SELECT count(*) FROM dns_entries") == "2"
+        assert sql("SELECT count(*) FROM getgems_nft_sales") == "0"
+        assert sql("SELECT count(*) FROM getgems_nft_auctions") == "0"
         assert sql("SELECT count(*) FROM vesting_whitelist") == "0"
         assert sql("SELECT count(*) FROM vesting_contracts") == "1"
         assert sql("SELECT balance FROM jetton_wallets") == "333"
         assert sql("SELECT balance FROM latest_account_states WHERE account::text LIKE '0:555%'") == "103"
-        assert sql("""SELECT balance, balance_extra_currencies->>'42', timestamp FROM latest_account_states
-                      WHERE account::text LIKE '0:111%'""") == f"{2**120-1}|10000|{2**32-1}"
+        assert sql("""SELECT balance, balance_extra_currencies->>'42', last_trans_lt, source_mc_seqno
+                      FROM latest_account_states
+                      WHERE account::text LIKE '0:111%'""") == f"{2**120-1}|10000|1050|105"
         assert sql("SELECT balance FROM latest_account_states WHERE account::text LIKE '0:222%'") == "0"
         assert sql("""SELECT lower(right(writer::text,1)),write_lt,source_mc_seqno,write_op
                       FROM dns_wallet_writers ORDER BY write_lt""") == "c|1009|101|change_dns_record\nd|1040|104|edit_content"

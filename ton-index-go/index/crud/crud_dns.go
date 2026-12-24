@@ -150,22 +150,22 @@ func (db *DbClient) QueryDNSRecords(req models.DNSRecordsRequest, settings model
 	case req.WalletAddress != nil:
 		query = baseSelect + `
         FROM dns_entries d
-        LEFT JOIN nft_items n ON n.address = d.nft_item_address AND NOT n.destroyed
-        WHERE d.dns_wallet = $1 AND NOT d.destroyed
+        LEFT JOIN nft_items n ON n.address = d.nft_item_address
+        WHERE d.dns_wallet = $1
         ORDER BY LENGTH(d.domain), d.domain ASC, d.nft_item_address ASC ` + limit_query
 		args = []interface{}{req.WalletAddress}
 	case req.Domain != nil:
 		query = baseSelect + `
         FROM dns_entries d
-        LEFT JOIN nft_items n ON n.address = d.nft_item_address AND NOT n.destroyed
-        WHERE d.domain = $1 AND NOT d.destroyed
+        LEFT JOIN nft_items n ON n.address = d.nft_item_address
+        WHERE d.domain = $1
         ORDER BY LENGTH(d.domain), d.domain ASC, d.nft_item_address ASC ` + limit_query
 		args = []interface{}{req.Domain}
 	case req.Owner != nil:
 		query = baseSelect + `
         FROM dns_entries d
-        JOIN nft_items n ON n.address = d.nft_item_address AND NOT n.destroyed
-        WHERE n.real_owner = $1 AND NOT d.destroyed`
+        JOIN nft_items n ON n.address = d.nft_item_address
+        WHERE n.real_owner = $1`
 		args = []interface{}{req.Owner}
 		if after != nil {
 			query += ` AND (COALESCE(d.last_fill_up_time, ` + dnsMissingFillUpSortKey + `), d.nft_item_address) > ($2::numeric, $3::tonaddr)`
@@ -177,8 +177,8 @@ func (db *DbClient) QueryDNSRecords(req models.DNSRecordsRequest, settings model
 		args = []interface{}{tonaddrArrayParam(req.NftItemAddress)}
 		query = baseSelect + `
         FROM dns_entries d
-        LEFT JOIN nft_items n ON n.address = d.nft_item_address AND NOT n.destroyed
-        WHERE d.nft_item_address = ANY($1::tonaddr[]) AND NOT d.destroyed ORDER BY d.nft_item_address`
+        LEFT JOIN nft_items n ON n.address = d.nft_item_address
+        WHERE d.nft_item_address = ANY($1::tonaddr[]) ORDER BY d.nft_item_address`
 	default:
 		return nil, nil, nil, models.IndexError{Code: 422, Message: "one of wallet, domain, owner, or nft_item_address is required"}
 	}
@@ -345,7 +345,7 @@ func (db *DbClient) QueryDNSAuctions(req models.DNSAuctionsRequest, settings mod
 	now := time.Now().Unix()
 	query := `SELECT nft_item_address, domain, max_bid_address, max_bid_amount::text, auction_end_time, last_fill_up_time
         FROM dns_entries
-        WHERE max_bid_address IS NOT NULL AND auction_end_time IS NOT NULL AND NOT destroyed`
+        WHERE max_bid_address IS NOT NULL AND auction_end_time IS NOT NULL`
 	args := []interface{}{}
 	if req.Bidder != nil {
 		args = append(args, req.Bidder)
@@ -788,7 +788,7 @@ func (db *DbClient) QueryDNSAuctionParticipation(req models.DNSAuctionParticipat
 	}
 	rows, err := conn.Query(ctx, `SELECT nft_item_address,domain,last_fill_up_time,source_mc_seqno,
 		CASE WHEN source_mc_seqno <= $2 THEN auction_end_time END
-		FROM dns_entries WHERE nft_item_address=ANY($1::tonaddr[]) AND NOT destroyed`, items, page[0].key.Finalized)
+		FROM dns_entries WHERE nft_item_address=ANY($1::tonaddr[])`, items, page[0].key.Finalized)
 	if err != nil {
 		return nil, nil, nil, err
 	}
