@@ -133,3 +133,13 @@ def test_many_annotation_and_uncaptured_nested_items():
 ])
 def test_direct_arrow_many_lowers_like_children_set(direct, set_form):
     assert emit(direct) == emit(set_form)
+
+
+@pytest.mark.parametrize("pattern,rules", [
+    ("op 1 @x -> (op 5 -> many op 2) -> op 3", ""),
+    ("op 1 @x -> $r -> op 3", "rule r = op 5 -> many op 2"),
+])
+def test_chain_after_grouped_many_rejected(pattern, rules):
+    with pytest.raises(CompileError) as exc:
+        emit(pattern, rules)
+    assert any(d.code == "C009_MIXED_CHILD_PARENT_CHAIN_UNSUPPORTED" for d in exc.value.bag.items)

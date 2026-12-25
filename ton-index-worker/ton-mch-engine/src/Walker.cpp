@@ -84,6 +84,7 @@ class MatchState {
     if (node.kind == NodeKind::Recursive) {
       return match_recursive(nid, node, block);
     }
+    // A consumed block cannot fill a second consuming role.
     if (!node.peek && visited_.count(block) != 0) {
       return false;
     }

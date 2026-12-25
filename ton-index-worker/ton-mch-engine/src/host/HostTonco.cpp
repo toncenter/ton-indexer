@@ -646,6 +646,11 @@ EvalResult tonco_swap_data(BuildEnv &env, const std::vector<Value> &args) {
     }
   }
   if (out_transfer == nullptr) {
+    if (ok && fallback_out != nullptr && fallback_out->btype == mch::btype::kJettonTransfer &&
+        !last_in_asset.is_null() &&
+        pp_eq(tonco_leg_asset(data_field(fallback_out, "asset")), last_in_asset)) {
+      return host_reject("partial fill output leg missing");
+    }
     out_transfer = fallback_out;
   }
   if (out_transfer == nullptr) {
@@ -666,15 +671,20 @@ EvalResult tonco_swap_data(BuildEnv &env, const std::vector<Value> &args) {
   Value out_source = data_field(out_transfer, "sender");
   Value out_dest = data_field(out_transfer, "receiver");
 
-  // peer_swaps from PayTo coinsinfo when there is more than one swap step
-  auto payout_assets = [](const RouterPayTo &pt) {
+  // peer_swaps from PayTo coinsinfo when there is more than one swap step.
+  // Prefer a positive payout whose wallet differs from the step's input wallet
+  // so a partial-fill refund does not become the hop's output.
+  auto payout_assets = [](const RouterPayTo &pt, const Value &source_wallet) {
     std::vector<std::pair<td::RefInt256, Value>> a;
     if (!pt.amount0.is_null() && pt.jetton0.t == VType::Account) a.emplace_back(pt.amount0, pt.jetton0);
     if (!pt.amount1.is_null() && pt.jetton1.t == VType::Account) a.emplace_back(pt.amount1, pt.jetton1);
-    std::stable_sort(a.begin(), a.end(), [](const auto &x, const auto &y) {
-      td::RefInt256 xa = or_zero(x.first);
-      td::RefInt256 ya = or_zero(y.first);
-      return td::cmp(xa, ya) > 0;  // reverse
+    auto is_non_refund = [&](const std::pair<td::RefInt256, Value> &x) {
+      return td::sgn(or_zero(x.first)) > 0 && !same_account(x.second, source_wallet);
+    };
+    std::stable_sort(a.begin(), a.end(), [&](const auto &x, const auto &y) {
+      bool rx = is_non_refund(x), ry = is_non_refund(y);
+      if (rx != ry) return rx;
+      return td::cmp(or_zero(x.first), or_zero(y.first)) > 0;
     });
     return a;
   };
@@ -683,7 +693,7 @@ EvalResult tonco_swap_data(BuildEnv &env, const std::vector<Value> &args) {
   };
   std::vector<Value> peer_swap_data;
   if (swap_steps.size() > 1) {
-    auto a0 = payout_assets(swap_steps[0].pay);
+    auto a0 = payout_assets(swap_steps[0].pay, swap_steps[0].source_wallet);
     if (!a0.empty()) {
       auto out_addr = acc_str(a0[0].second).value_or("");
       auto it = jw_asset_map.find(out_addr);
@@ -694,7 +704,7 @@ EvalResult tonco_swap_data(BuildEnv &env, const std::vector<Value> &args) {
         for (std::size_t i = 1; i < swap_steps.size(); i++) {
           const RouterPayTo &np = swap_steps[i].pay;
           if (np.exit_code != 0 && np.exit_code != 200) continue;
-          auto an = payout_assets(np);
+          auto an = payout_assets(np, swap_steps[i].source_wallet);
           if (an.empty()) continue;
           auto na = acc_str(an[0].second).value_or("");
           auto nit = jw_asset_map.find(na);

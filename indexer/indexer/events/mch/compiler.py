@@ -364,15 +364,22 @@ def _lower_chain_with_children_attach(
 
 
 def _reject_ignored_chain_tail(host: LNode, span: Span, ctx: CompileCtx) -> None:
-    if host.kind not in {"or", "recursive"}:
-        return
-    ctx.bag.error(
-        "C009_MIXED_CHILD_PARENT_CHAIN_UNSUPPORTED",
-        "a choice or recursive rule cannot have a child, children set, or parent chain tail; "
-        "move the relation into each branch",
-        span,
-    )
-    raise CompileError(ctx.bag)
+    if host.kind in {"or", "recursive"}:
+        ctx.bag.error(
+            "C009_MIXED_CHILD_PARENT_CHAIN_UNSUPPORTED",
+            "a choice or recursive rule cannot have a child, children set, or parent chain tail; "
+            "move the relation into each branch",
+            span,
+        )
+        raise CompileError(ctx.bag)
+    if any(c.many for c in (host.children or ())):
+        ctx.bag.error(
+            "C009_MIXED_CHILD_PARENT_CHAIN_UNSUPPORTED",
+            "an edge after `many` in a grouped sequence or rule is unsupported; "
+            "place the tail inside `many` or use a relation block",
+            span,
+        )
+        raise CompileError(ctx.bag)
 
 
 def _check_redundant_exclusive_heads(p: ast_.Alternative, ctx: CompileCtx) -> None:
@@ -413,14 +420,9 @@ _CONCRETE_PEEK_HOST_KINDS = frozenset({"contract", "block_type", "pred", "any"})
 
 
 def _check_peek_subtree_closure(root: LNode, matcher_name: str, ctx: CompileCtx) -> None:
-    # Three-mode walk from the matcher root:
-    # - "host": along the consuming root parent chain; a concrete `peek` parent
-    #   here may host consuming siblings via `child` or `children` (merging
-    #   siblings under one shared unconsumed parent), while its own `parent`
-    #   switches to "peek_only".
-    # - "normal": any other consuming region; entering a `peek` here switches
-    #   its entire subtree to "peek_only".
-    # - "peek_only": every reachable node must itself be `peek` (C014).
+    # A `peek` parent on the root parent chain (mode "host") may host consuming
+    # siblings via `child`/`children` while its own parent enters "peek_only";
+    # any other `peek` switches its entire subtree to "peek_only" (C014).
     seen: set[tuple[int, str]] = set()
     stack: list[tuple[LNode, str, Span | None]] = [(root, "host", None)]
     while stack:

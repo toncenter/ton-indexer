@@ -258,6 +258,7 @@ std::vector<Block *> collect_merge_roots(const std::vector<Block *> &blocks) {
   if (roots.empty()) {
     return {};
   }
+  // Reject cycles in previous_block.
   std::unordered_set<const Block *> reached(roots.begin(), roots.end());
   for (Block *b : blocks) {
     if (reached.count(b) != 0) {
@@ -287,11 +288,6 @@ std::vector<Block *> collect_merge_roots(const std::vector<Block *> &blocks) {
     return a->direction() < b->direction();
   });
   return roots;
-}
-
-Block *ensure_earliest_common_block(const std::vector<Block *> &blocks) {
-  std::vector<Block *> roots = collect_merge_roots(blocks);
-  return roots.empty() ? nullptr : roots.front();
 }
 
 bool Block::merge_blocks(const std::vector<Block *> &blocks) {

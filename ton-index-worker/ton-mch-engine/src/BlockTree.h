@@ -154,7 +154,6 @@ struct Block {
                                      const std::vector<Block *> &roots) const;
 
   friend std::vector<Block *> collect_merge_roots(const std::vector<Block *> &blocks);
-  friend Block *ensure_earliest_common_block(const std::vector<Block *> &blocks);
 };
 
 // Owns every Block; blocks reference each other by raw pointer.
