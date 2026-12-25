@@ -2,11 +2,10 @@
 
 matcher getgems_nft_purchase {
     produces nft_purchase
-    shape    getgems_proxy_insert
 
     btype nft_transfer @nft where (.is_purchase) {
         -> { maybe btype ton_transfer @payout where (.destination == nft.data.real_prev_owner) }
-        <- maybe peek btype ton_transfer where (.comment in ["finish", "stop"]) -> { maybe peek btype ton_transfer @sib_payout where (.destination == nft.data.real_prev_owner) }
+        <- maybe peek btype ton_transfer where (.comment in ["finish", "stop"]) -> { maybe btype ton_transfer @sib_payout where (.destination == nft.data.real_prev_owner) }
     }
 
     # The sibling payout takes precedence when both payout forms match.

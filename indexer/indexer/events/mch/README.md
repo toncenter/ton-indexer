@@ -232,7 +232,7 @@ The opcode-set spelling is the readable one:
 | `op [A, B]` | a `call_contract` block whose opcode is any member |
 | `any` | any block |
 
-A `btype` head must name a leaf btype the engine builds itself (`call_contract`, `contract_deploy`, `empty`, `gasless_request`, `jetton_transfer`, `root`, `tick_tock`, `ton_transfer`) or a btype some matcher's `produces` names.
+A `btype` head must name a leaf btype the engine builds itself (`call_contract`, `contract_deploy`, `gasless_request`, `jetton_transfer`, `root`, `tick_tock`, `ton_transfer`) or a btype some matcher's `produces` names.
 Anything else is `R043_UNKNOWN_BTYPE`, checked across the whole compiled spec set.
 
 `@name` binds the matched block for the build phase.

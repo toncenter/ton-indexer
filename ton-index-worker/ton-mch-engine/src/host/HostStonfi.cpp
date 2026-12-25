@@ -740,12 +740,6 @@ std::pair<int, std::int64_t> stonfi_v2_fire_order(const Block *b) {
   }
   return {depth, b->min_lt};
 }
-Block *stonfi_v2_leg_head(Block *block, Block *proxied) {
-  for (Block *c : block->children_blocks) {
-    if (c->previous_block == proxied) return c;
-  }
-  return nullptr;
-}
 void stonfi_v2_data_merge(Block *final_b, Block *partial) {
   if (!final_b->data.fields) final_b->data = Value::make_dict({});
   auto &fields = *final_b->data.fields;
@@ -762,8 +756,7 @@ void stonfi_v2_data_merge(Block *final_b, Block *partial) {
 // One provide sends two legs from the same parent block to the same pool, and
 // only the leg that reaches the pool callback is final. Each pool is grouped
 // independently; ambiguous groups stay as separate rows.
-void post_process_stonfi_v2_liquidity(std::vector<Block *> &blocks, BlockArena &arena,
-                                      std::set<Block *> &removed) {
+void post_process_stonfi_v2_liquidity(std::vector<Block *> &blocks, std::set<Block *> &removed) {
   std::vector<std::vector<Block *>> groups;
   for (Block *b : blocks) {
     if (!is_stonfi_v2_leg(b) || b->previous_block == nullptr) continue;
@@ -788,17 +781,8 @@ void post_process_stonfi_v2_liquidity(std::vector<Block *> &blocks, BlockArena &
     // The leg that fired later absorbs the earlier one.
     if (stonfi_v2_fire_order(g[1]) < stonfi_v2_fire_order(g[0])) std::swap(g[0], g[1]);
     Block *a = g[0], *b = g[1];
-    Block *proxied = a->previous_block;
-    Block *in_transfer = stonfi_v2_leg_head(b, proxied);
-    Block *proxy = arena.make(mch::btype::kEmpty);
-    if (in_transfer != nullptr) {
-      proxied->insert_between({a, in_transfer}, proxy);
-    }
     b->children_blocks.push_back(a);
-    b->children_blocks.push_back(proxy);
     a->parent = b;
-    proxy->parent = b;
-    b->initiating_event_node = proxy->initiating_event_node;
     b->event_nodes.insert(b->event_nodes.end(), a->event_nodes.begin(), a->event_nodes.end());
     b->calculate_min_max_lt();
     stonfi_v2_data_merge(b, a);

@@ -10,13 +10,9 @@
 
 namespace mch {
 
-struct Block;       // BlockTree.h
-struct BlockArena;  // BlockTree.h
-struct BuildEnv;    // BuildRuntime.h
+struct Block;        // BlockTree.h
+struct BuildEnv;     // BuildRuntime.h
 struct ShaperMatch;  // HostRegistry.h
-
-// Getgems (HostNftSale.cpp): finish/stop sibling-payout shaper.
-void getgems_proxy_insert(Block *produced, const ShaperMatch &m);
 
 // NFT (HostNft.cpp): metadata projection, telegram soft-parse+payouts, parent-absorb.
 EvalResult nft_transfer_data(BuildEnv &env, const std::vector<Value> &args);
@@ -65,6 +61,5 @@ EvalResult tonstakers_pool_addr(BuildEnv &env, const std::vector<Value> &args);
 // pairing, then STON.fi V2 pairing. `removed` collects the folded-in blocks.
 void post_process_dedust_liquidity(std::vector<Block *> &blocks, std::set<Block *> &removed);
 void post_process_dedust_v2_liquidity(std::vector<Block *> &blocks, std::set<Block *> &removed);
-void post_process_stonfi_v2_liquidity(std::vector<Block *> &blocks, BlockArena &arena,
-                                      std::set<Block *> &removed);
+void post_process_stonfi_v2_liquidity(std::vector<Block *> &blocks, std::set<Block *> &removed);
 }  // namespace mch

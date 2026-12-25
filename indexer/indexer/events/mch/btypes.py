@@ -5,6 +5,6 @@
 from __future__ import annotations
 
 LEAF_BTYPES: frozenset[str] = frozenset({
-    "call_contract", "contract_deploy", "empty", "gasless_request",
+    "call_contract", "contract_deploy", "gasless_request",
     "jetton_transfer", "root", "tick_tock", "ton_transfer",
 })
