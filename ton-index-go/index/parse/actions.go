@@ -435,8 +435,9 @@ func ParseRawAction(raw *models.RawAction) (*models.Action, error) {
 		for _, peer := range raw.JettonSwapPeerSwaps {
 			details.PeerSwaps = append(details.PeerSwaps, models.ActionDetailsJettonSwapPeerSwap(peer))
 		}
-		// MinOutAmount common field in swaps but for now supported only in tonco and dedust_v2 swaps
-		if details.Dex != nil && (*details.Dex == "tonco" || *details.Dex == "dedust_v2") {
+		// Tonco and DeDust v2 swaps always carry min_out_amount. Other swaps omit it when it is unknown,
+		// which keeps the response of rows classified before it was supported.
+		if raw.JettonSwapMinOutAmount != nil || (details.Dex != nil && (*details.Dex == "tonco" || *details.Dex == "dedust_v2")) {
 			act.Details = &models.ActionDetailsToncoJettonSwap{
 				Dex:                 details.Dex,
 				Sender:              details.Sender,
