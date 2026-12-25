@@ -247,6 +247,7 @@ create table jetton_transfers_default partition of jetton_transfers default;
 create table traces
 (
     trace_id             tonhash not null,
+    root_account         tonaddr not null,
     external_hash        tonhash,
     external_hash_norm   tonhash,
     mc_seqno_start       integer not null,
@@ -310,6 +311,7 @@ create table action_accounts
     trace_id           tonhash not null,
     account            tonaddr not null,
     type               varchar not null,
+    is_trace_initiator boolean not null,
     primary key (account, trace_end_lt, trace_id, action_end_lt, action_id, trace_mc_seqno_end)
 ) partition by range (trace_mc_seqno_end);
 create table action_accounts_default partition of action_accounts default;

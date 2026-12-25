@@ -53,6 +53,7 @@ class FlakyInsert final : public InsertManagerInterface {
     } else {
       CHECK(block->traces_.size() == 1);
       CHECK(block->traces_.front().trace_id == mc.transactions.front().hash);
+      CHECK(block->traces_.front().root_account == mc.transactions.front().account);
     }
     CHECK(block->jetton_wallet_states_ && block->nft_item_states_ && block->account_deltas_ && block->deployments_);
     queued.set_value(QueueState{});
@@ -241,7 +242,18 @@ static void test_interface_scope(std::optional<std::set<td::Bits256>> selection,
   CHECK(finished);
 }
 
+void test_trace_snapshot() {
+  schema::Transaction tx{};
+  tx.hash = td::sha256_bits256("root");
+  tx.account = block::StdAddress(-1, td::Bits256::ones());
+  msgpack::sbuffer snapshot;
+  msgpack::pack(snapshot, TraceImpl(1, tx));
+  auto restored = msgpack::unpack(snapshot.data(), snapshot.size()).get().as<TraceImpl>().to_schema();
+  CHECK(restored.trace_id == tx.hash && restored.root_account == tx.account);
+}
+
 int main() {
+  test_trace_snapshot();
   auto dir = td::mkdtemp(td::get_temporary_dir(), "index-stage-retry").move_as_ok();
   Results results;
   td::actor::Scheduler scheduler({td::actor::Scheduler::NodeInfo{2}});

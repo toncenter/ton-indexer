@@ -358,6 +358,7 @@ struct TraceEdge {
 
 struct Trace {
   td::Bits256 trace_id;
+  block::StdAddress root_account;
   std::optional<td::Bits256> external_hash;
   std::optional<td::Bits256> external_hash_norm;
   std::int32_t mc_seqno_start;

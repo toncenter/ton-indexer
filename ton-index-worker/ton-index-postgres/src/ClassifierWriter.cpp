@@ -1,5 +1,6 @@
 #include "ClassifierWriter.h"
 
+#include "convert-utils.h"
 #include "td/utils/base64.h"
 #include "ClassifierFailure.h"
 
@@ -151,14 +152,14 @@ Task<td::Unit> insert_capped(const Tx& tx, const TraceRows& row) {
         RETURNING action_id, trace_id, accounts, trace_end_lt, trace_end_utime, trace_mc_seqno_end, type
       )
       INSERT INTO action_accounts (action_id, trace_id, account, trace_end_lt, action_end_lt,
-          trace_end_utime, trace_mc_seqno_end, action_end_utime, type)
-      SELECT action_id, trace_id, unnest(accounts), trace_end_lt, trace_end_lt,
-             trace_end_utime, trace_mc_seqno_end, trace_end_utime, type
-      FROM inserted
+          trace_end_utime, trace_mc_seqno_end, action_end_utime, type, is_trace_initiator)
+      SELECT action_id, trace_id, account, trace_end_lt, trace_end_lt,
+             trace_end_utime, trace_mc_seqno_end, trace_end_utime, type, account = $11::tonaddr
+      FROM inserted CROSS JOIN unnest(accounts) AS u(account)
     )SQL",
       {row.id, std::to_string(t.start_lt), std::to_string(t.end_lt), std::to_string(t.start_utime),
        std::to_string(t.end_utime), bounds[2], hash(t.external_hash), hash(t.external_hash_norm),
-       PQgetvalue(visible.get(), 0, 1), bounds[1]});
+       PQgetvalue(visible.get(), 0, 1), bounds[1], convert::to_raw_address(t.root_account)});
   co_return td::Unit{};
 }
 

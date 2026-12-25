@@ -54,6 +54,11 @@ def exercise(binary, env, psql):
     assert sql("SELECT count(*) FROM _classifier_failed_traces") == "2"
     assert sql("SELECT array_agg(type ORDER BY end_lt) FROM actions") == "{unknown,valid,unknown,unknown,unknown}"
     assert sql("SELECT count(*) FROM action_accounts WHERE trace_end_utime=4294967295") == "6"
+    assert sql("""SELECT count(*), count(*) FILTER (WHERE aa.is_trace_initiator),
+                         bool_and(aa.is_trace_initiator = (aa.account = t.root_account))
+                  FROM action_accounts aa JOIN traces t ON t.trace_id=aa.trace_id
+                      AND t.mc_seqno_end=aa.trace_mc_seqno_end""") == "6|5|t"
+    assert sql("SELECT account FROM action_accounts WHERE action_end_lt=91 AND is_trace_initiator") == "-1:" + "A"*64
     assert sql("SELECT count(*) FROM actions a JOIN action_accounts aa USING(trace_id,action_id,trace_mc_seqno_end) "
                "WHERE aa.account=ANY(a.accounts) AND aa.type=a.type") == "6"
     assert sql("""SELECT amount,value,opcode,source,destination,asset,asset2 IS NULL,encode(payload,'hex'),

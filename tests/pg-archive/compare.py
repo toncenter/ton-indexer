@@ -86,11 +86,13 @@ def check_action_accounts():
     # Include multiplicity and verify the full key and both sorting axes.
     assert query(COLD, """
         WITH expected AS (
-            SELECT trace_id, action_id, trace_mc_seqno_end, unnest(accounts) AS account, type,
-                   trace_end_lt, end_lt, trace_end_utime, end_utime FROM actions
+            SELECT a.trace_id, action_id, trace_mc_seqno_end, account, type,
+                   trace_end_lt, a.end_lt, trace_end_utime, a.end_utime, account = t.root_account
+            FROM actions a LEFT JOIN traces t ON t.trace_id=a.trace_id AND t.mc_seqno_end=a.trace_mc_seqno_end
+            CROSS JOIN unnest(a.accounts) AS u(account)
         ), actual AS (
             SELECT trace_id, action_id, trace_mc_seqno_end, account, type,
-                   trace_end_lt, action_end_lt, trace_end_utime, action_end_utime FROM action_accounts
+                   trace_end_lt, action_end_lt, trace_end_utime, action_end_utime, is_trace_initiator FROM action_accounts
         )
         (TABLE expected EXCEPT ALL TABLE actual) UNION ALL (TABLE actual EXCEPT ALL TABLE expected)
         LIMIT 1""") == []
@@ -105,7 +107,11 @@ def compare_classification():
     for table in ("actions", "action_accounts"):
         left, right = read(REFERENCE, table), read(COLD, table)
         for row in right:
-            row.pop("accounts" if table == "actions" else "type")
+            if table == "actions":
+                row.pop("accounts")
+            else:
+                row.pop("type")
+                row.pop("is_trace_initiator")
         if table == "actions":
             for action in right:
                 restore_currencies(action, "value_extra_currencies")
@@ -159,6 +165,13 @@ def main():
                 restore_transaction(tx)
             check_states(right)
         elif table == "traces":
+            assert query(COLD, """
+                SELECT t.trace_id FROM traces t WHERE NOT EXISTS (
+                    SELECT FROM transactions tx WHERE tx.hash=t.trace_id AND tx.account=t.root_account
+                        AND tx.mc_block_seqno=t.mc_seqno_start
+                ) LIMIT 1""") == []
+            for t in right:
+                t.pop("root_account")
             left = [t for t in left if t.pop("state") == "complete"]
             for t in left:
                 t["tx_count"], t["msg_count"] = t.pop("nodes_"), t.pop("edges_")

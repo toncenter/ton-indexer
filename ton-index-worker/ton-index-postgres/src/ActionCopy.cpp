@@ -104,6 +104,10 @@ std::string currencies(const Action& action) {
 ActionRows encode_actions(const schema::Trace& trace, std::span<const Action> actions, ActionOids oids) {
   using Rows = CopyBinaryRows;
   ActionRows rows;
+  std::string root;
+  root.reserve(36);
+  append_word(root, trace.root_account.workchain);
+  root.append(trace.root_account.addr.as_slice().data(), 32);
   std::set<std::string> ids;
   for (const auto& a : actions) {
     const auto id = hash_bytes(a.action_id);
@@ -133,7 +137,8 @@ ActionRows encode_actions(const schema::Trace& trace, std::span<const Action> ac
         Rows::Array{1043, a.ancestor_type}, // VARCHAROID
         extra.empty() ? std::nullopt : std::make_optional(Rows::Jsonb{extra}), action_payload_bytes(a));
     for (const auto& account : accounts) {
-      Rows::write_to(rows.accounts, trace.end_lt, a.end_lt, time, a.end_utime, seqno, id, trace.trace_id, account, a.type);
+      Rows::write_to(rows.accounts, trace.end_lt, a.end_lt, time, a.end_utime, seqno, id, trace.trace_id,
+                     account, a.type, account == root);
     }
     ++rows.action_count;
     rows.account_count += accounts.size();
@@ -180,7 +185,8 @@ std::vector<ActionCopy> ActionBatch::take(bool staging) {
       "mc_seqno_end,trace_mc_seqno_end,parent_action_id,ancestor_type,value_extra_currencies,payload",
       actions_, action_count_);
   append("action_accounts",
-      "trace_end_lt,action_end_lt,trace_end_utime,action_end_utime,trace_mc_seqno_end,action_id,trace_id,account,type",
+      "trace_end_lt,action_end_lt,trace_end_utime,action_end_utime,trace_mc_seqno_end,action_id,trace_id,"
+      "account,type,is_trace_initiator",
       accounts_, account_count_);
   return batch;
 }

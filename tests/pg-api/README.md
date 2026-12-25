@@ -112,8 +112,12 @@ The trace starting in block 101 finishes in 103. Its actions and account
 links become visible together at the trace's end height, even when an action
 ended earlier. The test covers a block with no actions, a trace above the
 transaction limit, message counts including external logs, and an invalid
-action payload. It checks both directions of cursor pagination when cold
-is ahead of hot.
+action payload. It checks LT and time cursors in both directions, including
+pages crossing the hot/cold split. Action filters cover repeated IDs across
+traces, matching both sides of a message, initiators, account membership,
+version and type precedence, and suppression by ancestor type.
+After hot drops the root transaction, both values of `initiated_by_account`
+are checked on hot alone and with cold, including ID and hash searches.
 
 If hot has lost the beginning of a trace to rotation, the API retries the
 whole page in the archive when it needs the missing transactions. With only

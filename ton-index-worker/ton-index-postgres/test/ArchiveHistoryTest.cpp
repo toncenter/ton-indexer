@@ -130,6 +130,7 @@ InsertTaskStruct fixture(std::uint32_t seqno) {
   auto trace = [&](int id, mch::TraceOutcome outcome) -> mch::TraceClassificationResult& {
     auto& t = parsed.classification_->traces.emplace_back();
     t.trace.trace_id = hash(id);
+    t.trace.root_account = block::StdAddress::parse(id == 91 ? "-1:" + std::string(64, 'A') : wallet).move_as_ok();
     t.trace.mc_seqno_start = t.trace.mc_seqno_end = seqno;
     t.trace.start_utime = t.trace.end_utime = UINT32_MAX;
     t.trace.start_lt = t.trace.end_lt = id;

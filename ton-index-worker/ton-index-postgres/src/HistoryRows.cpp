@@ -92,6 +92,7 @@ struct PreparedNftTransferRow {
 
 struct PreparedTraceRow {
   td::Bits256 trace_id;
+  block::StdAddress root_account;
   std::optional<td::Bits256> external_hash;
   std::optional<td::Bits256> external_hash_norm;
   std::int32_t mc_seqno_start;
@@ -103,7 +104,7 @@ struct PreparedTraceRow {
   std::int64_t edges;
   std::int64_t nodes;
 
-  PREPARED_ROW_AS_TUPLE(trace_id, external_hash, external_hash_norm, mc_seqno_start, mc_seqno_end, start_lt,
+  PREPARED_ROW_AS_TUPLE(trace_id, root_account, external_hash, external_hash_norm, mc_seqno_start, mc_seqno_end, start_lt,
                         start_utime, end_lt, end_utime, edges, nodes);
 };
 
@@ -212,6 +213,7 @@ std::shared_ptr<HistoryEvents> prepare_history_events(const std::vector<InsertTa
     const auto& trace = *trace_ptr;
     prepared_batch.traces.push_back(PreparedTraceRow{
       .trace_id = trace.trace_id,
+      .root_account = trace.root_account,
       .external_hash = trace.external_hash,
       .external_hash_norm = (trace.external_hash_norm.has_value() && trace.external_hash_norm != trace.external_hash)
         ? trace.external_hash_norm
@@ -1227,7 +1229,7 @@ void insert_nft_transfers(PostgresTableTarget txn, const HistoryEvents& events, 
 }
 
 void insert_traces(PostgresTableTarget txn, const HistoryEvents& events, bool with_copy) {
-  std::initializer_list<std::string_view> columns = { "trace_id", "external_hash", "external_hash_norm", "mc_seqno_start", "mc_seqno_end",
+  std::initializer_list<std::string_view> columns = { "trace_id", "root_account", "external_hash", "external_hash_norm", "mc_seqno_start", "mc_seqno_end",
     "start_lt", "start_utime", "end_lt", "end_utime", "msg_count", "tx_count" };
 
   PopulateTableStream stream(txn, "traces", columns, 1000, with_copy);

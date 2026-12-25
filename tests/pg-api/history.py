@@ -238,9 +238,9 @@ def block(db, height, hot):
     staking_events(db, height)
     if height == 101:
         return  # The trace starting in 101 completes in 103.
-    db.execute("""INSERT INTO traces(trace_id,mc_seqno_start,mc_seqno_end,start_lt,start_utime,
-        end_lt,end_utime,tx_count,msg_count) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-        (trace, start, height, start, 2**31 + start, height, ts,
+    db.execute("""INSERT INTO traces(trace_id,root_account,mc_seqno_start,mc_seqno_end,start_lt,start_utime,
+        end_lt,end_utime,tx_count,msg_count) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        (trace, ACCOUNT, start, height, start, 2**31 + start, height, ts,
          2 if height == 103 else 1, 3 if height in (103, 104) else 1))
     if height == 104:
         return  # Classified block without actions.
@@ -254,7 +254,8 @@ def block(db, height, hot):
                     ARRAY[%s::tonaddr])""",
             (trace, key(n), start, end, 2**31 + start, 2**31 + end, height, ts, end, height, hashes, ACCOUNT, ACCOUNT))
         db.execute("""INSERT INTO action_accounts(action_id,trace_id,account,trace_end_lt,action_end_lt,
-            trace_end_utime,trace_mc_seqno_end,action_end_utime,type) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'ton_transfer')""",
+            trace_end_utime,trace_mc_seqno_end,action_end_utime,type,is_trace_initiator)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'ton_transfer',true)""",
             (key(n), trace, ACCOUNT, height, end, ts, height, 2**31 + end))
 
 
@@ -287,6 +288,8 @@ def check_gap(get):
             assert row["trace_id"] == key(100)
         assert get(endpoint, limit=1, offset=1)[endpoint] == []
     assert get("actions", action_id=key(901), include_accounts=True, include_transactions=True)["actions"] == []
+    for filters in (dict(action_id=key(901)), dict(trace_id=key(101)), dict(tx_hash=key(101))):
+        assert not get("actions", account=ACCOUNT, include_accounts=True, **filters)["actions"]
     assert get("actions", mc_seqno=101)["actions"] == []
     assert get("events", trace_id=key(101))["events"] == []
     assert not get("transactions", hash=key(103))["transactions"]
@@ -427,11 +430,90 @@ def check_traces_and_actions(get):
             check_comment(action["transactions_full"][-1]["in_msg"])
     assert [a["action_id"] for a in get("actions", tx_hash=key(101))["actions"]] == [key(901)]
     assert [a["action_id"] for a in get("actions", start_utime=2**31 + 103)["actions"]] == [key(902), key(901)]
-    first = get("actions", limit=2, account=ACCOUNT)
-    second = get("actions", limit=2, account=ACCOUNT, cursor=first["next_cursor"])
-    assert [a["action_id"] for a in first["actions"] + second["actions"]] == [key(n) for n in (902, 901, 202, 200)]
-    assert second["actions"] == get("actions", limit=2, account=ACCOUNT, offset=2)["actions"]
     assert get("actions", account=ACCOUNT, initiated_by_account=False)["actions"] == []
+    initiated = get("actions", account=ACCOUNT, initiated_by_account=True, trace_id=key(101))
+    assert [a["action_id"] for a in initiated["actions"]] == [key(902), key(901)]
+    get("actions", initiated_by_account=True, status=422)
+    assert not get("actions", account=POOL, action_id=key(901))["actions"]
+    assert not get("actions", account=ACCOUNT, action_id=key(901), mc_seqno=101)["actions"]
+    # Both transactions and both sides of the message match action 901.
+    for filters in (dict(tx_hash=[key(101), key(103)]), dict(msg_hash=key(900)),
+                    dict(tx_hash=[key(101), key(103)], msg_hash=key(900)), dict(trace_id=key(101)),
+                    dict(action_id=[key(901), key(902), key(901)])):
+        page = get("actions", account=ACCOUNT, action_type="ton_transfer",
+                   start_lt=103, end_lt=103, include_accounts=True, **filters)
+        assert [a["action_id"] for a in page["actions"]] == [key(902), key(901)]
+        assert all(a["accounts"] == [ACCOUNT] for a in page["actions"])
+
+    for sort, ids in (("asc", [200, 202, 901, 902]), ("desc", [902, 901, 202, 200])):
+        for bounds in (dict(start_lt=100, end_lt=103), dict(start_utime=2**31 + 100, end_utime=2**31 + 103)):
+            params = dict(account=ACCOUNT, limit=1, sort=sort, include_accounts=True, **bounds)
+            cursor = None
+            for i, n in enumerate(ids):
+                page = get("actions", cursor=cursor, **params)
+                assert page == get("actions", offset=i, **params)
+                action, = page["actions"]
+                assert action["action_id"] == key(n) and action["accounts"] == [ACCOUNT]
+                cursor = page["next_cursor"]
+            assert not get("actions", cursor=cursor, **params)["actions"]
+
+
+def check_action_filters(db, get):
+    params = dict(account=ACCOUNT, trace_id=key(101), limit=1)
+
+    def first_id(**filters):
+        action, = get("actions", **params, **filters)["actions"]
+        return action["action_id"]
+
+    # An explicit type overrides version support only for the action, not its ancestors.
+    for table in ("actions", "action_accounts"):
+        db.execute(f"UPDATE {table} SET type='unknown' WHERE action_id=%s", (key(902),))
+    assert first_id(supported_action_types="v1") == key(901)
+    assert first_id(supported_action_types="v1", action_type="unknown") == key(902)
+    assert first_id(exclude_action_type="unknown") == key(901)
+    assert not get("actions", action_type="unknown", exclude_action_type="unknown", **params)["actions"]
+    assert not get("actions", action_type="nft_transfer", **params)["actions"]
+    db.execute("UPDATE actions SET ancestor_type='{gasless_request}' WHERE action_id=%s", (key(902),))
+    assert first_id(action_type="unknown", supported_action_types="v2") == key(902)
+    assert not get("actions", action_type="unknown", supported_action_types="latest", **params)["actions"]
+    for version, ids in (("v1", [901]), ("v2", [901, 902]), ("latest", [901])):
+        trace, = get("traces", trace_id=key(101), include_actions=True, supported_action_types=version)["traces"]
+        assert [a["action_id"] for a in trace["actions"]] == [key(n) for n in ids]
+    db.execute("UPDATE actions SET type='ton_transfer', ancestor_type='{}' WHERE action_id=%s", (key(902),))
+    db.execute("UPDATE action_accounts SET type='ton_transfer' WHERE action_id=%s", (key(902),))
+
+    # An action ID can occur in different traces with different participants.
+    db.execute("UPDATE actions SET action_id=%s, accounts=ARRAY[%s::tonaddr] WHERE action_id=%s",
+               (key(200), POOL, key(202)))
+    db.execute("UPDATE action_accounts SET action_id=%s, account=%s, is_trace_initiator=false WHERE action_id=%s",
+               (key(200), POOL, key(202)))
+    params = dict(action_id=key(200), include_accounts=True)
+    newer, older = get("actions", **params)["actions"]
+    assert (newer["trace_id"], newer["accounts"]) == (key(102), [POOL])
+    assert (older["trace_id"], older["accounts"]) == (key(100), [ACCOUNT])
+    assert get("actions", account=ACCOUNT, **params)["actions"] == [older]
+    assert get("actions", account=POOL, initiated_by_account=False, **params)["actions"] == [newer]
+    assert not get("actions", account=POOL, initiated_by_account=True, **params)["actions"]
+    db.execute("UPDATE actions SET action_id=%s, accounts=ARRAY[%s::tonaddr] WHERE trace_id=%s",
+               (key(202), ACCOUNT, key(102)))
+    db.execute("UPDATE action_accounts SET action_id=%s, account=%s, is_trace_initiator=true WHERE trace_id=%s",
+               (key(202), ACCOUNT, key(102)))
+
+
+def check_rotated_initiator(get):
+    # Hot retained both actions in 103 but dropped their root transaction in 101.
+    both = [key(902), key(901)]
+    for filters, expected in (
+        (dict(trace_id=key(101)), both),
+        (dict(mc_seqno=103), both),
+        (dict(start_lt=103, end_lt=103), both),
+        (dict(start_lt=103, action_id=key(902)), [key(902)]),
+        (dict(start_lt=103, tx_hash=key(103)), both),
+        (dict(start_lt=103, msg_hash=key(900)), both),
+    ):
+        page = get("actions", account=ACCOUNT, initiated_by_account=True, **filters)
+        assert [a["action_id"] for a in page["actions"]] == expected, filters
+        assert not get("actions", account=ACCOUNT, initiated_by_account=False, **filters)["actions"], filters
 
 
 def exercise(role, db, dsn, state):
@@ -479,6 +561,7 @@ def exercise(role, db, dsn, state):
         check_complete(get)
         if role == "standalone":
             check_validator_snapshots(db, get)
+            check_action_filters(db, get)
             db.execute("UPDATE actions SET end_lt=101 WHERE action_id=%s", (key(902),))
             trace, = get("traces", trace_id=key(101), include_actions=True)["traces"]
             assert [a["action_id"] for a in trace["actions"]] == [key(902), key(901)]
@@ -494,9 +577,11 @@ def exercise(role, db, dsn, state):
             assert good["action_id"] == key(902) and trace["actions"] == [good]
             params = dict(limit=2, include_accounts=True, include_transactions=True)
             first = get("actions", **params)
+            assert first == get("actions", account=ACCOUNT, **params)
             assert [a["action_id"] for a in first["actions"]] == [key(902)]
             # The last SQL row is unreadable. It still sets the cursor position.
             following = get("actions", cursor=first["next_cursor"], **params)
+            assert following == get("actions", account=ACCOUNT, cursor=first["next_cursor"], **params)
             assert [a["action_id"] for a in following["actions"]] == [key(202), key(200)]
             ascending = get("actions", trace_id=key(101), sort="asc", **params)
             action, = ascending["actions"]
@@ -527,6 +612,7 @@ def exercise(role, db, dsn, state):
                 assert get(endpoint, trace_id=key(100))[endpoint] == []
             trace, = get("traces", trace_id=key(101))["traces"]
             assert trace["is_incomplete"] and trace["transactions_order"] == [key(103)]
+            check_rotated_initiator(get)
             check_comment(trace["transactions"][key(103)]["in_msg"])
             action, = get("actions", action_id=key(902), include_accounts=True, include_transactions=True)["actions"]
             assert action["accounts"] == [ACCOUNT]
@@ -569,12 +655,15 @@ def main():
                 assert row["trace_id"] == key(100)
             assert get("traces", trace_id=key(101))["traces"] == []
             assert get("actions", action_id=key(901), include_transactions=True)["actions"] == []
-            mixed = get("actions", action_id=[key(902), key(200)], include_accounts=True, include_transactions=True)
+            params = dict(action_id=[key(902), key(200)], include_accounts=True, include_transactions=True)
+            mixed = get("actions", **params)
+            assert mixed == get("actions", account=ACCOUNT, **params)
             assert [a["action_id"] for a in mixed["actions"]] == [key(902), key(200)]
             for a in mixed["actions"]:
                 assert a["accounts"] == [ACCOUNT] and len(a["transactions_full"]) == 1
             track(cold, 104)
             check_staking(get, [104, 103, 102, 101, 100], limit=5)
+            check_rotated_initiator(get)
             check_complete(get)
             # Cold can also be ahead. An explicit block stays on its assigned
             # source, while mixed ID pages retain the order of the SQL cursor.

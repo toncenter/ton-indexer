@@ -242,6 +242,7 @@ class Block(Base):
 class Trace(Base):
     __tablename__ = 'traces'
     trace_id = Column(TonHash, primary_key=True)
+    root_account: str = Column(TonAddr, nullable=False)
     external_hash: str = Column(TonHash)
     external_hash_norm: str = Column(TonHash)
     mc_seqno_start: int = Column(Integer)
@@ -288,6 +289,7 @@ class ActionAccount(Base):
     trace_mc_seqno_end: int = Column(Integer, primary_key=True)
     action_end_utime: int = Column(BigInteger)
     type: str = Column(String, nullable=False)
+    is_trace_initiator: bool = Column(Boolean, nullable=False)
 
 class Action(Base):
     __tablename__ = 'actions'

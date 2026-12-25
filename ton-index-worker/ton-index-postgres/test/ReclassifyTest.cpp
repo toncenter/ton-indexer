@@ -20,6 +20,7 @@ RunReport replay(std::span<const Target> targets) {
     for (auto &row : t.inventory) {
       schema::Trace trace{};
       trace.trace_id = row.trace_id;
+      trace.root_account = block::StdAddress::parse("0:" + std::string(64, 'B')).move_as_ok();
       trace.mc_seqno_start = row.mc_seqno_start;
       trace.mc_seqno_end = row.mc_seqno_end;
       trace.nodes_ = row.nodes;

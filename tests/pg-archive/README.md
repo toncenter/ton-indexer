@@ -138,7 +138,10 @@ The canonical empty cell is the sole expected omission from message contents.
 The MCH test compares the 30 shared action columns with v1.3, including
 binary payloads and unknowns. It also checks that `actions.accounts` is sorted
 and unique, then compares the expanded arrays with `action_accounts` in both
-directions using the full action key, type, LT and timestamps.
+directions using the full action key, type, LT, timestamps and initiator flag.
+The full archive checks each trace's root account against the transaction
+whose hash is the trace ID. The hot repair case has no transactions and
+checks the flag against the root account stored with the trace.
 It replays an explicit range and an individual
 trace, rejects a replacement to verify rollback and deferral, forces capped
 unknowns, and checks the monitoring queries. The mixed test runs two workers,

@@ -2,9 +2,7 @@ package crud
 
 import (
 	"errors"
-	"fmt"
 	"log"
-	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
@@ -20,34 +18,36 @@ const actionColumns = `A.trace_id, A.action_id, A.start_lt, A.end_lt, A.start_ut
 		A.ancestor_type, ARRAY[]::text[]`
 
 func queryActionsAccountsImpl(actions []models.Action, idxs []int, conn *pgxpool.Conn, settings models.RequestSettings) error {
-	args := make([]any, 0, len(idxs)*3)
-	placeholders := make([]string, len(idxs))
-	byKey := make(map[actionKey]*models.Action, len(idxs))
+	traceIDs := make([]models.HashType, len(idxs))
+	actionIDs := make([]models.HashType, len(idxs))
+	heights := make([]int32, len(idxs))
 	for j, i := range idxs {
 		a := &actions[i]
-		byKey[actionKey{*a.TraceId, a.ActionId, a.TraceMcSeqnoEnd}] = a
-		n := len(args) + 1
-		placeholders[j] = fmt.Sprintf("($%d,$%d,$%d)", n, n+1, n+2)
-		args = append(args, a.TraceId, a.ActionId, a.TraceMcSeqnoEnd)
+		traceIDs[j], actionIDs[j], heights[j] = *a.TraceId, a.ActionId, a.TraceMcSeqnoEnd
 	}
-	query := `SELECT trace_id, action_id, trace_mc_seqno_end, account
-		FROM action_accounts WHERE trace_mc_seqno_end <= ` + rowdata.FinalizedMC +
-		` AND (trace_id, action_id, trace_mc_seqno_end) IN (` + strings.Join(placeholders, ",") + ")"
+
+	// Keep each lookup tied to one partition and one action, even on large sparse pages.
+	const query = `SELECT p.ord, ARRAY(
+			SELECT aa.account FROM action_accounts aa
+			WHERE aa.trace_id = p.trace_id AND aa.action_id = p.action_id
+				AND aa.trace_mc_seqno_end = p.height)
+		FROM unnest($1::tonhash[], $2::tonhash[], $3::integer[])
+			WITH ORDINALITY AS p(trace_id, action_id, height, ord)
+		WHERE p.height <= ` + rowdata.FinalizedMC
 	ctx, cancel := requestContext(settings)
 	defer cancel()
-	rows, err := conn.Query(ctx, query, args...)
+	rows, err := conn.Query(ctx, query, traceIDs, actionIDs, heights)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var key actionKey
-		var account models.AccountAddress
-		if err := rows.Scan(&key.traceId, &key.actionId, &key.seqnoEnd, &account); err != nil {
+		var ord int
+		var accounts []models.AccountAddress
+		if err := rows.Scan(&ord, &accounts); err != nil {
 			return err
 		}
-		a := byKey[key]
-		a.Accounts = append(a.Accounts, account)
+		actions[idxs[ord-1]].Accounts = accounts
 	}
 	return rows.Err()
 }

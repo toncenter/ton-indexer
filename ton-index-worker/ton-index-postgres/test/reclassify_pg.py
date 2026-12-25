@@ -74,8 +74,8 @@ def seed(db, k, ids):
                 VALUES(-1,0,{k},{k},-239,'{a}','{a}',{len(ids)},1,1,2)""")
     for tid in ids:
         sql(db, f"""
-            INSERT INTO traces(trace_id,mc_seqno_start,mc_seqno_end,tx_count,msg_count,start_lt,end_lt,start_utime,end_utime)
-                VALUES('{tid}',{k-5},{k},2,1,1,2,1,2);
+            INSERT INTO traces(trace_id,root_account,mc_seqno_start,mc_seqno_end,tx_count,msg_count,start_lt,end_lt,start_utime,end_utime)
+                VALUES('{tid}','0:{'B'*64}',{k-5},{k},2,1,1,2,1,2);
             INSERT INTO transactions(account,hash,lt,mc_block_seqno,trace_id,account_state_hash_before,account_state_hash_after,
                                      block_workchain,block_shard,block_seqno,now,orig_status,end_status,total_fees,descr)
                 VALUES('0:{'B'*64}','{tid}',{k},{k},'{tid}','{a}','{a}',-1,0,{k},1,'active','active',0,'ord');
@@ -84,8 +84,8 @@ def seed(db, k, ids):
                 VALUES('{tid}','{tid}','old',{k},decode('0180','hex'),1,2,1,2,2,2,
                        ARRAY['{tid}'::tonhash],ARRAY['0:{'B'*64}'::tonaddr]);
             INSERT INTO action_accounts(action_id,trace_id,account,trace_end_lt,action_end_lt,trace_mc_seqno_end,
-                                        trace_end_utime,action_end_utime,type)
-                VALUES('{tid}','{tid}','0:{'B'*64}',2,2,{k},2,2,'old');
+                                        trace_end_utime,action_end_utime,type,is_trace_initiator)
+                VALUES('{tid}','{tid}','0:{'B'*64}',2,2,{k},2,2,'old',true);
         """)
 
 
@@ -155,11 +155,12 @@ def standalone(root, db):
     assert drain(db)["unchanged_traces"] == 2 and versions(db, a) == before
 
     # An isolated change to either representation must trigger a repair.
-    for mutation in ("UPDATE actions SET accounts='{}'", "UPDATE action_accounts SET type='old'"):
+    for mutation in ("UPDATE actions SET accounts='{}'", "UPDATE action_accounts SET type='old'",
+                     "UPDATE action_accounts SET is_trace_initiator=true"):
         sql(db, f"{mutation} WHERE trace_id='{a}'")
         enqueue(db, "--mch-enqueue-blocks", path)
         assert drain(db)["changed_traces"] == 1
-        assert sql(db, f"""SELECT a.accounts = ARRAY[aa.account] AND a.type = aa.type
+        assert sql(db, f"""SELECT a.accounts = ARRAY[aa.account] AND a.type = aa.type AND NOT aa.is_trace_initiator
                            FROM actions a JOIN action_accounts aa USING(trace_id,action_id,trace_mc_seqno_end)
                            WHERE trace_id='{a}'""") == "t"
 
