@@ -56,6 +56,7 @@ check_actions
 # Exercise the capped unknown path, then restore all original rows and links.
 enqueue "$A" "$B"
 worker capped tasks - --mch-trace-cap 1
+PYTHONPATH="$dir" python3 -c 'import compare; compare.check_action_accounts()'
 [[ $(sql -c "SELECT count(*) FROM _classifier_tasks") == 0 ]]
 [[ $(sql -c "SELECT count(*) FROM traces WHERE tx_count>1") -gt 0 ]]
 [[ $(sql -c "SELECT count(*) FROM traces t WHERE tx_count>1 AND NOT EXISTS

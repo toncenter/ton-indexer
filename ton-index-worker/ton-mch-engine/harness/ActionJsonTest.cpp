@@ -31,8 +31,8 @@ td::JsonValue parse(std::string &json, const std::string &where) {
 }
 
 void check_action(const Action &action, const ActionRowContext &ctx) {
-  auto rows_json = action_rows_json({action}, ctx);
-  auto rows = parse(rows_json, action.action_id);
+  auto json = action_rows_json({&action, 1}, ctx);
+  auto rows = parse(json.actions, action.action_id);
   require(rows.type() == JsonType::Array && rows.get_array().size() == 1,
           action.action_id, "expected one actions row");
   const auto &row = rows.get_array().front();
@@ -54,14 +54,19 @@ void check_action(const Action &action, const ActionRowContext &ctx) {
     require(jstr(*currencies, std::to_string(id)) == amount,
             action.action_id + ".value_extra_currencies." + std::to_string(id), "wrong amount");
   }
-  auto accounts_json = action_account_rows_json(action, ctx);
-  auto accounts = parse(accounts_json, action.action_id + ".action_accounts");
+  auto accounts = parse(json.accounts, action.action_id + ".action_accounts");
   require(accounts.type() == JsonType::Array, action.action_id, "expected account rows array");
   std::set<std::string> expected;
   for (const auto &account : action.accounts) expected.insert(canonicalize_or_passthrough(account));
   require(accounts.get_array().size() == expected.size(), action.action_id, "wrong deduplicated account count");
-  for (const auto &account : accounts.get_array()) {
-    require(account.get_object().field_count() == 8 && expected.erase(jstr(account, "account")) == 1 &&
+  const auto *addresses = jfield(row, "accounts");
+  require(addresses && addresses->type() == JsonType::Array && addresses->get_array().size() == expected.size(),
+          action.action_id, "wrong accounts array");
+  auto it = expected.begin();
+  for (std::size_t i = 0; i < expected.size(); ++i, ++it) {
+    const auto &account = accounts.get_array()[i];
+    require(addresses->get_array()[i].get_string().str() == *it && jstr(account, "account") == *it &&
+                jstr(account, "type") == action.type &&
                 jstr(account, "action_id") == action.action_id && jstr(account, "trace_id") == ctx.trace_id &&
                 jstr(account, "trace_end_lt") == std::to_string(ctx.trace_end_lt) &&
                 jstr(account, "action_end_lt") == std::to_string(action.end_lt) &&
@@ -105,7 +110,7 @@ int run_actions_json_test() {
       if (!result.failure && result.unknown_trace) actions.push_back(create_unknown_action(ctx.trace));
       for (const auto &action : actions) check_action(action, context);
       auto batch_json = action_rows_json(actions, context);
-      auto batch = parse(batch_json, id.str());
+      auto batch = parse(batch_json.actions, id.str());
       require(batch.type() == JsonType::Array && batch.get_array().size() == actions.size(), id.str(), "wrong row array");
       for (std::size_t i = 0; i < actions.size(); ++i) {
         const auto &row = batch.get_array()[i];
@@ -132,7 +137,8 @@ int run_actions_json_test() {
     action.end_lt = 12;
     action.end_utime = 34;
     action.value_extra_currencies = {{239, "1000"}, {240, "5"}};
-    action.accounts = {"0:" + std::string(64, 'a'), "0:" + std::string(64, 'A')};
+    check_action(action, context);
+    action.accounts = {"0:" + std::string(64, 'a'), "-1:" + std::string(64, 'B'), "0:" + std::string(64, 'A')};
     check_action(action, context);
     action.data = Value::make_dict({{"comment", Value::make_str(std::string("a\0b", 3))}});
     auto comment_json = action_data_json(action);

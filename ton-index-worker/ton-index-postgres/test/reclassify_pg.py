@@ -80,11 +80,12 @@ def seed(db, k, ids):
                                      block_workchain,block_shard,block_seqno,now,orig_status,end_status,total_fees,descr)
                 VALUES('0:{'B'*64}','{tid}',{k},{k},'{tid}','{a}','{a}',-1,0,{k},1,'active','active',0,'ord');
             INSERT INTO actions(trace_id,action_id,type,trace_mc_seqno_end,payload,start_lt,end_lt,start_utime,end_utime,
-                                trace_end_lt,trace_end_utime,tx_hashes)
-                VALUES('{tid}','{tid}','old',{k},decode('0180','hex'),1,2,1,2,2,2,ARRAY['{tid}'::tonhash]);
+                                trace_end_lt,trace_end_utime,tx_hashes,accounts)
+                VALUES('{tid}','{tid}','old',{k},decode('0180','hex'),1,2,1,2,2,2,
+                       ARRAY['{tid}'::tonhash],ARRAY['0:{'B'*64}'::tonaddr]);
             INSERT INTO action_accounts(action_id,trace_id,account,trace_end_lt,action_end_lt,trace_mc_seqno_end,
-                                        trace_end_utime,action_end_utime)
-                VALUES('{tid}','{tid}','0:{'B'*64}',2,2,{k},2,2);
+                                        trace_end_utime,action_end_utime,type)
+                VALUES('{tid}','{tid}','0:{'B'*64}',2,2,{k},2,2,'old');
         """)
 
 
@@ -152,6 +153,15 @@ def standalone(root, db):
     enqueue(db, "--mch-enqueue-blocks", path)
     assert sql(db, "SELECT trace_sort_seqno FROM _classifier_tasks ORDER BY 1") == "100\n105"
     assert drain(db)["unchanged_traces"] == 2 and versions(db, a) == before
+
+    # An isolated change to either representation must trigger a repair.
+    for mutation in ("UPDATE actions SET accounts='{}'", "UPDATE action_accounts SET type='old'"):
+        sql(db, f"{mutation} WHERE trace_id='{a}'")
+        enqueue(db, "--mch-enqueue-blocks", path)
+        assert drain(db)["changed_traces"] == 1
+        assert sql(db, f"""SELECT a.accounts = ARRAY[aa.account] AND a.type = aa.type
+                           FROM actions a JOIN action_accounts aa USING(trace_id,action_id,trace_mc_seqno_end)
+                           WHERE trace_id='{a}'""") == "t"
 
     # A row error rolls back both tables and the acknowledgement, leaving other targets eligible.
     sql(db, f"""UPDATE actions SET type='old';

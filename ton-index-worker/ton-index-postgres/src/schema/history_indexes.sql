@@ -57,6 +57,7 @@ create index if not exists action_accounts_index_1 on action_accounts (action_id
 create index if not exists action_accounts_index_2 on action_accounts (trace_id, action_id);
 create index if not exists action_accounts_index_3 on action_accounts (account, trace_end_utime, trace_id, action_end_utime, action_id);
 create index if not exists action_accounts_index_4 on action_accounts (trace_mc_seqno_end);
+create index if not exists actions_accounts_gin_idx on actions using gin (accounts);
 create index if not exists actions_index_3 on actions (end_lt);
 create index if not exists actions_index_2 on actions (action_id);
 create index if not exists actions_index_1 on actions (trace_id, start_lt, end_lt);

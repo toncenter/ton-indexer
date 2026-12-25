@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ActionJson.h"
 #include "ClassifierFailure.h"
 #include "ClassifyCore.h"
 #include <pqxx/pqxx>
@@ -31,7 +32,7 @@ struct ReplacementError : std::runtime_error {
 struct PreparedTrace {
   std::string id;
   std::uint32_t end{};
-  std::string actions, accounts;
+  ActionRowsJson data;
 };
 struct PreparedTarget {
   Target *target;  // Stable until the actor flushes the planning batch.

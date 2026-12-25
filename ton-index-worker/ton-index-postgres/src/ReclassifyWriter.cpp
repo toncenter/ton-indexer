@@ -1,6 +1,5 @@
 #include "ReclassifyPostgres.h"
 
-#include "ActionJson.h"
 #include "td/utils/base64.h"
 
 #include <map>
@@ -8,24 +7,10 @@
 
 namespace mch::tasks {
 namespace {
-void append_json(std::string &items, std::string_view value) {
-  if (value.empty()) return;
-  if (!items.empty() && items != "[") items.push_back(',');
-  items += value;
-}
-
 PreparedTrace serialize(const TraceClassificationResult &result) {
   const auto &trace = result.trace;
   const auto ctx = row_context(trace);
   PreparedTrace rows{ctx.trace_id, static_cast<Seqno>(trace.mc_seqno_end)};
-  auto add = [&](const Action &action) {
-    append_json(rows.actions, action_row_json(action, ctx));
-    if (action.accounts.empty()) return;
-    auto links = action_account_rows_json(action, ctx);
-    if (links.size() <= 2) throw std::runtime_error("missing_account_links");
-    append_json(rows.accounts, std::string_view(links).substr(1, links.size() - 2));
-  };
-
   if (result.skipped_payload_actions || !result.failure_reason.empty() || is_failure_outcome(result.outcome))
     throw std::runtime_error("classification_error trace=" + ctx.trace_id + " " +
                              (result.skipped_payload_actions ? "payload" : bounded_reason(result.failure_reason)));
@@ -47,11 +32,11 @@ PreparedTrace serialize(const TraceClassificationResult &result) {
     action.mc_seqno_end = trace.mc_seqno_end;
     action.success = summary->success;
     action.accounts = summary->accounts;
-    add(action);
+    rows.data = action_rows_json({&action, 1}, ctx);
   } else {
     if (result.outcome != TraceOutcome::classified || result.rows.empty())
       throw std::runtime_error("incomplete_classification");
-    for (const auto &action : result.rows) add(action);
+    rows.data = action_rows_json(result.rows, ctx);
   }
   return rows;
 }
@@ -84,7 +69,7 @@ PreparedTarget prepare_replacement(Target &target, const BlockClassification &bl
         trace.nodes_ != row->nodes)
       throw std::runtime_error("incomplete_classification");
     const auto &rows = prepared.traces.emplace_back(serialize(result));
-    prepared.bytes += rows.actions.size() + rows.accounts.size();
+    prepared.bytes += rows.data.actions.size() + rows.data.accounts.size();
   }
   if (prepared.traces.size() != expected.size()) throw std::runtime_error("incomplete_classification");
   return prepared;
@@ -98,11 +83,17 @@ struct RowBatch {
   std::vector<std::uint32_t> ends;
   std::string actions{"["}, accounts{"["};
 
+  static void append(std::string &dest, const std::string &array) {
+    if (array.size() <= 2) return;
+    if (dest.size() > 1) dest.push_back(',');
+    dest.append(array, 1, array.size() - 2);
+  }
+
   void add(const PreparedTrace &trace) {
     ids.push_back(trace.id);
     ends.push_back(trace.end);
-    append_json(actions, trace.actions);
-    append_json(accounts, trace.accounts);
+    append(actions, trace.data.actions);
+    append(accounts, trace.data.accounts);
   }
   void finish() {
     actions.push_back(']');

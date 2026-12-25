@@ -54,22 +54,14 @@ void append_json(std::string& dest, const std::string& array) {
   }
 }
 
-struct Rows {
-  std::string actions, accounts;
-};
-
 struct TraceRows {
   std::uint32_t seqno;
   std::string id;
-  Rows primary, rescue;
+  ActionRowsJson primary, rescue;
   std::optional<std::string> failure;
   // Only needed for a capped trace restored without its in-memory summary.
   std::unique_ptr<schema::Trace> from_history;
 };
-
-Rows render(const Action& action, const ActionRowContext& ctx) {
-  return {"[" + action_row_json(action, ctx) + "]", action_account_rows_json(action, ctx)};
-}
 
 }  // namespace
 
@@ -106,20 +98,19 @@ std::shared_ptr<const PreparedBlock> prepare_actions(std::uint32_t seqno, const 
         unknown.mc_seqno_end = seqno;
         unknown.success = t.capped_summary->success;
         unknown.accounts = t.capped_summary->accounts;
-        row.primary = render(unknown, ctx);
+        row.primary = action_rows_json({&unknown, 1}, ctx);
       } else {
         row.from_history = std::make_unique<schema::Trace>(t.trace);
       }
     } else {
-      if (!t.rescue.action_id.empty()) row.rescue = render(t.rescue, ctx);
+      if (!t.rescue.action_id.empty()) row.rescue = action_rows_json({&t.rescue, 1}, ctx);
       // The engine may return a subset when an individual payload fails
       // encoding. Persist one whole-trace unknown instead of partial actions.
       if (t.skipped_payload_actions) {
         if (!row.failure) row.failure = "incomplete action payload";
       } else {
         try {
-          row.primary.actions = action_rows_json(t.rows, ctx);
-          for (const auto& a : t.rows) append_json(row.primary.accounts, action_account_rows_json(a, ctx));
+          row.primary = action_rows_json(t.rows, ctx);
         } catch (...) {
           row.failure = classifier_failure_reason(std::current_exception(), "render: ", "render: ");
           row.primary = {};
@@ -148,7 +139,7 @@ struct Output {
   }
 };
 
-Task<td::Unit> insert_rows(const Tx& tx, const Rows& rows) {
+Task<td::Unit> insert_rows(const Tx& tx, const ActionRowsJson& rows) {
   co_await tx.exec(kInsertActions, {rows.actions});
   if (rows.accounts.size() > 2) {
     co_await tx.exec(kInsertAccounts, {rows.accounts});
@@ -165,21 +156,26 @@ Task<td::Unit> insert_capped(const Tx& tx, const TraceRows& row) {
       "AND mc_block_seqno BETWEEN $2 AND $3", bounds);
   const auto count = std::atoll(PQgetvalue(visible.get(), 0, 0));
   if (!count || (t.nodes_ > 0 && count != t.nodes_)) co_return td::Status::Error("incomplete_capped_transactions");
-  co_await tx.exec(
-      "INSERT INTO actions (trace_id,action_id,type,start_lt,end_lt,start_utime,end_utime,mc_seqno_end,"
-      "trace_end_lt,trace_end_utime,trace_mc_seqno_end,trace_external_hash,trace_external_hash_norm,"
-      "tx_hashes,ancestor_type,success,payload) VALUES ($1,$1,'unknown',$2,$3,$4,$5,$6,$3,$5,$6,$7,$8,"
-      "'{}','{}',$9,decode('0180','hex'))",
+  co_await tx.exec(R"SQL(
+      WITH inserted AS (
+        INSERT INTO actions (trace_id, action_id, type, start_lt, end_lt, start_utime, end_utime, mc_seqno_end,
+            trace_end_lt, trace_end_utime, trace_mc_seqno_end, trace_external_hash, trace_external_hash_norm,
+            tx_hashes, ancestor_type, success, payload, accounts)
+        VALUES ($1, $1, 'unknown', $2, $3, $4, $5, $6, $3, $5, $6, $7, $8, '{}', '{}', $9, decode('0180','hex'),
+            ARRAY(SELECT account FROM transactions
+                  WHERE trace_id=$1 AND mc_block_seqno BETWEEN $10 AND $6
+                  GROUP BY account ORDER BY account::text COLLATE "C"))
+        RETURNING action_id, trace_id, accounts, trace_end_lt, trace_end_utime, trace_mc_seqno_end, type
+      )
+      INSERT INTO action_accounts (action_id, trace_id, account, trace_end_lt, action_end_lt,
+          trace_end_utime, trace_mc_seqno_end, action_end_utime, type)
+      SELECT action_id, trace_id, unnest(accounts), trace_end_lt, trace_end_lt,
+             trace_end_utime, trace_mc_seqno_end, trace_end_utime, type
+      FROM inserted
+    )SQL",
       {row.id, std::to_string(t.start_lt), std::to_string(t.end_lt), std::to_string(t.start_utime),
        std::to_string(t.end_utime), bounds[2], ctx.trace_external_hash, ctx.trace_external_hash_norm,
-       PQgetvalue(visible.get(), 0, 1)});
-  co_await tx.exec(
-      "INSERT INTO action_accounts(action_id,trace_id,account,trace_end_lt,action_end_lt,"
-      "trace_end_utime,trace_mc_seqno_end,action_end_utime) "
-      "SELECT DISTINCT $1::tonhash,$1::tonhash,account,$4::bigint,$4::bigint,$5::bigint,$3::integer,$5::bigint "
-      "FROM transactions WHERE trace_id=$1::tonhash AND mc_block_seqno BETWEEN $2::integer AND $3::integer "
-      "ON CONFLICT DO NOTHING",
-      {bounds[0], bounds[1], bounds[2], std::to_string(t.end_lt), std::to_string(t.end_utime)});
+       PQgetvalue(visible.get(), 0, 1), bounds[1]});
   co_return td::Unit{};
 }
 
@@ -192,7 +188,7 @@ bool rejected(const td::Status& error) {
 Task<td::Unit> flush(const Tx& tx, std::span<const TraceRows* const> chunk, Output& out) {
   if (chunk.empty()) co_return td::Unit{};
   const auto& first = *chunk.front();
-  Rows rows;
+  ActionRowsJson rows;
   for (const auto* t : chunk) {
     append_json(rows.actions, t->primary.actions);
     append_json(rows.accounts, t->primary.accounts);

@@ -117,7 +117,7 @@ def main():
                                   "nft_item_states", "validator_round_results")
                 history_indexes = ("gramstat.account_deltas_gen_utime_idx", "gramstat.deployments_code_account_lt_idx",
                                    "gramstat.deployments_gen_utime_idx", "gramstat.deployments_mc_seqno_idx",
-                                   "nft_item_states_owner_account_idx")
+                                   "nft_item_states_owner_account_idx", "actions_accounts_gin_idx")
 
                 def present(names):
                     objects = ", ".join(f"'{name}'" for name in names)
@@ -125,6 +125,14 @@ def main():
 
                 assert present(history_tables) == ("0" if role == "state" else str(len(history_tables)))
                 assert present(history_indexes) == "0"
+                if role != "state":
+                    sql(f"""CREATE TABLE actions_p_100_102 PARTITION OF actions FOR VALUES FROM (100) TO (102);
+                            INSERT INTO actions(trace_id,action_id,type,trace_mc_seqno_end,payload,tx_hashes,accounts,
+                                                start_lt,end_lt,start_utime,end_utime,trace_end_lt,trace_end_utime)
+                            VALUES ('{code1}','{code2}','unknown',100,decode('0180','hex'),'{{}}',
+                                    ARRAY['{a}'::tonaddr],1,2,1,2,2,2)""", db)
+                    contains = f"SELECT count(*) FROM actions WHERE accounts @> ARRAY['{a}'::tonaddr]"
+                    assert sql(contains, db) == "1"
                 if role == "standalone":
                     # Simulate an older catalog in this private initdb cluster.
                     for version in ("0.1", "0.2"):
@@ -156,7 +164,16 @@ def main():
                            "IS NULL AND to_regclass('_classifier_progress') IS NULL "
                            "AND to_regclass('_blocks_classified') IS NULL "
                            "AND to_regclass('_classifier_block_issues') IS NULL", db) == "t"
-                assert sql("SELECT count(*) FROM information_schema.columns WHERE table_name='actions'", db) == "30"
+                assert sql("SELECT count(*) FROM information_schema.columns WHERE table_name='actions'", db) == "31"
+                assert sql(contains, db) == "1"
+                sql("CREATE TABLE actions_p_102_104 PARTITION OF actions FOR VALUES FROM (102) TO (104)", db)
+                assert sql("""SELECT i.indrelid::regclass FROM pg_partition_tree('actions_accounts_gin_idx') p
+                              JOIN pg_index i ON i.indexrelid=p.relid JOIN pg_class c ON c.oid=p.relid
+                              JOIN pg_am am ON am.oid=c.relam
+                              WHERE p.isleaf AND i.indisvalid AND am.amname='gin'
+                                AND pg_get_indexdef(i.indexrelid,1,true)='accounts'
+                              ORDER BY i.indrelid::regclass::text""",
+                           db).splitlines() == ["actions_default", "actions_p_100_102", "actions_p_102_104"]
                 assert sql("SELECT is_nullable FROM information_schema.columns WHERE table_name='actions' "
                            "AND column_name='payload'", db) == "NO"
                 assert sql("SELECT count(*) FROM information_schema.columns WHERE table_name='traces' "

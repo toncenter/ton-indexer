@@ -69,9 +69,7 @@ std::string value_json(const Value &v) {
   return jb.string_builder().as_cslice().str();
 }
 
-}  // namespace
-
-std::string action_row_json(const Action &a, const ActionRowContext &ctx) {
+std::string action_row_json(const Action &a, const ActionRowContext &ctx, const std::set<std::string> &accounts) {
   td::JsonBuilder jb;
   {
     auto row = jb.enter_object();
@@ -89,6 +87,9 @@ std::string action_row_json(const Action &a, const ActionRowContext &ctx) {
     row("type", a.type)("success", td::JsonBool(a.success));
     row("tx_hashes", td::json_array([&](auto &array) {
       for (const auto &hash : a.tx_hashes) array << hash;
+    }));
+    row("accounts", td::json_array([&](auto &array) {
+      for (const auto &account : accounts) array << account;
     }));
     if (a.parent_action_id.empty()) row("parent_action_id", td::JsonNull());
     else row("parent_action_id", a.parent_action_id);
@@ -108,6 +109,8 @@ std::string action_row_json(const Action &a, const ActionRowContext &ctx) {
   return jb.string_builder().as_cslice().str();
 }
 
+}  // namespace
+
 ActionRowContext row_context(const schema::Trace &trace) {
   return {td::base64_encode(trace.trace_id.as_slice()),
           trace.external_hash ? std::make_optional(td::base64_encode(trace.external_hash->as_slice()))
@@ -122,33 +125,28 @@ std::string action_data_json(const Action &a) {
   return omitted(a.data) ? "{}" : value_json(a.data);
 }
 
-std::string action_account_rows_json(const Action &a, const ActionRowContext &ctx) {
-  std::set<std::string> accounts;
-  for (const auto &account : a.accounts) accounts.insert(canonicalize_or_passthrough(account));
-  td::JsonBuilder jb;
+ActionRowsJson action_rows_json(std::span<const Action> rows, const ActionRowContext &ctx) {
+  td::JsonBuilder actions, links;
   {
-    auto array = jb.enter_array();
-    for (const auto &account : accounts) {
-      array << td::json_object([&](auto &row) {
-        row("action_id", a.action_id)("trace_id", ctx.trace_id)("account", account);
-        row("trace_end_lt", std::to_string(ctx.trace_end_lt));
-        row("action_end_lt", std::to_string(a.end_lt));
-        row("trace_end_utime", std::to_string(ctx.trace_end_utime));
-        row("trace_mc_seqno_end", std::to_string(ctx.trace_mc_seqno_end));
-        row("action_end_utime", std::to_string(a.end_utime));
-      });
+    auto action_rows = actions.enter_array();
+    auto account_rows = links.enter_array();
+    for (const auto &a : rows) {
+      std::set<std::string> accounts;
+      for (const auto &address : a.accounts) accounts.insert(canonicalize_or_passthrough(address));
+      action_rows << td::JsonRaw(action_row_json(a, ctx, accounts));
+      for (const auto &account : accounts) {
+        account_rows << td::json_object([&](auto &row) {
+          row("action_id", a.action_id)("trace_id", ctx.trace_id)("account", account)("type", a.type);
+          row("trace_end_lt", std::to_string(ctx.trace_end_lt));
+          row("action_end_lt", std::to_string(a.end_lt));
+          row("trace_end_utime", std::to_string(ctx.trace_end_utime));
+          row("trace_mc_seqno_end", std::to_string(ctx.trace_mc_seqno_end));
+          row("action_end_utime", std::to_string(a.end_utime));
+        });
+      }
     }
   }
-  return jb.string_builder().as_cslice().str();
-}
-
-std::string action_rows_json(const std::vector<Action> &rows, const ActionRowContext &ctx) {
-  td::JsonBuilder jb;
-  {
-    auto array = jb.enter_array();
-    for (const auto &row : rows) array << td::JsonRaw(action_row_json(row, ctx));
-  }
-  return jb.string_builder().as_cslice().str();
+  return {actions.string_builder().as_cslice().str(), links.string_builder().as_cslice().str()};
 }
 
 }  // namespace mch

@@ -82,9 +82,30 @@ def check_states(transactions):
     print("state matches", dict(hits), "missing intermediate pairs", sum(missing["before"].values()))
 
 
+def check_action_accounts():
+    # Include multiplicity and verify the full key and both sorting axes.
+    assert query(COLD, """
+        WITH expected AS (
+            SELECT trace_id, action_id, trace_mc_seqno_end, unnest(accounts) AS account, type,
+                   trace_end_lt, end_lt, trace_end_utime, end_utime FROM actions
+        ), actual AS (
+            SELECT trace_id, action_id, trace_mc_seqno_end, account, type,
+                   trace_end_lt, action_end_lt, trace_end_utime, action_end_utime FROM action_accounts
+        )
+        (TABLE expected EXCEPT ALL TABLE actual) UNION ALL (TABLE actual EXCEPT ALL TABLE expected)
+        LIMIT 1""") == []
+    assert query(COLD, """
+        SELECT action_id FROM actions a WHERE accounts IS DISTINCT FROM
+            ARRAY(SELECT addr FROM unnest(a.accounts) AS addr GROUP BY addr ORDER BY addr::text COLLATE "C")
+        LIMIT 1""") == []
+
+
 def compare_classification():
+    check_action_accounts()
     for table in ("actions", "action_accounts"):
         left, right = read(REFERENCE, table), read(COLD, table)
+        for row in right:
+            row.pop("accounts" if table == "actions" else "type")
         if table == "actions":
             for action in right:
                 restore_currencies(action, "value_extra_currencies")

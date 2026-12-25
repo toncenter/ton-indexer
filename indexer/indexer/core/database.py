@@ -287,6 +287,7 @@ class ActionAccount(Base):
     trace_end_utime: int = Column(BigInteger)
     trace_mc_seqno_end: int = Column(Integer, primary_key=True)
     action_end_utime: int = Column(BigInteger)
+    type: str = Column(String, nullable=False)
 
 class Action(Base):
     __tablename__ = 'actions'
@@ -322,7 +323,7 @@ class Action(Base):
     value_extra_currencies: dict = Column(JSONB)
     parent_action_id: str | None = Column(TonHash)
     ancestor_type: list[str] = Column(ARRAY(String), default=[])
-    accounts: list[str]
+    accounts: list[str] = Column(TonAddrArray(), nullable=False)
 
     def __repr__(self):
         full_repr = ""
@@ -338,6 +339,7 @@ class Action(Base):
             accounts.append(ActionAccount(action_id=self.action_id,
                                           trace_id=self.trace_id,
                                           account=account,
+                                          type=self.type,
                                           action_end_lt=self.end_lt,
                                           trace_end_lt=self.trace_end_lt,
                                           trace_end_utime=self.trace_end_utime,
