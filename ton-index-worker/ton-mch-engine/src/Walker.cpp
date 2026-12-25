@@ -189,16 +189,14 @@ class MatchState {
     if (node.child < 0) {
       return true;
     }
-    bool matched_any = false;
     for (Block *cand : canonical(block->next_blocks)) {
       Mark mk = mark();
       if (match_node(node.child, cand)) {
-        matched_any = true;
-      } else {
-        rollback(mk);
+        return true;
       }
+      rollback(mk);
     }
-    return matched_any || m_.nodes[node.child].optional;
+    return m_.nodes[node.child].optional;
   }
 
   bool match_children_set(const CompiledNode &node, Block *block) {

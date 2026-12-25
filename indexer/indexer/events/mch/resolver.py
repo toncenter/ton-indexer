@@ -430,8 +430,7 @@ def _check_many(pattern, file, recursion, bag):
             if isinstance(inner, ast_.Maybe):
                 error("write many[0..] / many[0..N]")
             if not item:
-                error("`many` requires a children-set item; `->` already takes every match; "
-                      "write `-> { many X @xs }` for a list")
+                error("`many` requires a child edge or children-set item")
             walk(p.inner, repeated=True, head=not repeated, path=path)
         elif isinstance(p, (ast_.Maybe, ast_.Peek)):
             if isinstance(p, ast_.Maybe):
@@ -448,20 +447,21 @@ def _check_many(pattern, file, recursion, bag):
                 error("a capture inside `many` must sit on the repeated block")
             if p.relations:
                 r = p.relations
-                for target in (r.children_all, r.parent):
-                    if target is not None:
-                        walk(target, repeated=repeated, peek=peek, recursive=recursive, path=path)
+                if r.children_all is not None:
+                    walk(r.children_all, True, repeated=repeated, peek=peek, recursive=recursive, path=path)
+                if r.parent is not None:
+                    walk(r.parent, False, repeated=repeated, peek=peek, recursive=recursive, path=path)
                 for target in r.children_first or ():
                     walk(target, True, repeated, peek=peek, recursive=recursive, path=path)
         elif isinstance(p, ast_.Sequence):
             walk(p.head, item, repeated, head, peek, recursive, path)
             previous = p.head
-            for _, target in p.tail:
+            for edge, target in p.tail:
                 while isinstance(previous, (ast_.Maybe, ast_.Peek, ast_.Many)):
                     previous = previous.inner
                 recursive |= (isinstance(previous, ast_.RuleRef) and
                               recursion.get(previous.name, RecursionClass.NONE) is not RecursionClass.NONE)
-                walk(target, repeated=repeated, peek=peek, recursive=recursive, path=path)
+                walk(target, edge is ast_.Edge.CHILD, repeated=repeated, peek=peek, recursive=recursive, path=path)
                 previous = target
         elif isinstance(p, ast_.Alternative):
             for branch in ast_.children(p):

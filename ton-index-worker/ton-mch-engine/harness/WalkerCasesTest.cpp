@@ -756,6 +756,37 @@ bool recursive_step_limit_throws() {
   }
 }
 
+// A child edge takes only the first complete structural match in canonical
+// order, rolling back a partial sibling failure and leaving later matches free.
+bool child_edge_takes_first_complete_match() {
+  CompiledMatcher matcher = opcode_matcher(kFoo, {"x", "y"});
+  matcher.nodes.resize(3);
+  matcher.nodes[0].child = 1;
+  matcher.nodes[1].kind = NodeKind::Contract;
+  matcher.nodes[1].opcode = kBar;
+  matcher.nodes[1].slot = 1;
+  matcher.nodes[1].child = 2;
+  matcher.nodes[2].kind = NodeKind::Contract;
+  matcher.nodes[2].opcode = kBaz;
+
+  BlockArena arena;
+  Block *root = call(arena, kFoo, 1);
+  Block *partial = call(arena, kBar, 10);  // head matches, missing kBaz child
+  Block *first = call(arena, kBar, 20);
+  Block *first_leaf = call(arena, kBaz, 21);
+  first->connect(first_leaf);
+  Block *second = call(arena, kBar, 30);
+  Block *second_leaf = call(arena, kBaz, 31);
+  second->connect(second_leaf);
+  root->connect(partial);
+  root->connect(first);
+  root->connect(second);
+
+  auto matched = matcher_match(matcher, root, WhereTable{});
+  return matched && capture_is(*matched, 1, first) &&
+         matched->consumed == std::vector<Block *>{root, first, first_leaf};
+}
+
 struct Case {
   const char *name;
   bool (*fn)();
@@ -802,6 +833,7 @@ int run_walker_cases_test() {
        declarative_reject_when_stays_clean_with_aux_children},
       {"match_step_budget_throws", match_step_budget_throws},
       {"recursive_step_limit_throws", recursive_step_limit_throws},
+      {"child_edge_takes_first_complete_match", child_edge_takes_first_complete_match},
   };
 
   int failures = 0;

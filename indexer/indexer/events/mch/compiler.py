@@ -271,6 +271,8 @@ def _lower_child_chain_from(
         return None, [_lower_atom(it, ctx) for it in first.items]
     pairs = [(ast_.Edge.CHILD, a) for a in downstream_atoms]
     child = _lower_chain_with_children_attach(pairs, ctx)
+    if child is not None and child.many:
+        return None, [child]
     return child, None
 
 
@@ -350,7 +352,12 @@ def _lower_chain_with_children_attach(
                 while previous_lowered.child is not None:
                     previous_lowered = previous_lowered.child
                 _reject_ignored_chain_tail(previous_lowered, atom.span, ctx)
-                previous_lowered.child = lowered
+                if lowered.many:
+                    if previous_lowered.children is None:
+                        previous_lowered.children = []
+                    previous_lowered.children.append(lowered)
+                else:
+                    previous_lowered.child = lowered
         previous_lowered = lowered
 
     return head_matcher
@@ -654,9 +661,14 @@ def _lower_node(n: ast_.Node, ctx: CompileCtx) -> LNode:
 
 def _lower_relations(r: ast_.Relations, m: LNode, ctx: CompileCtx) -> None:
     if r.children_all is not None:
-        m.child = _lower_atom(r.children_all, ctx)
+        lowered = _lower_atom(r.children_all, ctx)
+        if lowered.many:
+            m.children = [lowered]
+        else:
+            m.child = lowered
     if r.children_first is not None:
-        m.children = [_lower_atom(item, ctx) for item in r.children_first]
+        items = [_lower_atom(item, ctx) for item in r.children_first]
+        m.children = (m.children or []) + items
     if r.parent is not None:
         m.parent = _lower_atom(r.parent, ctx)
 
