@@ -624,7 +624,30 @@ EvalResult tonco_swap_data(BuildEnv &env, const std::vector<Value> &args) {
     in_dest_jw = account_from_opt(m->destination);
   }
 
-  const Block *out_transfer = parts.out_transfers.empty() ? nullptr : parts.out_transfers.back();
+  // Partial fills pay both swap output and unused input refund in either order.
+  // Pick the final payout leg whose asset differs from the final hop's input;
+  // fall back to the last leg on full-refund failed swaps.
+  Value last_in_asset = in_asset;
+  if (swap_steps.size() > 1 && swap_steps.size() == all_payouts.size()) {
+    auto last_key = acc_str(swap_steps.back().source_wallet).value_or("");
+    auto it = jw_asset_map.find(last_key);
+    if (it != jw_asset_map.end()) last_in_asset = it->second;
+  }
+  const Block *final_payout = all_payouts.back();
+  const Block *out_transfer = nullptr;
+  const Block *fallback_out = nullptr;
+  for (const Block *cand : parts.out_transfers) {
+    if (cand->previous_block != final_payout) continue;
+    fallback_out = cand;
+    if (cand->btype == mch::btype::kJettonTransfer && !last_in_asset.is_null() &&
+        !pp_eq(tonco_leg_asset(data_field(cand, "asset")), last_in_asset)) {
+      out_transfer = cand;
+      break;
+    }
+  }
+  if (out_transfer == nullptr) {
+    out_transfer = fallback_out;
+  }
   if (out_transfer == nullptr) {
     return host_reject("no out_transfer (payouts=" + std::to_string(all_payouts.size()) + ")");
   }
