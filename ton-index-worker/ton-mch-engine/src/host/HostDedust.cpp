@@ -77,8 +77,10 @@ EvalResult dedust_seq_destination(BuildEnv &env, const std::vector<std::string> 
 
 // Walk the SwapStep chain (already positioned past the sum-type/header).
 // Each link: pool addr, 1 flag bit, coins, maybe-ref to the next step.
-// Returns pool addresses in walk order (addr_none -> "addr_none").
-static td::Result<std::vector<std::string>> parse_dedust_steps(vm::CellSlice cs) {
+// Returns pool addresses in walk order (addr_none -> "addr_none"); min_out is
+// the last step's limit.
+static td::Result<std::vector<std::string>> parse_dedust_steps(vm::CellSlice cs,
+                                                               td::RefInt256 &min_out) {
   std::vector<std::string> steps;
   for (;;) {
     TRY_RESULT(addr, load_address_value(cs));
@@ -87,8 +89,7 @@ static td::Result<std::vector<std::string>> parse_dedust_steps(vm::CellSlice cs)
       return td::Status::Error("dedust steps: flag bit underflow");
     }
     cs.advance(1);
-    TRY_RESULT(_coins, load_var_uint16(cs));
-    (void)_coins;
+    TRY_RESULT_ASSIGN(min_out, load_var_uint16(cs));
     if (!cs.have(1)) {                // maybe-ref bit
       return td::Status::Error("dedust steps: maybe-ref bit underflow");
     }
@@ -152,6 +153,7 @@ EvalResult dedust_swap_legs(BuildEnv &env, const std::vector<Value> &args) {
   Value incoming_amount = Value::null();
   Value asset_in = Value::null();
   std::vector<std::string> steps;
+  td::RefInt256 min_out;
   if (in_transfer != nullptr) {
     asset_in = data_field(in_transfer, "asset");
     Value payload_opcode = data_field(in_transfer, "payload_opcode");
@@ -177,7 +179,7 @@ EvalResult dedust_swap_legs(BuildEnv &env, const std::vector<Value> &args) {
     if (!cs.have(32) || !cs.advance(32)) {
       return rt_fault("dedust legs: forward_payload sum-type underflow");
     }
-    auto r_steps = parse_dedust_steps(cs);
+    auto r_steps = parse_dedust_steps(cs, min_out);
     if (r_steps.is_error()) {
       return rt_fault("dedust legs: steps");
     }
@@ -202,7 +204,7 @@ EvalResult dedust_swap_legs(BuildEnv &env, const std::vector<Value> &args) {
       return rt_fault("dedust legs: swap_request amount");
     }
     incoming_amount = Value::make_int(r_amt.move_as_ok());
-    auto r_steps = parse_dedust_steps(cs);
+    auto r_steps = parse_dedust_steps(cs, min_out);
     if (r_steps.is_error()) {
       return rt_fault("dedust legs: steps");
     }
@@ -281,6 +283,7 @@ EvalResult dedust_swap_legs(BuildEnv &env, const std::vector<Value> &args) {
       {"incoming_amount", std::move(incoming_amount)},
       {"fallback_leg", std::move(fallback_leg)},
       {"fallback_destination_asset", std::move(fallback_destination_asset)},
+      {"min_out", min_out.is_null() ? Value::null() : Value::make_amount(std::move(min_out))},
       {"outgoing_source", std::move(dex_outgoing_wallet)},
       {"outgoing_source_jetton_wallet", std::move(dex_outgoing_jetton_wallet)},
       {"outgoing_destination", std::move(receiver)},

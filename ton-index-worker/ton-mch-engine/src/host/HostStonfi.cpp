@@ -101,28 +101,15 @@ td::Result<PayTo> parse_pay_to(const td::Ref<vm::Cell> &body) {
   return pt;
 }
 
-// v2 swap: token_wallet1 + custom_payload cell (2 ref levels deep). Other
-// fields are unread.
+// One hop of a v2 swap. Other fields are unread.
 struct SwapV2 {
   Value token_wallet1;             // account
+  td::RefInt256 min_out;           // in units of token_wallet1's jetton
   td::Ref<vm::Cell> custom_payload;  // null when absent
 };
-td::Result<SwapV2> parse_swap_v2(const td::Ref<vm::Cell> &body) {
-  TRY_RESULT(ctx, open_body(body));
-  auto &cs = ctx.cs;
-  if (!cs.have(32 + 64) || !cs.advance(32 + 64)) {
-    return td::Status::Error("swap_v2: header underflow");
-  }
-  TRY_RESULT(from_user, load_address_value(cs));
-  (void)from_user;
-  TRY_RESULT(left, load_var_uint16(cs));
-  (void)left;
-  TRY_RESULT(right, load_var_uint16(cs));
-  (void)right;
-  if (cs.size_refs() < 1) {
-    return td::Status::Error("swap_v2: dex_payload ref missing");
-  }
-  TRY_RESULT(dex, open_ref_cell(cs.fetch_ref()));
+
+// The DEX payload of a swap request; a cross-swap custom_payload has the same layout.
+td::Result<SwapV2> parse_dex_payload(vm::CellSlice dex) {
   if (!dex.have(32) || !dex.advance(32)) {  // transferred_op
     return td::Status::Error("swap_v2: transferred_op underflow");
   }
@@ -139,8 +126,7 @@ td::Result<SwapV2> parse_swap_v2(const td::Ref<vm::Cell> &body) {
     return td::Status::Error("swap_v2: swap_body ref missing");
   }
   TRY_RESULT(sb, open_ref_cell(dex.fetch_ref()));
-  TRY_RESULT(min_out, load_var_uint16(sb));
-  (void)min_out;
+  TRY_RESULT_ASSIGN(out.min_out, load_var_uint16(sb));
   TRY_RESULT(receiver, load_address_value(sb));
   (void)receiver;
   TRY_RESULT(fwd_gas, load_var_uint16(sb));
@@ -158,49 +144,40 @@ td::Result<SwapV2> parse_swap_v2(const td::Ref<vm::Cell> &body) {
   return out;
 }
 
-// Walk the custom_payload cross-swap chain for pool wallet addresses
-// (canonical upper; "" for addr_none). A malformed head faults and rejects.
-td::Result<std::vector<std::string>> pool_accounts(const SwapV2 &sv) {
-  std::vector<std::string> accounts;
-  accounts.push_back(acc_str(sv.token_wallet1).value_or(std::string{}));
-  if (sv.custom_payload.is_null()) {
-    return accounts;
+td::Result<SwapV2> parse_swap_v2(const td::Ref<vm::Cell> &body) {
+  TRY_RESULT(ctx, open_body(body));
+  auto &cs = ctx.cs;
+  if (!cs.have(32 + 64) || !cs.advance(32 + 64)) {
+    return td::Status::Error("swap_v2: header underflow");
   }
-  TRY_RESULT(cur, open_ref_cell(sv.custom_payload));
-  while (true) {
-    if (!cur.have(32)) {
-      return td::Status::Error("pool_accounts: sum_type underflow");
-    }
-    auto sum_type = static_cast<std::uint32_t>(cur.fetch_ulong(32));
-    if (sum_type != kV2Swap && sum_type != kV2CrossSwapB) {
-      break;
-    }
-    TRY_RESULT(addr, load_address_value(cur));
-    accounts.push_back(acc_str(addr).value_or(std::string{}));
-    if (cur.size_refs() == 0) {
-      break;
-    }
-    TRY_RESULT(cross, open_ref_cell(cur.fetch_ref()));
-    TRY_RESULT(min_out, load_var_uint16(cross));
-    (void)min_out;
-    TRY_RESULT(c2, load_var_uint16(cross));
-    (void)c2;
-    if (cross.size_refs() == 0) {
-      break;
-    }
-    if (!cross.have(1)) {
-      return td::Status::Error("pool_accounts: maybe bit underflow");
-    }
-    if (cross.fetch_ulong(1)) {
-      if (cross.size_refs() < 1) {
-        return td::Status::Error("pool_accounts: inner ref missing");
-      }
-      TRY_RESULT_ASSIGN(cur, open_ref_cell(cross.fetch_ref()));
-    } else {
-      break;
-    }
+  TRY_RESULT(from_user, load_address_value(cs));
+  (void)from_user;
+  TRY_RESULT(left, load_var_uint16(cs));
+  (void)left;
+  TRY_RESULT(right, load_var_uint16(cs));
+  (void)right;
+  if (cs.size_refs() < 1) {
+    return td::Status::Error("swap_v2: dex_payload ref missing");
   }
-  return accounts;
+  TRY_RESULT(dex, open_ref_cell(cs.fetch_ref()));
+  return parse_dex_payload(std::move(dex));
+}
+
+// Follow the custom_payload cross-swap chain to the last requested hop. A
+// malformed hop faults and rejects.
+td::Result<SwapV2> last_requested_hop(SwapV2 hop) {
+  while (hop.custom_payload.not_null()) {
+    TRY_RESULT(next, open_ref_cell(hop.custom_payload));
+    if (!next.have(32)) {
+      return td::Status::Error("last_requested_hop: opcode underflow");
+    }
+    auto op = static_cast<std::uint32_t>(next.prefetch_ulong(32));
+    if (op != kV2Swap && op != kV2CrossSwapB) {
+      break;
+    }
+    TRY_RESULT_ASSIGN(hop, parse_dex_payload(std::move(next)));
+  }
+  return hop;
 }
 
 // Single target wallet (canonical upper) from a swap-request body, or nullopt.
@@ -475,15 +452,15 @@ EvalResult stonfi_v2_swap_data(BuildEnv &env, const std::vector<Value> &args) {
                    [](const Step &a, const Step &b) { return a.min_lt < b.min_lt; });
 
   // target pool asset (only observed via the failed-swap fallback).
-  auto r_accts = pool_accounts(steps.front().swap);
-  if (r_accts.is_error()) {
-    return rt_fault("stonfi_v2: pool accounts");
+  auto r_target = last_requested_hop(steps.front().swap);
+  if (r_target.is_error()) {
+    return rt_fault("stonfi_v2: requested route");
   }
-  std::vector<std::string> accts = r_accts.move_as_ok();
+  SwapV2 target = r_target.move_as_ok();
   Value destination_asset = Value::null();
   {
-    const std::string &target = accts.back();
-    Value tpw = env.lookups->get("jetton_wallet", std::vector<Value>{Value::make_str(target)});
+    std::string wallet = acc_str(target.token_wallet1).value_or(std::string{});
+    Value tpw = env.lookups->get("jetton_wallet", std::vector<Value>{Value::make_str(wallet)});
     if (!tpw.is_null()) {
       destination_asset = asset_from_wallet_jetton(tpw);  // null when wallet.jetton null
     }
@@ -682,10 +659,14 @@ EvalResult stonfi_v2_swap_data(BuildEnv &env, const std::vector<Value> &args) {
     return a != nullptr ? *a : Value::null();
   }();
 
+  // The limit of the hop that pays out; a failed swap keeps it only when the target asset resolves.
+  Value min_out_amount = ok ? Value::make_amount(steps.back().swap.min_out) : Value::null();
+
   // failed-swap destination_asset override.
   if (!ok) {
     if (!destination_asset.is_null()) {
       dst_asset = destination_asset;
+      min_out_amount = Value::make_amount(target.min_out);
     } else if (prev != nullptr) {
       // Target asset from the notification previous-block body.
       auto rb = block_body(prev);
@@ -714,6 +695,7 @@ EvalResult stonfi_v2_swap_data(BuildEnv &env, const std::vector<Value> &args) {
   d.emplace_back("referral_address", Value::null());
   d.emplace_back("peer_swaps",
                  Value::make_list(peer_swaps.size() > 1 ? peer_swaps : std::vector<Value>{}));
+  d.emplace_back("min_out_amount", std::move(min_out_amount));
   return rt_ok(Value::make_obj(std::move(d)));
 }
 
