@@ -31,6 +31,7 @@ add_library(archive-history STATIC
     src/ProgressTracker.cpp
     src/PartitionMaintenance.cpp
     src/PartitionManagerPostgres.cpp
+    src/ActionCopy.cpp
     src/ClassifierWriter.cpp
     src/HistoryRows.cpp
     src/GramstatPostgres.cpp

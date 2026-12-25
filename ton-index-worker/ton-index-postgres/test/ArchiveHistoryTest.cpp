@@ -144,14 +144,29 @@ InsertTaskStruct fixture(std::uint32_t seqno) {
       auto& a = t.rows.emplace_back();
       a.type = id == 90 ? "reject" : "valid";
       a.action_id = td::base64_encode(hash(id).as_slice());
-      if (id == 91) a.parent_action_id = td::base64_encode(hash(90).as_slice());
-      if (id == 91) a.value_extra_currencies.emplace(42, coins->to_dec_string());
       a.accounts = {wallet};
       a.start_lt = a.end_lt = id;
       a.start_utime = a.end_utime = UINT32_MAX;
       a.mc_seqno_end = seqno;
       t.rescue = a;
       t.rescue.type = "unknown";
+      if (id == 91) {
+        t.trace.external_hash = hash(89);
+        t.trace.external_hash_norm = hash(90);
+        a.parent_action_id = td::base64_encode(hash(90).as_slice());
+        a.value_extra_currencies.emplace(42, coins->to_dec_string());
+        a.tx_hashes = {a.action_id, a.parent_action_id};
+        a.ancestor_type = {"p,1", "p2"};
+        a.source = mch::Value::make_str("var$-1:9:AB8");
+        a.destination = mch::Value::make_str("ext$5:F8");
+        a.asset = mch::Value::make_str("addr_none");
+        a.opcode = mch::Value::make_int64(-123);
+        a.amount = mch::Value::make_int(td::dec_string_to_int256(std::string(
+            "115792089237316195423570985008687907853269984665640564039457584007913129639935")));
+        a.value = mch::Value::make_int64(-123450000);
+        a.encoded_payload = std::string("\x01\x00\xff", 3);
+        a.accounts = {wallet, "-01:" + std::string(64, 'a'), "-1:" + std::string(64, 'A')};
+      }
       if (id == 92) {
         t.skipped_payload_actions = 1;
         t.failure_reason = std::string(196, 'x') + "€€";

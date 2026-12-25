@@ -1,6 +1,7 @@
 #pragma once
 
-#include "ActionJson.h"
+#include "ActionCopy.h"
+#include <libpq-fe.h>
 #include "ClassifierFailure.h"
 #include "ClassifyCore.h"
 #include <pqxx/pqxx>
@@ -32,28 +33,34 @@ struct ReplacementError : std::runtime_error {
 struct PreparedTrace {
   std::string id;
   std::uint32_t end{};
-  ActionRowsJson data;
+  ActionRows data;
 };
 struct PreparedTarget {
   Target *target;  // Stable until the actor flushes the planning batch.
   std::vector<PreparedTrace> traces;
   std::size_t bytes{};
 };
-PreparedTarget prepare_replacement(Target &target, const BlockClassification &block);
 
 class Database {
  public:
   explicit Database(const Config &config);
-  pqxx::work queue_transaction() { return pqxx::work(primary_); }
+  pqxx::work queue_transaction() { return pqxx::work(primary_.db); }
   std::vector<TraceInventory> expand(std::vector<Seqno> ends);
   void resolve(std::span<Target> targets);
   void inspect(std::span<Target> targets);
+  PreparedTarget prepare_replacement(Target &target, const BlockClassification &block) const;
   std::size_t write(std::span<const PreparedTarget> batch, const std::string &claim);
 
  private:
   Config config_;
-  pqxx::connection primary_;
-  std::unique_ptr<pqxx::connection> cold_;
+  struct Session {
+    explicit Session(const std::string &conninfo);
+    PGconn *raw;  // Owned by db. libpqxx stream_to only supports text COPY.
+    pqxx::connection db;
+    ActionOids oids;
+  };
+  Session primary_;
+  std::unique_ptr<Session> cold_;
   void inspect_route(std::span<Target> targets, Route route, pqxx::connection &db);
   static std::size_t replace(pqxx::dbtransaction &tx, std::span<const PreparedTarget> batch);
 };

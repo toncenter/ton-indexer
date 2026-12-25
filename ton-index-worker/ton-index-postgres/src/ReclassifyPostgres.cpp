@@ -8,6 +8,7 @@
 #include <thread>
 
 #include <algorithm>
+#include <cstdlib>
 #include <map>
 #include <unordered_map>
 
@@ -15,7 +16,35 @@ namespace mch::tasks {
 namespace {
 using Bounds = std::pair<Seqno, Seqno>;
 
-storage::Role configure(pqxx::connection &c) {
+pqxx::connection connect(const std::string &conninfo, PGconn *&raw) {
+  pg::Connection conn(PQconnectdb(conninfo.c_str()), PQfinish);
+  if (!conn || PQstatus(conn.get()) != CONNECTION_OK)
+    throw pqxx::broken_connection(conn ? PQerrorMessage(conn.get()) : "PostgreSQL connection failed");
+  raw = conn.get();
+  return pqxx::connection::seize_raw_connection(conn.release());
+}
+
+void copy_rows(PGconn *conn, const ActionCopy &cmd) {
+  auto check = [&](PGresult *result, ExecStatusType status) {
+    if (!result || PQstatus(conn) != CONNECTION_OK) throw pqxx::broken_connection(PQerrorMessage(conn));
+    if (PQresultStatus(result) != status)
+      throw pqxx::sql_error(PQresultErrorMessage(result), cmd.sql, PQresultErrorField(result, PG_DIAG_SQLSTATE));
+  };
+  pg::Result start(PQexec(conn, cmd.sql.c_str()), PQclear);
+  check(start.get(), PGRES_COPY_IN);
+  for (const auto &chunk : *cmd.chunks) {
+    if (PQputCopyData(conn, chunk.data(), static_cast<int>(chunk.size())) != 1)
+      throw pqxx::broken_connection(PQerrorMessage(conn));
+  }
+  if (PQputCopyEnd(conn, nullptr) != 1) throw pqxx::broken_connection(PQerrorMessage(conn));
+  pg::Result result(PQgetResult(conn), PQclear);
+  while (auto *next = PQgetResult(conn)) result.reset(next);
+  check(result.get(), PGRES_COMMAND_OK);
+  if (std::strtoull(PQcmdTuples(result.get()), nullptr, 10) != cmd.count)
+    throw ReplacementError("incomplete_staging_copy");
+}
+
+storage::Role configure(pqxx::connection &c, ActionOids &oids) {
   {
     pqxx::nontransaction session(c);
     session.exec("SET search_path = pg_catalog, public");
@@ -24,11 +53,16 @@ storage::Role configure(pqxx::connection &c) {
     if (session.query_value<std::string>("SHOW synchronous_commit") == "off")
       session.exec("SET synchronous_commit = on");
   }
-  pqxx::read_transaction tx(c);
+  pqxx::work tx(c);
   if (tx.query_value<bool>("SELECT pg_is_in_recovery()"))
     throw std::invalid_argument("expected primary PostgreSQL");
   const auto role = storage::read_role(tx);
   if (role == storage::Role::State) throw std::invalid_argument("expected a history database");
+  auto [hash, address] = tx.query1<std::uint32_t, std::uint32_t>(ActionOids::query);
+  oids = {hash, address};
+  tx.exec("CREATE TEMP TABLE stage_actions (LIKE actions) ON COMMIT DELETE ROWS");
+  tx.exec("CREATE TEMP TABLE stage_action_accounts (LIKE action_accounts) ON COMMIT DELETE ROWS");
+  tx.commit();
   return role;
 }
 
@@ -132,11 +166,13 @@ std::unique_ptr<pqxx::work> begin_reclassification(pqxx::connection &db, const s
 
 }  // namespace
 
+Database::Session::Session(const std::string &conninfo) : db(connect(conninfo, raw)) {}
+
 Database::Database(const Config &config) : config_(config), primary_(config.primary) {
-  auto role = configure(primary_);
+  auto role = configure(primary_.db, primary_.oids);
   if (!config.cold.empty()) {
-    cold_ = std::make_unique<pqxx::connection>(config.cold);
-    if (role != storage::Role::Hot || configure(*cold_) != storage::Role::Cold)
+    cold_ = std::make_unique<Session>(config.cold);
+    if (role != storage::Role::Hot || configure(cold_->db, cold_->oids) != storage::Role::Cold)
       throw std::invalid_argument("--pg-cold requires hot and cold history databases");
   }
 }
@@ -155,8 +191,8 @@ std::vector<TraceInventory> Database::expand(std::vector<Seqno> ends) {
       }
     }
   };
-  load(primary_);
-  if (!ends.empty() && cold_) load(*cold_);
+  load(primary_.db);
+  if (!ends.empty() && cold_) load(cold_->db);
   if (!ends.empty()) throw std::runtime_error("missing block " + std::to_string(ends.front()));
   return rows;
 }
@@ -189,16 +225,16 @@ void Database::resolve(std::span<Target> targets) {
       }
     }
   };
-  load(primary_, false);
-  if (!ids.empty()) load(*cold_, true);
+  load(primary_.db, false);
+  if (!ids.empty()) load(cold_->db, true);
 }
 
 void Database::inspect(std::span<Target> targets) {
   if (targets.empty()) return;
   // A hot partition can start before the very first imported block.
   // Route repairs by block presence and traces by their resolved metadata.
-  inspect_route(targets, Route::hot, primary_);
-  if (cold_) inspect_route(targets, Route::cold, *cold_);
+  inspect_route(targets, Route::hot, primary_.db);
+  if (cold_) inspect_route(targets, Route::cold, cold_->db);
 }
 
 void Database::inspect_route(std::span<Target> targets, Route route, pqxx::connection &db) {
@@ -253,11 +289,16 @@ std::size_t Database::write(std::span<const PreparedTarget> batch, const std::st
   if (archive) {
     // A missing trace in a block still owned by hot is not permission to
     // edit the archive. Release hot relation locks before the cold write.
-    pqxx::read_transaction hot(primary_);
+    pqxx::read_transaction hot(primary_.db);
     if (!hot.exec("SELECT 1 FROM blocks WHERE workchain=-1 AND mc_block_seqno=ANY($1::int[]) LIMIT 1",
                   pqxx::params{ends}).empty()) throw Deferred("hot_block_present");
   }
-  auto transaction = begin_reclassification(route == Route::cold ? *cold_ : primary_, ends);
+  ActionBatch rows;
+  for (const auto &item : batch)
+    for (const auto &trace : item.traces) rows.append(trace.data);
+  auto copies = rows.take(true);
+  auto &session = archive ? *cold_ : primary_;
+  auto transaction = begin_reclassification(session.db, ends);
   const auto bounds = PartitionManagerPostgres::classification_bounds(*transaction, cold_ && route == Route::hot);
   if (ends.front() < bounds.first || ends.back() > bounds.second) throw Deferred("route_changed");
   auto &tx = *transaction;
@@ -272,6 +313,7 @@ std::size_t Database::write(std::span<const PreparedTarget> batch, const std::st
     const auto &actual = t.trace ? metadata[*t.trace] : block->second.traces;
     if (t.inventory != actual) throw Deferred("inventory_changed");
   }
+  for (const auto &copy : copies) copy_rows(session.raw, copy);
   auto changed = replace(tx, batch);
   std::vector<std::int32_t> tasks;
   for (const auto &item : batch) {
@@ -286,7 +328,7 @@ std::size_t Database::write(std::span<const PreparedTarget> batch, const std::st
   if (archive) {
     // Validate ownership before committing cold. If the second commit fails,
     // a later claim compares the already written rows and skips them.
-    pqxx::work queue(primary_);
+    pqxx::work queue(primary_.db);
     acknowledge(queue);
     tx.commit();
     queue.commit();

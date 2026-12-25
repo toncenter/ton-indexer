@@ -13,13 +13,28 @@ class CopyBinaryRows {
   struct Jsonb {
     std::string_view text;
   };
+  struct Numeric {
+    std::string digits;
+    unsigned precision;
+  };
+  struct Array {
+    std::uint32_t element_oid;
+    const std::vector<std::string>& elements;
+  };
+
+  template <typename... Fields>
+  static void write_to(std::string& out, const Fields&... fields) {
+    put16(out, sizeof...(fields));
+    (field(out, fields), ...);
+  }
 
   template <typename... Fields>
   void write(const Fields&... fields) {
-    if (chunks_.empty() || chunks_.back().size() >= 65536) chunks_.emplace_back().reserve(65536);
-    auto& out = chunks_.back();
-    put16(out, sizeof...(fields));
-    (field(out, fields), ...);
+    write_to(chunk(), fields...);
+  }
+
+  void append_rows(std::string_view rows) {
+    if (!rows.empty()) chunk().append(rows);
   }
 
   void append(CopyBinaryRows part) {
@@ -38,6 +53,11 @@ class CopyBinaryRows {
 
  private:
   PreparedCopyBatch::Chunks chunks_;
+
+  std::string& chunk() {
+    if (chunks_.empty() || chunks_.back().size() >= 65536) chunks_.emplace_back().reserve(65536);
+    return chunks_.back();
+  }
 
   static void put16(std::string& out, std::uint16_t n) {
     out.push_back(static_cast<char>(n >> 8));
@@ -61,9 +81,18 @@ class CopyBinaryRows {
 
   static void field(std::string& out, std::uint64_t n) {
     if (n > INT64_MAX) throw std::overflow_error("COPY bigint out of range");
+    field(out, static_cast<std::int64_t>(n));
+  }
+
+  static void field(std::string& out, std::int64_t n) {
     put32(out, 8);
-    put32(out, n >> 32);
+    put32(out, static_cast<std::uint64_t>(n) >> 32);
     put32(out, n);
+  }
+
+  static void field(std::string& out, bool value) {
+    put32(out, 1);
+    out.push_back(value);
   }
 
   static void field(std::string& out, std::string_view bytes) {
@@ -99,12 +128,15 @@ class CopyBinaryRows {
 
   static void field(std::string& out, const td::RefInt256& amount) {
     if (amount.is_null()) return put32(out, UINT32_MAX);
-    const auto text = amount->to_dec_string();
-    std::string_view digits(text);
+    field(out, Numeric{amount->to_dec_string(), 38});
+  }
+
+  static void field(std::string& out, const Numeric& amount) {
+    std::string_view digits(amount.digits);
     const bool negative = digits.starts_with('-');
     if (negative) digits.remove_prefix(1);
-    if (digits.empty() || digits.size() > 38 || digits.find_first_not_of("0123456789") != digits.npos) {
-      throw std::overflow_error("Invalid numeric(38,0) account balance");
+    if (digits.empty() || digits.size() > amount.precision || digits.find_first_not_of("0123456789") != digits.npos) {
+      throw std::overflow_error("Invalid COPY numeric");
     }
     // PostgreSQL numeric is big-endian base 10000, with weight measured from the units group.
     const auto groups = digits == "0" ? 0 : (digits.size() + 3) / 4;
@@ -120,6 +152,19 @@ class CopyBinaryRows {
       put16(out, group);
       digits.remove_prefix(width);
     }
+  }
+
+  static void field(std::string& out, Array array) {
+    std::size_t length = array.elements.empty() ? 12 : 20;
+    for (const auto& element : array.elements) length += 4 + element.size();
+    int4(out, length);
+    put32(out, array.elements.empty() ? 0 : 1);
+    put32(out, 0);
+    put32(out, array.element_oid);
+    if (array.elements.empty()) return;
+    int4(out, array.elements.size());
+    put32(out, 1);
+    for (const auto& element : array.elements) field(out, element);
   }
 
   static void field(std::string& out, const std::vector<unsigned long long>& methods) {

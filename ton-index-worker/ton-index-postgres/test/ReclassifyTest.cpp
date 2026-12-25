@@ -27,6 +27,7 @@ RunReport replay(std::span<const Target> targets) {
       a.action_id = td::base64_encode(row.trace_id.as_slice());
       a.type = "unknown";
       a.accounts = {"0:" + std::string(64, 'A')};
+      if (fixture == "no-accounts") a.accounts.clear();
       block.traces.push_back({trace, TraceOutcome::classified, {a}, {}});
     }
     if (!block.traces.empty()) {
@@ -44,6 +45,7 @@ RunReport replay(std::span<const Target> targets) {
       if (fixture == "wrong_end") ++last.trace.mc_seqno_end;
       if (fixture == "wrong_nodes") ++last.trace.nodes_;
       if (fixture == "duplicate") block.traces.push_back(last);
+      if (fixture == "duplicate-action") last.rows.push_back(last.rows.front());
       if (fixture == "missing") block.traces.pop_back();
       if (fixture == "extra") {
         auto extra = last;

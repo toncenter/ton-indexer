@@ -17,7 +17,10 @@ It checks transaction IDs for blocks, actions and account links, empty blocks,
 capped traces with and without a summary, whole-trace fallback, and rollback
 when classification is missing, incomplete or rejected. Forced archive replay
 with MCH replaces obsolete actions and account links, clears empty blocks,
-and preserves prior diagnostics across a lost COMMIT reply.
+and preserves prior diagnostics across a lost COMMIT reply. Binary COPY
+fixtures cover pgton arrays, duplicate addresses, non-byte-aligned addresses,
+78-digit amounts, nullable fields, byte-exact payloads and a rejected link
+after its action was inserted.
 Metrics-only and mixed batches face both a deferred COMMIT failure and
 a dropped successful reply. The test verifies account deltas, deployments,
 transaction IDs, unchanged actions and rejection of a conflicting MC root.
@@ -27,7 +30,8 @@ escaping and integer bounds. For a replay of historical blocks against a
 v1.3 reference, see [cold archive checks](../../../tests/pg-archive/README.md).
 
 The `reclassify_postgres` test covers trace selection, whole-block repair,
-idempotent retries, rollback, the live frontier, partition rotation and
+empty participant sets, duplicate action IDs, idempotent retries, rollback,
+the live frontier, partition rotation and
 routing expired blocks from a hot queue to cold.
 
 The live test checks startup roles, explicit archive initialization, leader

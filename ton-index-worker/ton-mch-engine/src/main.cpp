@@ -52,7 +52,7 @@ int main(int argc, char *argv[]) {
   p.add_option('\0', "actions-msgpack-test",
                "Write-back writer self-test (mch::Action -> the msgpack `actions` blob)",
                [&]() { actions_msgpack_test_mode = true; });
-  p.add_option('\0', "actions-json-test", "Action JSON rows against PostgreSQL DDL",
+  p.add_option('\0', "actions-json-test", "Check action data JSON for classification dumps",
                [&]() { actions_json_test_mode = true; });
   p.add_option('\0', "celldb-tier2-test",
                "Celldb tier-2 lookup self-test (tier shape equality, jvault chain, memo/budget)",

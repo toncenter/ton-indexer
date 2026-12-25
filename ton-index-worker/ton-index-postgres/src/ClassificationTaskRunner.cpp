@@ -307,7 +307,7 @@ void ClassificationTaskRunner::replay_finished(std::size_t slot, td::Result<mch:
 void ClassificationTaskRunner::collect(Target &t, const mch::BlockClassification &block) {
   Prepared item;
   try {
-    item = prepare_replacement(t, block);
+    item = db_->prepare_replacement(t, block);
   } catch (const std::runtime_error &e) {
     return reject(t, mch::bounded_reason(e.what()), true);
   }

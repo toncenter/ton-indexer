@@ -7,12 +7,11 @@
 
 namespace mch::tasks {
 namespace {
-PreparedTrace serialize(const TraceClassificationResult &result) {
+PreparedTrace serialize(const TraceClassificationResult &result, ActionOids oids) {
   const auto &trace = result.trace;
-  const auto ctx = row_context(trace);
-  PreparedTrace rows{ctx.trace_id, static_cast<Seqno>(trace.mc_seqno_end)};
+  PreparedTrace rows{td::base64_encode(trace.trace_id.as_slice()), static_cast<Seqno>(trace.mc_seqno_end)};
   if (result.skipped_payload_actions || !result.failure_reason.empty() || is_failure_outcome(result.outcome))
-    throw std::runtime_error("classification_error trace=" + ctx.trace_id + " " +
+    throw std::runtime_error("classification_error trace=" + rows.id + " " +
                              (result.skipped_payload_actions ? "payload" : bounded_reason(result.failure_reason)));
   if (result.outcome == TraceOutcome::skipped_lone_tick_tock) {
     if (trace.nodes_ != 1) throw std::runtime_error("invalid_tick_tock");
@@ -22,27 +21,18 @@ PreparedTrace serialize(const TraceClassificationResult &result) {
     const auto &summary = result.capped_summary;
     if (!summary || summary->tx_count != trace.nodes_ || summary->accounts.empty())
       throw std::runtime_error("incomplete_capped_trace");
-    Action action;
-    action.action_id = ctx.trace_id;
-    action.type = "unknown";
-    action.start_lt = trace.start_lt;
-    action.start_utime = trace.start_utime;
-    action.end_lt = ctx.trace_end_lt;
-    action.end_utime = ctx.trace_end_utime;
-    action.mc_seqno_end = trace.mc_seqno_end;
-    action.success = summary->success;
-    action.accounts = summary->accounts;
-    rows.data = action_rows_json({&action, 1}, ctx);
+    rows.data = encode_capped(trace, *summary, oids);
   } else {
     if (result.outcome != TraceOutcome::classified || result.rows.empty())
       throw std::runtime_error("incomplete_classification");
-    rows.data = action_rows_json(result.rows, ctx);
+    rows.data = encode_actions(trace, result.rows, oids);
   }
   return rows;
 }
 }  // namespace
 
-PreparedTarget prepare_replacement(Target &target, const BlockClassification &block) {
+PreparedTarget Database::prepare_replacement(Target &target, const BlockClassification &block) const {
+  const auto oids = (target.route == Route::cold ? *cold_ : primary_).oids;
   if (target.trace && (target.inventory.size() != 1 ||
       td::base64_encode(target.inventory.front().trace_id.as_slice()) != *target.trace))
     throw std::runtime_error("scope_mismatch");
@@ -68,8 +58,8 @@ PreparedTarget prepare_replacement(Target &target, const BlockClassification &bl
     if (!row || trace.mc_seqno_end != target.end || trace.mc_seqno_start != row->mc_seqno_start ||
         trace.nodes_ != row->nodes)
       throw std::runtime_error("incomplete_classification");
-    const auto &rows = prepared.traces.emplace_back(serialize(result));
-    prepared.bytes += rows.data.actions.size() + rows.data.accounts.size();
+    const auto &rows = prepared.traces.emplace_back(serialize(result, oids));
+    prepared.bytes += rows.data.size();
   }
   if (prepared.traces.size() != expected.size()) throw std::runtime_error("incomplete_classification");
   return prepared;
@@ -81,23 +71,10 @@ namespace {
 struct RowBatch {
   std::vector<std::string> ids;
   std::vector<std::uint32_t> ends;
-  std::string actions{"["}, accounts{"["};
-
-  static void append(std::string &dest, const std::string &array) {
-    if (array.size() <= 2) return;
-    if (dest.size() > 1) dest.push_back(',');
-    dest.append(array, 1, array.size() - 2);
-  }
 
   void add(const PreparedTrace &trace) {
     ids.push_back(trace.id);
     ends.push_back(trace.end);
-    append(actions, trace.data.actions);
-    append(accounts, trace.data.accounts);
-  }
-  void finish() {
-    actions.push_back(']');
-    accounts.push_back(']');
   }
 };
 
@@ -113,7 +90,7 @@ constexpr auto kScope =
 // Equal counts per pair and no missing rows (including duplicates) imply equality.
 std::string compare_sql(const std::string &table) {
   return "WITH selected AS MATERIALIZED (SELECT * FROM " + std::string(kSelected) + "), "
-         "wanted AS MATERIALIZED (SELECT * FROM jsonb_populate_recordset(NULL::" + table + ",$3::jsonb)), "
+         "wanted AS MATERIALIZED (TABLE pg_temp.stage_" + table + "), "
          "actual AS MATERIALIZED (SELECT a.* FROM " + table + " a JOIN selected s USING(trace_id,trace_mc_seqno_end) "
          "WHERE " + kScope + "), "
          "missing AS (TABLE wanted EXCEPT ALL TABLE actual), "
@@ -133,9 +110,10 @@ std::string delete_sql(const std::string &table) {
 }
 
 std::string insert_sql(const std::string &table) {
-  return "WITH wanted AS MATERIALIZED (SELECT * FROM jsonb_populate_recordset(NULL::" + table + ",$1::jsonb)), "
+  return "WITH wanted AS MATERIALIZED (SELECT a.* FROM pg_temp.stage_" + table + " a JOIN " + kSelected +
+         " USING(trace_id,trace_mc_seqno_end)), "
          "inserted AS (INSERT INTO " + table + " TABLE wanted RETURNING *) "
-         "SELECT count(*)=jsonb_array_length($1::jsonb) AND NOT EXISTS (TABLE wanted EXCEPT ALL TABLE inserted) "
+         "SELECT count(*)=(SELECT count(*) FROM wanted) AND NOT EXISTS (TABLE wanted EXCEPT ALL TABLE inserted) "
          "FROM inserted";
 }
 }  // namespace
@@ -148,9 +126,8 @@ std::size_t Database::replace(pqxx::dbtransaction &txn, std::span<const Prepared
   for (const auto &item : batch)
     for (const auto &trace : item.traces) all.add(trace);
   if (all.ids.empty()) return 0;
-  all.finish();
-  const auto actions = txn.exec(compare_actions, pqxx::params{all.ids, all.ends, all.actions});
-  const auto links = txn.exec(compare_links, pqxx::params{all.ids, all.ends, all.accounts});
+  const auto actions = txn.exec(compare_actions, pqxx::params{all.ids, all.ends});
+  const auto links = txn.exec(compare_links, pqxx::params{all.ids, all.ends});
   if (actions.size() != all.ids.size() || links.size() != all.ids.size())
     throw ReplacementError("comparison_scope_mismatch");
 
@@ -170,13 +147,12 @@ std::size_t Database::replace(pqxx::dbtransaction &txn, std::span<const Prepared
     }
   }
   if (changed.ids.empty()) return 0;
-  changed.finish();
   if (txn.exec(delete_links, pqxx::params{changed.ids, changed.ends}).affected_rows() != old_links ||
       txn.exec(delete_actions, pqxx::params{changed.ids, changed.ends}).affected_rows() != old_actions)
     throw ReplacementError("incomplete_delete");
-  if (!txn.query_value<bool>(insert_actions, pqxx::params{changed.actions}))
+  if (!txn.query_value<bool>(insert_actions, pqxx::params{changed.ids, changed.ends}))
     throw ReplacementError("action_write_mismatch");
-  if (!txn.query_value<bool>(insert_links, pqxx::params{changed.accounts}))
+  if (!txn.query_value<bool>(insert_links, pqxx::params{changed.ids, changed.ends}))
     throw ReplacementError("account_write_mismatch");
   return changed.ids.size();
 }

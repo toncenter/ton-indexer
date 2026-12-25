@@ -210,7 +210,6 @@ add_library(mch-classify STATIC
     src/BuildDriver.cpp
     src/ActionBuild.cpp
     src/ActionPayload.cpp
-    src/ActionJson.cpp
     src/GhostExternal.cpp
     src/ClassifyCore.cpp
     src/SchemaTraceLoader.cpp
@@ -334,6 +333,7 @@ add_executable(ton-mch-engine
     harness/RedisActionSerializeTest.cpp
     harness/CelldbTier2LookupTest.cpp
     harness/ClassifyCoreTest.cpp
+    src/ActionJson.cpp
     harness/ActionJsonTest.cpp
     harness/GhostExternalTest.cpp
     harness/ExprVectorsTest.cpp

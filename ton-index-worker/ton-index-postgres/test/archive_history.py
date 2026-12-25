@@ -27,7 +27,7 @@ def exercise(binary, env, psql):
     # pg_current_xact_id() reports the top-level xid even inside a savepoint.
     sql("""
         ALTER TABLE action_accounts DROP CONSTRAINT reject_all;
-        ALTER TABLE actions ADD CONSTRAINT test_reject CHECK (type <> 'reject');
+        ALTER TABLE action_accounts ADD CONSTRAINT test_reject CHECK (type <> 'reject');
         CREATE FUNCTION check_xid() RETURNS trigger LANGUAGE plpgsql AS $$
         DECLARE history_xid xid;
         BEGIN
@@ -53,9 +53,17 @@ def exercise(binary, env, psql):
     asyncio.run(fault(binary, env, "lost-commit"))
     assert sql("SELECT count(*) FROM _classifier_failed_traces") == "2"
     assert sql("SELECT array_agg(type ORDER BY end_lt) FROM actions") == "{unknown,valid,unknown,unknown,unknown}"
-    assert sql("SELECT count(*) FROM action_accounts WHERE trace_end_utime=4294967295") == "5"
+    assert sql("SELECT count(*) FROM action_accounts WHERE trace_end_utime=4294967295") == "6"
     assert sql("SELECT count(*) FROM actions a JOIN action_accounts aa USING(trace_id,action_id,trace_mc_seqno_end) "
-               "WHERE a.accounts=ARRAY[aa.account] AND aa.type=a.type") == "5"
+               "WHERE aa.account=ANY(a.accounts) AND aa.type=a.type") == "6"
+    assert sql("""SELECT amount,value,opcode,source,destination,asset,asset2 IS NULL,encode(payload,'hex'),
+                         tx_hashes=ARRAY[action_id,parent_action_id],ancestor_type=ARRAY['p,1','p2']::varchar[],
+                         trace_external_hash_norm=parent_action_id,trace_external_hash<>parent_action_id,
+                         accounts=ARRAY[('-1:'||repeat('A',64))::tonaddr,('0:'||repeat('0',64))::tonaddr]
+                  FROM actions WHERE end_lt=91""") == (
+        f"{2**256-1}|-123450000|-123|var$-1:9:AB8|ext$5:F8|addr_none|t|0100ff|t|t|t|t|t")
+    assert sql("SELECT count(*) FROM actions WHERE type='unknown' AND tx_hashes='{}' AND ancestor_type='{}' "
+               "AND amount IS NULL AND value IS NULL AND opcode IS NULL AND parent_action_id IS NULL") == "4"
     assert sql("SELECT success,encode(payload,'hex') FROM actions WHERE trace_mc_seqno_end=10") == "f|0180"
     assert sql("SELECT type FROM actions WHERE end_lt=92") == "unknown"
     assert sql("SELECT f.error FROM _classifier_failed_traces f JOIN actions a USING (trace_id) "

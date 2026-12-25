@@ -143,7 +143,7 @@ std::vector<InsertTaskStruct> skip_existing(std::vector<InsertTaskStruct>& tasks
   return metrics_only;
 }
 
-std::shared_ptr<const mch::PreparedBlock> prepare_block_actions(const InsertTaskStruct& task) {
+std::shared_ptr<const mch::PreparedBlock> prepare_block_actions(const InsertTaskStruct& task, mch::ActionOids oids) {
   const auto& parsed = *task.parsed_block_;
   if (!parsed.classification_) throw std::runtime_error("Missing block classification at MC " + std::to_string(task.mc_seqno_));
   // A successful empty result is only valid if no completed trace is missing.
@@ -157,7 +157,7 @@ std::shared_ptr<const mch::PreparedBlock> prepare_block_actions(const InsertTask
     }
   }
   if (!expected.empty()) throw std::runtime_error("Missing trace classification at MC " + std::to_string(task.mc_seqno_));
-  return mch::prepare_actions(task.mc_seqno_, *parsed.classification_);
+  return mch::prepare_actions(task.mc_seqno_, *parsed.classification_, oids);
 }
 
 Task<td::Unit> persist(Id db, const HistoryTransaction& work) {
@@ -202,6 +202,17 @@ td::actor::Task<td::Unit> HistoryWriter::run(std::vector<InsertTaskStruct> tasks
 #endif
   InsertManagerInterface::InsertResult inserted;
   if (live_) inserted.is_leader = true;
+  if (connection_.empty()) {
+    connection_ = td::actor::create_actor<pg::PgConnectionActor>(
+        td::actor::ActorOptions().with_name("HistoryDB").with_poll(), conninfo_);
+  }
+  if (classifier_ && !action_oids_) {
+    auto reply = co_await send(connection_.get(), {.sql = mch::ActionOids::query}).wrap();
+    if (reply.is_error()) LOG(FATAL) << "Cannot read action type OIDs: " << reply.error();
+    auto* result = reply.ok().result.get();
+    action_oids_ = mch::ActionOids{static_cast<std::uint32_t>(std::stoul(PQgetvalue(result, 0, 0))),
+                                  static_cast<std::uint32_t>(std::stoul(PQgetvalue(result, 0, 1)))};
+  }
   PreparedCopyBatch batch;
   Roots roots;
   mch::PreparedActions actions;
@@ -218,7 +229,7 @@ td::actor::Task<td::Unit> HistoryWriter::run(std::vector<InsertTaskStruct> tasks
     if (!tasks.empty()) {
       batch = prepare_history(tasks, force_, bodies_);
       if (classifier_) {
-        for (const auto& task : tasks) actions.emplace(task.mc_seqno_, prepare_block_actions(task));
+        for (const auto& task : tasks) actions.emplace(task.mc_seqno_, prepare_block_actions(task, *action_oids_));
       }
     }
     if (gramstat_) {
@@ -230,10 +241,6 @@ td::actor::Task<td::Unit> HistoryWriter::run(std::vector<InsertTaskStruct> tasks
     for (auto& task : tasks) task.parsed_block_.reset();
   } catch (const std::exception& e) {
     LOG(FATAL) << "Cannot prepare history starting at " << first << ": " << e.what();
-  }
-  if (connection_.empty()) {
-    connection_ = td::actor::create_actor<pg::PgConnectionActor>(
-        td::actor::ActorOptions().with_name("HistoryDB").with_poll(), conninfo_);
   }
   HistoryTransaction work{batch, actions, roots, force_, gramstat_, live_, roots.rbegin()->first};
 #ifdef TON_BENCH_LIVE_LATENCY

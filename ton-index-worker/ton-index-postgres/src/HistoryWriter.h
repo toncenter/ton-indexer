@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ActionCopy.h"
 #include "InsertManagerBase.h"
 #include "PgConnectionActor.h"
 #include "ProgressTracker.h"
@@ -38,6 +39,7 @@ class HistoryWriter final : public td::actor::Actor {
   td::actor::Task<td::Unit> run(std::vector<InsertTaskStruct> tasks, td::Promise<td::Unit> done);
   std::string conninfo_;
   bool force_, gramstat_, classifier_;
+  std::optional<mch::ActionOids> action_oids_;
   storage::Bodies bodies_;
   std::optional<LiveHistory> live_;
   std::shared_ptr<const ExistingBlocks> existing_;

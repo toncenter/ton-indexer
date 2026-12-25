@@ -163,6 +163,13 @@ def standalone(root, db):
                            FROM actions a JOIN action_accounts aa USING(trace_id,action_id,trace_mc_seqno_end)
                            WHERE trace_id='{a}'""") == "t"
 
+    enqueue(db, "--mch-enqueue-blocks", path)
+    assert drain(db, mode="no-accounts")["changed_traces"] == 2
+    assert sql(db, "SELECT count(*) FROM actions WHERE accounts='{}'") == "2"
+    assert sql(db, f"SELECT count(*) FROM action_accounts WHERE trace_id IN ('{a}','{b}')") == "0"
+    enqueue(db, "--mch-enqueue-blocks", path)
+    assert drain(db)["changed_traces"] == 2
+
     # A row error rolls back both tables and the acknowledgement, leaving other targets eligible.
     sql(db, f"""UPDATE actions SET type='old';
         ALTER TABLE actions ADD CONSTRAINT reject_a CHECK(trace_id<>'{a}' OR type='old')""")
@@ -172,7 +179,8 @@ def standalone(root, db):
     assert report["completed"] == report["remaining"] == report["failed"] == 1
     assert versions(db, a) == before
     sql(db, "ALTER TABLE actions DROP CONSTRAINT reject_a")
-    for mode in ("partial", "wrong_start", "wrong_end", "wrong_nodes", "broken", "missing", "extra", "duplicate"):
+    for mode in ("partial", "wrong_start", "wrong_end", "wrong_nodes", "broken", "missing", "extra", "duplicate",
+                 "duplicate-action"):
         retry(db)
         assert drain(db, mode=mode)["failed"] == 1 and versions(db, a) == before
     for table, assignment in (("actions", f"action_id := '{d}'"), ("action_accounts", f"account := '0:{'C'*64}'")):
