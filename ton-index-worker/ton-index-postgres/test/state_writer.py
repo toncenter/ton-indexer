@@ -98,7 +98,8 @@ def exercise(binary, migrate, env, psql, prefix, external, role):
         assert sql("""SELECT balance, balance_extra_currencies->>'42', last_trans_lt, source_mc_seqno
                       FROM latest_account_states
                       WHERE account::text LIKE '0:111%'""") == f"{2**120-1}|10000|1050|105"
-        assert sql("SELECT balance FROM latest_account_states WHERE account::text LIKE '0:222%'") == "0"
+        assert sql("SELECT balance,balance_extra_currencies IS NULL FROM latest_account_states "
+                   "WHERE account::text LIKE '0:222%'") == "0|t"
         assert sql("""SELECT lower(right(writer::text,1)),write_lt,source_mc_seqno,write_op
                       FROM dns_wallet_writers ORDER BY write_lt""") == "c|1009|101|change_dns_record\nd|1040|104|edit_content"
         rows = {table: sql(f"SELECT to_jsonb(t)-'id' FROM {table} t ORDER BY 1") for table in tables}

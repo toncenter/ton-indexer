@@ -118,6 +118,7 @@ create table transactions
     compute_success                               boolean,
     compute_msg_state_used                        boolean,
     compute_account_activated                     boolean,
+    -- To save space, zero VM hashes are stored as NULL when compute_skipped is false.
     compute_vm_init_state_hash                    tonhash,
     compute_vm_final_state_hash                   tonhash,
     action_success                                boolean,
@@ -129,6 +130,7 @@ create table transactions
 
     account                                       tonaddr not null,
     total_fees                                    numeric(38,0) not null,
+    -- To save space, all empty extra currency maps are stored as NULL.
     total_fees_extra_currencies                   jsonb,
     account_state_balance_before                  numeric(38,0),
     account_state_balance_extra_currencies_before jsonb,
@@ -161,6 +163,7 @@ create table messages
     source                 tonaddr,
     destination            tonaddr,
     value                  numeric(38,0),
+    -- To save space, an empty map is stored as NULL when value is present.
     value_extra_currencies jsonb,
     fwd_fee                numeric(38,0),
     ihr_fee                numeric(38,0),
@@ -288,7 +291,8 @@ create table actions
     trace_mc_seqno_end                    integer not null,
     parent_action_id                      tonhash,
     ancestor_type                         varchar[] default '{}',
-    value_extra_currencies                jsonb     default '{}'::jsonb,
+    -- To save space, an empty extra currency map is stored as NULL.
+    value_extra_currencies                jsonb,
     payload                               bytea not null,
     primary key (trace_id, action_id, trace_mc_seqno_end)
 ) partition by range (trace_mc_seqno_end);

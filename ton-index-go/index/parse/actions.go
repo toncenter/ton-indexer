@@ -1373,6 +1373,7 @@ func ScanRawAction(row pgx.Row) (*models.RawAction, error) {
 	if err != nil {
 		return nil, err
 	}
+	act.ExtraCurrencies = currenciesOrEmpty(act.ExtraCurrencies)
 	if err := DecodeActionPayload(payload, &act); err != nil {
 		return &act, fmt.Errorf("trace_id=%v action_id=%v: %w", act.TraceId, act.ActionId, err)
 	}

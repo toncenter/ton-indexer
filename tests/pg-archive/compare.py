@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 
+ZERO_HASH = base64.b64encode(bytes(32)).decode()
 EMPTY = base64.b64encode(sha256(b"\x00\x00").digest()).decode()
 REFERENCE = (os.environ["REFERENCE_DB"], os.environ["REFERENCE_PORT"])
 COLD = (os.environ["PGDATABASE"], os.environ["PGPORT"])
@@ -30,6 +31,23 @@ def compare(table, left, right):
         raise AssertionError(f"{table}: missing {sum((old-new).values())}, extra {sum((new-old).values())}"
                              f"\n{next(iter(old-new), '')[:500]}\n{next(iter(new-old), '')[:500]}")
     print(table, len(right))
+
+
+def restore_currencies(row, field, present=True):
+    if present and row[field] is None:
+        row[field] = {}
+
+
+def restore_transaction(tx):
+    if tx["compute_skipped"] is False:
+        for field in ("compute_vm_init_state_hash", "compute_vm_final_state_hash"):
+            if tx[field] is None:
+                tx[field] = ZERO_HASH
+    restore_currencies(tx, "total_fees_extra_currencies")
+    restore_currencies(tx, "credit_extra_currencies", tx["credit"] is not None)
+    for side in ("before", "after"):
+        known = tx[f"account_state_status_{side}"] is not None
+        restore_currencies(tx, f"account_state_balance_extra_currencies_{side}", known)
 
 
 def check_states(transactions):
@@ -68,6 +86,8 @@ def compare_classification():
     for table in ("actions", "action_accounts"):
         left, right = read(REFERENCE, table), read(COLD, table)
         if table == "actions":
+            for action in right:
+                restore_currencies(action, "value_extra_currencies")
             columns = set(right[0]) if right else set()
             assert len(columns) == 30 and all(row["payload"] for row in right)
             assert all(k.endswith("_data") or k == "extra" for k in set(left[0]) - columns)
@@ -114,6 +134,8 @@ def main():
             if control := os.environ.get("COLD_CONTROL_DB"):
                 compare("dns_auction_events", read((control, COLD[1]), "dns_auction_events"), read(COLD, "dns_auction_events"))
                 compare("all transaction fields", read((control, COLD[1]), table), right)
+            for tx in right:
+                restore_transaction(tx)
             check_states(right)
         elif table == "traces":
             left = [t for t in left if t.pop("state") == "complete"]
@@ -122,6 +144,8 @@ def main():
                 t.pop("pending_edges_")
                 t.pop("classification_state")
         elif table == "messages":
+            for msg in right:
+                restore_currencies(msg, "value_extra_currencies", msg["value"] is not None)
             hashes = {m[k] for m in right for k in ("body_hash", "init_state_hash") if m[k]}
             print("init_state references", sum(m["init_state_hash"] is not None for m in right))
         elif table == "message_contents":

@@ -7,6 +7,7 @@ create table latest_account_states
     account                  tonaddr   not null primary key,
     hash                     tonhash   not null,
     balance                  numeric(38,0) not null,
+    -- To save space, an empty extra currency map is stored as NULL.
     balance_extra_currencies jsonb,
     account_status           account_status_type not null,
     last_trans_hash          tonhash not null,

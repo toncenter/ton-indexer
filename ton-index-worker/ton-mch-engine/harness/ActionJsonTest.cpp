@@ -39,13 +39,17 @@ void check_action(const Action &action, const ActionRowContext &ctx) {
   for (const auto *name : {"trace_id", "action_id", "start_lt", "end_lt", "start_utime", "end_utime",
                            "mc_seqno_end", "trace_end_lt", "trace_external_hash", "trace_external_hash_norm",
                            "trace_end_utime", "trace_mc_seqno_end", "type", "success", "tx_hashes",
-                           "parent_action_id", "ancestor_type", "value_extra_currencies", "payload"}) {
+                           "parent_action_id", "ancestor_type", "payload"}) {
     require(jfield(row, td::Slice(name)) != nullptr, action.action_id + "." + name, "missing row field");
   }
   const auto *currencies = jfield(row, "value_extra_currencies");
-  require(currencies->type() == JsonType::Object, action.action_id + ".value_extra_currencies", "expected object");
-  require(currencies->get_object().field_count() == action.value_extra_currencies.size(),
-          action.action_id + ".value_extra_currencies", "wrong currency count");
+  if (action.value_extra_currencies.empty()) {
+    require(!currencies, action.action_id, "empty currencies must be omitted");
+  } else {
+    require(currencies && currencies->type() == JsonType::Object &&
+                currencies->get_object().field_count() == action.value_extra_currencies.size(),
+            action.action_id, "wrong extra currencies");
+  }
   for (const auto &[id, amount] : action.value_extra_currencies) {
     require(jstr(*currencies, std::to_string(id)) == amount,
             action.action_id + ".value_extra_currencies." + std::to_string(id), "wrong amount");

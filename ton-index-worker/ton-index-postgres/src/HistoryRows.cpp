@@ -3,12 +3,12 @@
 #include "CopyBinaryRows.h"
 #include "CreatePqKeys.h"
 #include "DataParser.h"
+#include "ExtraCurrencies.h"
 #include "GramstatPostgres.h"
 #include "TokenStatesPostgres.h"
 #include "ValidatorRoundResultsPostgres.h"
 #include "convert-utils.h"
 #include "postgresql_tools.h"
-#include "td/utils/JsonBuilder.h"
 #include "vm/cells/CellBuilder.h"
 
 #include <algorithm>
@@ -16,15 +16,9 @@
 #include <stdexcept>
 #include <unordered_map>
 
-std::string extra_currencies_to_json_string(const std::map<uint32_t, td::RefInt256> &extra_currencies) {
-  td::JsonBuilder extra_currencies_json;
-  auto obj = extra_currencies_json.enter_object();
-  for (auto &currency : extra_currencies) {
-    obj(std::to_string(currency.first), currency.second->to_dec_string());
-  }
-  obj.leave();
-
-  return extra_currencies_json.string_builder().as_cslice().str();
+static std::optional<td::Bits256> vm_state_hash(const td::Bits256& hash) {
+  if (hash.is_zero()) return std::nullopt;
+  return hash;
 }
 
 #define PREPARED_ROW_AS_TUPLE(...) \
@@ -374,7 +368,7 @@ class HistoryStates {
     if (inserted) {
       static const td::Bits256 none = vm::CellBuilder{}.store_long(0, 1).finalize()->get_hash().bits();
       if (hash == none) {
-        row = Fields{td::make_refint(0), "{}", "nonexist", {}, {}, {}};
+        row = Fields{td::make_refint(0), {}, "nonexist", {}, {}, {}};
       } else if (auto known = known_.find(hash); known != known_.end()) {
         row = fields(*known->second, tx.account);
       } else if (parsed_.cell_db_reader_) {
@@ -399,7 +393,7 @@ class HistoryStates {
  private:
   static Fields fields(const schema::AccountState& state, const block::StdAddress& address) {
     if (state.account != address) throw std::runtime_error("Account address mismatch: " + state.hash.to_hex());
-    return {state.balance.grams, extra_currencies_to_json_string(state.balance.extra_currencies),
+    return {state.balance.grams, extra_currencies_json(state.balance.extra_currencies),
             state.account_status, state.frozen_hash, state.data_hash, state.code_hash};
   }
 
@@ -445,7 +439,7 @@ void insert_transactions(PostgresTableTarget txn, const std::vector<InsertTaskSt
 
   using credit_ph_tuple = std::tuple<std::optional<td::RefInt256>, std::optional<td::RefInt256>, std::optional<std::string>>;
   auto store_credit_ph = [](const schema::TrCreditPhase& credit_ph) -> credit_ph_tuple {
-    return {credit_ph.due_fees_collected, credit_ph.credit.grams, extra_currencies_to_json_string(credit_ph.credit.extra_currencies)};
+    return {credit_ph.due_fees_collected, credit_ph.credit.grams, extra_currencies_json(credit_ph.credit.extra_currencies)};
   };
   auto store_empty_credit_ph = [&]() -> credit_ph_tuple {
     return {std::nullopt, std::nullopt, std::nullopt};
@@ -467,7 +461,7 @@ void insert_transactions(PostgresTableTarget txn, const std::vector<InsertTaskSt
         return {false, std::nullopt, arg.success, arg.msg_state_used, arg.account_activated,
                 arg.gas_fees, arg.gas_used, arg.gas_limit, arg.gas_credit,
                 arg.mode, arg.exit_code, arg.exit_arg, arg.vm_steps,
-                arg.vm_init_state_hash, arg.vm_final_state_hash};
+                vm_state_hash(arg.vm_init_state_hash), vm_state_hash(arg.vm_final_state_hash)};
       } else {
         UNREACHABLE();
       }
@@ -634,7 +628,7 @@ void insert_transactions(PostgresTableTarget txn, const std::vector<InsertTaskSt
           stringify(transaction.orig_status),
           stringify(transaction.end_status),
           transaction.total_fees.grams,
-          extra_currencies_to_json_string(transaction.total_fees.extra_currencies),
+          extra_currencies_json(transaction.total_fees.extra_currencies),
           transaction.account_state_hash_before,
           transaction.account_state_hash_after
         );
@@ -712,7 +706,7 @@ void insert_messages(PostgresTableTarget txn, const std::vector<InsertTaskStruct
       msg.source,
       msg.destination,
       msg.value ? std::make_optional(msg.value->grams) : std::nullopt,
-      msg.value ? std::make_optional(extra_currencies_to_json_string(msg.value->extra_currencies)) : std::nullopt,
+      msg.value ? extra_currencies_json(msg.value->extra_currencies) : std::nullopt,
       msg.fwd_fee,
       msg.ihr_fee,
       msg.extra_flags,

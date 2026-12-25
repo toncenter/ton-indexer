@@ -35,7 +35,8 @@ if [[ -n $lib ]]; then opts+=(-v "$lib:/usr/lib/x86_64-linux-gnu/libjemalloc.so.
 scan() {
   local name=$1 height=$2 size=${3:-3}
   local args=(--db /tondb --pg "$dsn" --threads 5 --seqno "$height"
-    --batch-size "$size" --accounts-file /accounts --account-states --interfaces)
+    --batch-size "$size" --accounts-file /accounts --interfaces)
+  if [[ $name != interfaces-only ]]; then args+=(--account-states); fi
   if [[ ${TESTNET:-0} == 1 ]]; then args+=(--testnet); fi
   timeout 180 docker run --rm "${opts[@]}" --entrypoint /bin/scanner "$IMAGE" "${args[@]}" \
     > "$out/$name.log" 2>&1 || { tail -15 "$out/$name.log"; return 1; }
@@ -54,6 +55,8 @@ import sys
 with open(sys.argv[1]) as reference, open(sys.argv[2]) as snapshot:
     for old, new in zip(map(json.loads, reference), map(json.loads, snapshot), strict=True):
         old.pop("timestamp")
+        if new["balance_extra_currencies"] is None:
+            new["balance_extra_currencies"] = {}
         assert old == new, old["account"]
 PY
   [[ $(sql "SELECT bool_and(source_mc_seqno=$height) FROM latest_account_states") == t ]]
@@ -65,6 +68,10 @@ PY
 }
 
 if [[ ${3:-} == --archive ]]; then
+  scan interfaces-only "$B" 100
+  [[ $(sql 'SELECT count(*) FROM latest_account_states') == 0 ]]
+  [[ $(sql 'SELECT count(*) FROM jetton_wallets WHERE code_hash IS NOT NULL AND data_hash IS NOT NULL') -gt 0 ]]
+  python3 "$(dirname "$0")/archive.py" --interfaces-only
   scan extended "$B" 100
   [[ $(sql 'SELECT count(*) FROM _ton_state_watermark') == 0 ]]
   python3 "$(dirname "$0")/archive.py"

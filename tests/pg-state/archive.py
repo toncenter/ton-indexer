@@ -2,6 +2,7 @@
 import json
 import os
 import subprocess
+import sys
 
 
 def read(reference, table, key="address"):
@@ -23,6 +24,8 @@ def read(reference, table, key="address"):
             for field in list(row):
                 if field.startswith("mintless_"):
                     del row[field]
+        if not reference and table == "latest_account_states" and row["balance_extra_currencies"] is None:
+            row["balance_extra_currencies"] = {}
         if reference and table == "latest_account_states":
             row.pop("timestamp")
             if row["account_status"] == "nonexist":
@@ -37,6 +40,8 @@ for table, key in [("latest_account_states", "account"), ("contract_methods", "c
                    ("nft_items", "address"), ("nft_collections", "address"),
                    ("dns_entries", "nft_item_address"), ("getgems_nft_sales", "address"),
                    ("getgems_nft_auctions", "address")]:
+    if "--interfaces-only" in sys.argv and table in ("latest_account_states", "contract_methods"):
+        continue
     expected, actual = read(True, table, key), read(False, table, key)
     assert expected.keys() == actual.keys(), (table, len(expected), len(actual))
     for address, row in expected.items():

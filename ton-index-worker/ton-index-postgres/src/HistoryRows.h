@@ -4,8 +4,6 @@
 #include "PostgresBatch.h"
 #include "Storage.h"
 
-std::string extra_currencies_to_json_string(const std::map<uint32_t, td::RefInt256>& extra_currencies);
-
 struct HistoryEvents;
 std::shared_ptr<HistoryEvents> prepare_history_events(const std::vector<InsertTaskStruct>& tasks);
 

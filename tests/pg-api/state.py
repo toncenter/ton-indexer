@@ -109,6 +109,7 @@ def check_state(get):
     account, = result["accounts"]
     assert account["data_boc"] == DATA and account["code_boc"] == BOC
     assert account["balance"] == str(BIG) and account["last_transaction_lt"] == "104"
+    assert account["extra_currencies"] == {}
     assert set(account["contract_methods"]) == {85143, 78748}
     assert account["interfaces"] == result["address_book"][ACCOUNT]["interfaces"]
     assert result["address_book"][ACCOUNT]["domain"] == "mine.ton"

@@ -32,6 +32,14 @@ schema::Message publication(int network, int id) {
   return msg;
 }
 
+schema::TrComputePhase_vm vm_phase(int initial, int final) {
+  schema::TrComputePhase_vm result{};
+  result.gas_fees = td::make_refint(0);
+  result.vm_init_state_hash = initial ? hash(initial) : td::Bits256::zero();
+  result.vm_final_state_hash = final ? hash(final) : td::Bits256::zero();
+  return result;
+}
+
 InsertTaskStruct fixture(std::uint32_t seqno) {
   InsertTaskStruct task{seqno, std::make_shared<ParsedBlock>(), {}};
   auto& parsed = *task.parsed_block_;
@@ -57,9 +65,12 @@ InsertTaskStruct fixture(std::uint32_t seqno) {
     tx.account_state_hash_before = tx.account_state_hash_after =
         vm::CellBuilder{}.store_long(0, 1).finalize()->get_hash().bits();
     tx.total_fees.grams = coins;
+    tx.description = schema::TransactionDescr_ord{
+        .credit_ph = schema::TrCreditPhase{{}, {coins, {{42, coins}}}}, .compute_ph = vm_phase(0, 81)};
     tx.in_msg = publication(-239, 1);  // incoming only
     tx.in_msg->import_fee = coins;
     tx.out_msgs.push_back(publication(-239, 2));
+    tx.out_msgs.back().value = schema::CurrencyCollection{coins, {{42, coins}}};
     tx.out_msgs.push_back(publication(-3, 3));  // wrong network
     tx.out_msgs.push_back(publication(-239, 4));
     tx.out_msgs.back().bounced = true;
@@ -96,11 +107,11 @@ InsertTaskStruct fixture(std::uint32_t seqno) {
       tx.description = std::move(description);
     };
     add_tx(schema::TransactionDescr_storage{storage});
-    add_tx(schema::TransactionDescr_tick_tock{.storage_ph = storage});
-    add_tx(schema::TransactionDescr_split_prepare{});
+    add_tx(schema::TransactionDescr_tick_tock{.storage_ph = storage, .compute_ph = vm_phase(81, 82)});
+    add_tx(schema::TransactionDescr_split_prepare{.compute_ph = vm_phase(0, 0)});
     add_tx(schema::TransactionDescr_split_install{});
     add_tx(schema::TransactionDescr_merge_prepare{.storage_ph = storage});
-    add_tx(schema::TransactionDescr_merge_install{});
+    add_tx(schema::TransactionDescr_merge_install{.compute_ph = vm_phase(82, 0)});
   }
   parsed.blocks_.push_back(std::move(block));
   const auto stake = seqno == 10 ? coins : td::make_refint(1);
@@ -134,6 +145,7 @@ InsertTaskStruct fixture(std::uint32_t seqno) {
       a.type = id == 90 ? "reject" : "valid";
       a.action_id = td::base64_encode(hash(id).as_slice());
       if (id == 91) a.parent_action_id = td::base64_encode(hash(90).as_slice());
+      if (id == 91) a.value_extra_currencies.emplace(42, coins->to_dec_string());
       a.accounts = {wallet};
       a.start_lt = a.end_lt = id;
       a.start_utime = a.end_utime = UINT32_MAX;

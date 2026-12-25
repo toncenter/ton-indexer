@@ -1,4 +1,5 @@
 #include "StateRows.h"
+#include "ExtraCurrencies.h"
 #include "convert-utils.h"
 #include "postgresql_tools.h"
 #include "td/utils/JsonBuilder.h"
@@ -39,14 +40,6 @@ std::optional<std::string> content(const std::optional<std::map<std::string, std
   return json.string_builder().as_cslice().str();
 }
 
-std::string currencies(const std::map<std::uint32_t, td::RefInt256>& balances) {
-  td::JsonBuilder json;
-  auto obj = json.enter_object();
-  for (const auto& [id, value] : balances) obj(std::to_string(id), value->to_dec_string());
-  obj.leave();
-  return json.string_builder().as_cslice().str();
-}
-
 std::string nominators(const std::vector<schema::NominatorPoolNominator>& list) {
   td::JsonBuilder json;
   auto arr = json.enter_array();
@@ -81,7 +74,9 @@ void AccountRows::add(const ContractCode& code) {
 
 void AccountRows::add(const schema::AccountState& a, std::uint32_t seqno, std::int32_t max_depth) {
   auto data = store_account_data(a, max_depth) ? serialize(a.data) : std::nullopt;
-  accounts.write(seqno, a.account, a.hash, a.balance.grams, CopyBinaryRows::Jsonb{currencies(a.balance.extra_currencies)},
+  auto extra = extra_currencies_json(a.balance.extra_currencies);
+  accounts.write(seqno, a.account, a.hash, a.balance.grams,
+      extra ? std::make_optional(CopyBinaryRows::Jsonb{*extra}) : std::nullopt,
       a.account_status, a.last_trans_hash, a.last_trans_lt, a.frozen_hash, a.data_hash, a.code_hash, data);
 }
 

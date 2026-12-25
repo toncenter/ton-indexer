@@ -65,8 +65,16 @@ def exercise(binary, env, psql):
     assert sql("SELECT count(*) FROM message_contents") == "2"
     coins, uint64, stamp = 2**120 - 1, 2**64 - 1, 2**32 - 1
     assert sql("SELECT gen_utime,global_balance FROM blocks WHERE seqno=11") == f"{stamp}|{coins}"
-    assert sql("SELECT now,total_fees,account_state_status_before,account_state_balance_after "
-               "FROM transactions") == f"{stamp}|{coins}|nonexist|0"
+    assert sql("SELECT now,total_fees,account_state_status_before,account_state_status_after,"
+               "account_state_balance_before,account_state_balance_after "
+               "FROM transactions") == f"{stamp}|{coins}|nonexist|nonexist|0|0"
+    assert sql("SELECT total_fees_extra_currencies IS NULL,account_state_balance_extra_currencies_before IS NULL,"
+               "account_state_balance_extra_currencies_after IS NULL,credit_extra_currencies->>'42',"
+               "compute_vm_init_state_hash IS NULL,compute_vm_final_state_hash IS NOT NULL "
+               "FROM transactions") == f"t|t|t|{coins}|t|t"
+    assert sql("SELECT value_extra_currencies->>'42' FROM messages WHERE value IS NOT NULL") == str(coins)
+    assert sql("SELECT value_extra_currencies->>'42' FROM actions WHERE type='valid'") == str(coins)
+    assert sql("SELECT count(value_extra_currencies) FROM actions WHERE type='unknown'") == "0"
     assert sql("SELECT import_fee FROM messages WHERE direction='in'") == str(coins)
     assert sql("SELECT mc_seqno,claimed,released,bid_amount,opens,auction_end_time,refund_amount "
                "FROM dns_auction_events") == f"11|t|t|{coins}|release|{stamp}|{coins}"
@@ -151,6 +159,12 @@ def exercise(binary, env, psql):
     assert sql("SELECT count(*) FROM blocks WHERE seqno=13") == "1"
     assert sql("SELECT array_agg(descr ORDER BY lt) FROM transactions WHERE mc_block_seqno=13") == (
         "{storage,tick_tock,split_prepare,split_install,merge_prepare,merge_install}")
+    assert sql("SELECT count(*) FROM transactions WHERE mc_block_seqno=13 AND "
+               "(account_state_status_before,account_state_status_after,account_state_balance_before,account_state_balance_after) = "
+               "('nonexist','nonexist',0,0)") == "6"
+    assert sql("SELECT descr,compute_vm_init_state_hash IS NULL,compute_vm_final_state_hash IS NULL "
+               "FROM transactions WHERE mc_block_seqno=13 AND compute_skipped IS FALSE ORDER BY lt") == (
+        "tick_tock|f|f\nsplit_prepare|t|t\nmerge_install|f|t")
     for table in ("gramstat.account_deltas", "gramstat.deployments"):
         assert sql(f"SELECT array_agg(mc_seqno ORDER BY mc_seqno) FROM {table}") == "{5,9,13}"
     assert sql("SELECT count(DISTINCT xmin::text) FROM (SELECT xmin FROM blocks WHERE seqno=13 UNION ALL "

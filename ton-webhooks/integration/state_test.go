@@ -61,7 +61,8 @@ func TestReaderExactAmounts(t *testing.T) {
 				f.useHot(t)
 			}
 			f.exec(t, `UPDATE transactions SET total_fees=$1::text::numeric, compute_skipped=false,
-				compute_gas_fees=0, compute_gas_used=9011 WHERE mc_block_seqno=101`, maxGrams)
+				compute_gas_fees=0, compute_gas_used=9011, account_state_balance_after=0,
+				account_state_status_after='active', compute_vm_final_state_hash=hash WHERE mc_block_seqno=101`, maxGrams)
 			f.exec(t, `INSERT INTO messages(tx_hash,tx_lt,mc_seqno,msg_hash,direction,body_hash,value,fwd_fee,ihr_fee)
 				SELECT hash,lt,mc_block_seqno,hash,'out',$1::text::tonhash,total_fees,18446744073709551616,9223372036854775808
 				FROM transactions WHERE mc_block_seqno=101`, string(parse.EmptyCellHash))
@@ -74,8 +75,14 @@ func TestReaderExactAmounts(t *testing.T) {
 			if tx.TotalFees != maxGrams || co == nil || co.GasFees == nil || *co.GasFees != "0" || co.GasUsed == nil || *co.GasUsed != 9011 {
 				t.Fatalf("unexpected transaction: %s", fixtureJSON(t, tx))
 			}
+			const zeroHash = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+			if *co.VmInitStateHash != zeroHash || *co.VmFinalStateHash != tx.Hash || tx.TotalFeesExtraCurrencies == nil ||
+				tx.AccountStateBefore.AccountStatus != nil || tx.AccountStateBefore.BalanceExtraCurrencies != nil ||
+				*tx.AccountStateAfter.AccountStatus != "active" || tx.AccountStateAfter.BalanceExtraCurrencies == nil {
+				t.Fatalf("unexpected compact fields: %s", fixtureJSON(t, tx))
+			}
 			m := tx.OutMsgs[0]
-			if *m.Value != maxGrams || *m.FwdFee != "18446744073709551616" || *m.IhrFee != "9223372036854775808" || m.ImportFee != nil {
+			if m.ValueExtraCurrencies == nil || *m.Value != maxGrams || *m.FwdFee != "18446744073709551616" || *m.IhrFee != "9223372036854775808" || m.ImportFee != nil {
 				t.Fatalf("unexpected message: %s", fixtureJSON(t, m))
 			}
 		})

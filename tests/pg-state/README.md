@@ -50,7 +50,9 @@ export REFERENCE_DB=reference_restored REFERENCE_PORT=5000
 PGPORT=5020 tests/pg-state/scan.sh scanner_extended state --archive
 ```
 
-This scans the archive's account list at B and compares the reconstructed
+The first pass uses only `--interfaces` and verifies that interface hashes
+remain available with an empty account table. The second pass scans the
+archive's account list at B with both flags and compares the reconstructed
 accounts, methods and token, marketplace and DNS tables. The comparison
 excludes deleted accounts, destroyed interfaces and the v1.3 timestamp.
 

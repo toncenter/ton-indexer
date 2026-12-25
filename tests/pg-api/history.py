@@ -19,6 +19,7 @@ TRACKER = os.getenv("INDEX_TRACKER", BUILD / "ton-index-worker/ton-index-postgre
 ACCOUNT = "0:" + "1" * 64
 POOL = "0:" + "2" * 64
 EVENT_TABLES = ("nominator_pool_events", "nominator_pool_validator_events", "validator_events")
+ZERO_HASH = b64encode(bytes(32)).decode()
 EMPTY = b64encode(sha256(bytes(2)).digest()).decode()
 EMPTY_BOC = "te6cckEBAQEAAgAAAEysuc0="
 BODY = "P+k4lxWGmOTUc7dEFNdJNxaw/DpwMQk0hz8AGdqsyrQ="
@@ -203,14 +204,22 @@ def block(db, height, hot):
     if height == 100:
         db.execute("""UPDATE transactions SET descr='tick_tock', compute_skipped=false,
             compute_gas_fees=0, compute_gas_used=9011 WHERE mc_block_seqno=100""")
+    elif height == 101:
+        db.execute("""UPDATE transactions SET compute_skipped=true, orig_status='nonexist',
+            account_state_balance_before=0, account_state_status_before='nonexist', credit=0 WHERE mc_block_seqno=101""")
+    elif height == 103:
+        db.execute("""UPDATE transactions SET compute_skipped=false, compute_vm_init_state_hash=%s,
+            compute_vm_final_state_hash=%s, total_fees_extra_currencies='{"2":"3"}'
+            WHERE mc_block_seqno=103""", (key(4), key(5)))
+        db.execute("""UPDATE messages SET value_extra_currencies='{"9":"10"}' WHERE mc_seqno=103""")
     elif height == 104:
-        db.execute("""UPDATE transactions SET storage_status_change='unchanged',
+        db.execute("""UPDATE transactions SET compute_vm_final_state_hash=%s, storage_status_change='unchanged',
             storage_fees_collected=total_fees, storage_fees_due=total_fees-1,
             credit=total_fees, credit_due_fees_collected=%s, compute_skipped=false,
             compute_gas_fees=total_fees, compute_gas_used=7, action_success=false,
             action_total_fwd_fees=total_fees, action_total_action_fees=total_fees-2,
             bounce='ok', bounce_msg_fees=total_fees, bounce_fwd_fees=total_fees-3
-            WHERE mc_block_seqno=104""", (2**63,))
+            WHERE mc_block_seqno=104""", (key(6), 2**63))
     elif height == 102:
         db.execute("""UPDATE transactions SET bounce='nofunds', bounce_req_fwd_fees=%s
             WHERE mc_block_seqno=102""", (MAX_GRAMS,))
@@ -299,7 +308,16 @@ def check_comment(msg):
 def check_amounts(get, txs):
     tick = txs[0]["description"]
     assert tick["type"] == "tick_tock"
-    assert tick["compute_ph"] == {"skipped": False, "gas_fees": "0", "gas_used": "9011"}
+    assert tick["compute_ph"] == {"skipped": False, "gas_fees": "0", "gas_used": "9011",
+                                  "vm_init_state_hash": ZERO_HASH, "vm_final_state_hash": ZERO_HASH}
+    assert txs[1]["description"]["compute_ph"] == {"skipped": True}
+    assert txs[1]["description"]["credit_ph"] == {"credit": "0"}
+    assert "compute_ph" not in txs[2]["description"] and "credit_ph" not in txs[2]["description"]
+    for tx, initial, final in ((txs[3], key(4), key(5)), (txs[4], ZERO_HASH, key(6))):
+        vm = tx["description"]["compute_ph"]
+        assert (vm["vm_init_state_hash"], vm["vm_final_state_hash"]) == (initial, final)
+    assert txs[3]["total_fees_extra_currencies"] == {"2": "3"}
+    assert txs[0]["total_fees_extra_currencies"] == {}
     assert [tx["total_fees"] for tx in txs] == ["1", *map(str, FEES[1:])]
     desc = txs[4]["description"]
     assert desc["storage_ph"]["storage_fees_collected"] == str(MAX_GRAMS)
@@ -352,13 +370,20 @@ def check_complete(get):
         n = tx["mc_block_seqno"]
         assert tx["now"] == 2**31 + n
         before, after = tx["account_state_before"], tx["account_state_after"]
-        assert before["hash"] == key(1) and before["balance"] is None
+        assert before["hash"] == key(1)
+        if n == 101:
+            assert before["balance"] == "0" and before["account_status"] == "nonexist"
+            assert before["extra_currencies"] == {}
+        else:
+            assert before["balance"] is None and before["account_status"] is None and before["extra_currencies"] is None
         assert after["balance"] == "123456789012345678901" and after["extra_currencies"] == {"1":"2"}
         assert tx["in_msg"]["message_content"]["body"] == (BOC if n == 103 else EMPTY_BOC)
         assert after["account_status"] == "active" and after["code_hash"] == key(3)
         msg, = get("messages", msg_hash=key(n + 1000))["messages"]
         assert msg["message_content"]["body"] == EMPTY_BOC and msg["init_state"]["body"] == BOC
         fee = FEES[n - 100]
+        extra = {"9": "10"} if n == 103 else {}
+        assert msg["value_extra_currencies"] == (None if fee is None else extra)
         for field in ("value", "fwd_fee", "ihr_fee", "import_fee", "extra_flags"):
             assert msg[field] == (str(fee) if fee is not None else None), (field, msg[field])
     pair, = get("messages", msg_hash=key(900))["messages"]
@@ -396,6 +421,7 @@ def check_traces_and_actions(get):
         assert [a["action_id"] for a in page["actions"]] == [key(902), key(901)]
         for action in page["actions"]:
             assert action["accounts"] == [ACCOUNT]
+            assert action["details"]["value_extra_currencies"] == {}
             assert [t["hash"] for t in action["transactions_full"]] == action["transactions"]
             check_comment(action["transactions_full"][-1]["in_msg"])
     assert [a["action_id"] for a in get("actions", tx_hash=key(101))["actions"]] == [key(901)]
@@ -503,6 +529,7 @@ def exercise(role, db, dsn, state):
             check_comment(trace["transactions"][key(103)]["in_msg"])
             action, = get("actions", action_id=key(902), include_accounts=True, include_transactions=True)["actions"]
             assert action["accounts"] == [ACCOUNT]
+            assert action["details"]["value_extra_currencies"] == {}
             check_comment(action["transactions_full"][0]["in_msg"])
     print(role, "OK", flush=True)
 

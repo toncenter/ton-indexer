@@ -98,6 +98,7 @@ func ScanBlock(row pgx.Row) (*models.Block, error) {
 	return &blk, nil
 }
 
+const zeroVMHash models.HashType = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 const EmptyCellHash models.HashType = "lqKW0iTyhcZ77pPDD4owkVfw2qNdxbh+QQt4YwoJz8c="
 const EmptyCellBOC models.BytesType = "te6cckEBAQEAAgAAAEysuc0="
 
@@ -111,6 +112,13 @@ func messageContent(hash *models.HashType, content models.MessageContent) *model
 	return &content
 }
 
+func currenciesOrEmpty(values map[string]string) map[string]string {
+	if values == nil {
+		return map[string]string{}
+	}
+	return values
+}
+
 func ScanMessageWithContent(row pgx.Row) (*models.Message, error) {
 	var m models.Message
 	var body models.MessageContent
@@ -122,6 +130,9 @@ func ScanMessageWithContent(row pgx.Row) (*models.Message, error) {
 		&m.InMsgTxHash, &m.OutMsgTxHash, &body.Hash, &body.Body, &init_state.Hash, &init_state.Body)
 	if err != nil {
 		return nil, err
+	}
+	if m.Value != nil {
+		m.ValueExtraCurrencies = currenciesOrEmpty(m.ValueExtraCurrencies)
 	}
 	m.MessageContent = messageContent(m.BodyHash, body)
 	m.InitState = messageContent(m.InitStateHash, init_state)
@@ -189,11 +200,14 @@ func ScanTransaction(row pgx.Row) (*models.Transaction, error) {
 
 	t.BlockRef = models.BlockId{Workchain: t.Workchain, Shard: t.Shard, Seqno: t.Seqno}
 	before.Hash, after.Hash = t.AccountStateHashBefore, t.AccountStateHashAfter
+	t.TotalFeesExtraCurrencies = currenciesOrEmpty(t.TotalFeesExtraCurrencies)
 	if before.AccountStatus != nil {
 		before.Account = &t.Account
+		before.BalanceExtraCurrencies = currenciesOrEmpty(before.BalanceExtraCurrencies)
 	}
 	if after.AccountStatus != nil {
 		after.Account = &t.Account
+		after.BalanceExtraCurrencies = currenciesOrEmpty(after.BalanceExtraCurrencies)
 	}
 	t.AccountStateBefore, t.AccountStateAfter = &before, &after
 
@@ -209,9 +223,18 @@ func ScanTransaction(row pgx.Row) (*models.Transaction, error) {
 		t.Descr.StoragePh = &st
 	}
 	if cr.DueFeesCollected != nil || cr.Credit != nil || cr.CreditExtraCurrencies != nil {
+		cr.CreditExtraCurrencies = currenciesOrEmpty(cr.CreditExtraCurrencies)
 		t.Descr.CreditPh = &cr
 	}
 	if co.IsSkipped != nil {
+		if !*co.IsSkipped {
+			if co.VmInitStateHash == nil {
+				co.VmInitStateHash = new(zeroVMHash)
+			}
+			if co.VmFinalStateHash == nil {
+				co.VmFinalStateHash = new(zeroVMHash)
+			}
+		}
 		t.Descr.ComputePh = &co
 	}
 	if ac.Success != nil {

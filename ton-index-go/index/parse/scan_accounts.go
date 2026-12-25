@@ -15,6 +15,7 @@ func ScanAccountStateFull(row pgx.Row) (*models.AccountStateFull, error) {
 	if err != nil {
 		return nil, err
 	}
+	acst.BalanceExtraCurrencies = currenciesOrEmpty(acst.BalanceExtraCurrencies)
 	trimQuotes((*string)(acst.CodeBoc))
 	trimQuotes((*string)(acst.DataBoc))
 

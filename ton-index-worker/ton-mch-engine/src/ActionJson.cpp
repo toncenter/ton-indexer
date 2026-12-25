@@ -95,9 +95,11 @@ std::string action_row_json(const Action &a, const ActionRowContext &ctx) {
     row("ancestor_type", td::json_array([&](auto &array) {
       for (const auto &type : a.ancestor_type) array << type;
     }));
-    row("value_extra_currencies", td::json_object([&](auto &object) {
-      for (const auto &[id, amount] : a.value_extra_currencies) object(std::to_string(id), amount);
-    }));
+    if (!a.value_extra_currencies.empty()) {
+      row("value_extra_currencies", td::json_object([&](auto &object) {
+        for (const auto &[id, amount] : a.value_extra_currencies) object(std::to_string(id), amount);
+      }));
+    }
 #define MCH_JSON_ENVELOPE(name) if (!omitted(a.name)) row(#name, td::JsonRaw(value_json(a.name)));
     MCH_ACTION_COLUMNS(MCH_JSON_ENVELOPE)
 #undef MCH_JSON_ENVELOPE
