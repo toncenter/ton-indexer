@@ -226,15 +226,21 @@ void Block::insert_between(const std::vector<Block *> &targets, Block *new_block
   }
 }
 
-std::vector<Block *> Block::find_frontier(const std::vector<Block *> &in_set) const {
+std::vector<Block *> Block::find_frontier(const std::vector<Block *> &in_set,
+                                          const std::vector<Block *> &roots) const {
   std::unordered_set<const Block *> set(in_set.begin(), in_set.end());
-  std::deque<Block *> queue(next_blocks.begin(), next_blocks.end());
+  std::deque<Block *> queue;
+  for (Block *r : roots) {
+    for (Block *c : r->next_blocks) {
+      queue.push_back(c);
+    }
+  }
   std::unordered_set<const Block *> seen;
   std::vector<Block *> out;
   while (!queue.empty()) {
     Block *cur = queue.front();
     queue.pop_front();
-    if (!seen.insert(cur).second) {
+    if (cur == this || !seen.insert(cur).second) {
       continue;  // Marks in-set nodes too, so a cycle in next_blocks terminates.
     }
     if (set.count(cur) != 0) {
@@ -260,32 +266,70 @@ void Block::calculate_min_max_lt() {
   min_lt_without_initiating_tx = lo;
 }
 
-Block *ensure_earliest_common_block(const std::vector<Block *> &blocks) {
-  std::vector<Block *> sorted = blocks;
-  std::stable_sort(sorted.begin(), sorted.end(), [](const Block *a, const Block *b) {
-    if (a->min_lt_without_initiating_tx != b->min_lt_without_initiating_tx) {
-      return a->min_lt_without_initiating_tx < b->min_lt_without_initiating_tx;
+// Return the top-level roots of `blocks` in canonical order (earliest first),
+// or empty when `blocks` is disconnected or mixes parentless roots with
+// subtrees under an external parent.
+std::vector<Block *> collect_merge_roots(const std::vector<Block *> &blocks) {
+  if (blocks.empty()) {
+    return {};
+  }
+  std::unordered_set<const Block *> in_set(blocks.begin(), blocks.end());
+  std::vector<Block *> tops;
+  std::vector<Block *> null_roots;
+  Block *shared_prev = nullptr;
+  for (Block *b : blocks) {
+    if (b->previous_block == nullptr) {
+      null_roots.push_back(b);
+    } else if (in_set.count(b->previous_block) == 0) {
+      if (tops.empty()) {
+        shared_prev = b->previous_block;
+      } else if (b->previous_block != shared_prev) {
+        return {};
+      }
+      tops.push_back(b);
+    }
+  }
+  if (!null_roots.empty() && !tops.empty()) {
+    return {};
+  }
+  std::vector<Block *> roots = !tops.empty() ? std::move(tops) : std::move(null_roots);
+  if (roots.empty()) {
+    return {};
+  }
+  std::unordered_set<const Block *> reached(roots.begin(), roots.end());
+  for (Block *b : blocks) {
+    if (reached.count(b) != 0) {
+      continue;
+    }
+    std::vector<Block *> trail;
+    Block *cur = b;
+    while (cur != nullptr && reached.count(cur) == 0) {
+      if (in_set.count(cur) == 0 ||
+          std::find(trail.begin(), trail.end(), cur) != trail.end()) {
+        return {};
+      }
+      trail.push_back(cur);
+      cur = cur->previous_block;
+    }
+    if (cur == nullptr) {
+      return {};
+    }
+    for (Block *t : trail) {
+      reached.insert(t);
+    }
+  }
+  std::stable_sort(roots.begin(), roots.end(), [](const Block *a, const Block *b) {
+    if (a->min_lt != b->min_lt) {
+      return a->min_lt < b->min_lt;
     }
     return a->direction() < b->direction();
   });
-  if (sorted.empty()) {
-    return nullptr;
-  }
-  Block *earliest = sorted.front();
-  std::unordered_set<const Block *> connected{earliest};
-  for (Block *block : sorted) {
-    if (connected.count(block) != 0) {
-      continue;
-    }
-    if (block->previous_block != nullptr) {
-      if (connected.count(block->previous_block) != 0) {
-        connected.insert(block);
-        continue;
-      }
-      return nullptr;
-    }
-  }
-  return earliest;
+  return roots;
+}
+
+Block *ensure_earliest_common_block(const std::vector<Block *> &blocks) {
+  std::vector<Block *> roots = collect_merge_roots(blocks);
+  return roots.empty() ? nullptr : roots.front();
 }
 
 bool Block::merge_blocks(const std::vector<Block *> &blocks) {
@@ -298,10 +342,11 @@ bool Block::merge_blocks(const std::vector<Block *> &blocks) {
     set.insert(b);
     to_merge.push_back(b);
   }
-  Block *earliest = ensure_earliest_common_block(to_merge);
-  if (earliest == nullptr) {
+  std::vector<Block *> roots = collect_merge_roots(to_merge);
+  if (roots.empty()) {
     return false;
   }
+  Block *earliest = roots.front();
   const bool fresh = children_blocks.empty() && next_blocks.empty();
   bool inputs_compacted = fresh;
   Block *prev = earliest->previous_block;
@@ -315,7 +360,7 @@ bool Block::merge_blocks(const std::vector<Block *> &blocks) {
     event_nodes.insert(event_nodes.end(), b->event_nodes.begin(), b->event_nodes.end());
     children_blocks.push_back(b);
   }
-  for (Block *fb : earliest->find_frontier(to_merge)) {
+  for (Block *fb : find_frontier(to_merge, roots)) {
     next_blocks.push_back(fb);
     fb->previous_block = this;
   }

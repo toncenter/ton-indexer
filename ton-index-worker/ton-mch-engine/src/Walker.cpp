@@ -84,6 +84,9 @@ class MatchState {
     if (node.kind == NodeKind::Recursive) {
       return match_recursive(nid, node, block);
     }
+    if (!node.peek && visited_.count(block) != 0) {
+      return false;
+    }
     if (!test_head(nid, block)) {
       return false;
     }

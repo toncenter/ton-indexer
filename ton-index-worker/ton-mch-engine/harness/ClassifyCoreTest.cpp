@@ -780,6 +780,65 @@ void test_find_frontier_terminates_on_self_edge() {
   check("block_tree/find_frontier/frontier_reparented", z->previous_block == merged);
 }
 
+// Sibling subtrees sharing one unconsumed parent merge cleanly while preserving
+// the parent and wiring the combined frontier; disconnected sets are rejected.
+void test_sibling_merge_under_shared_parent() {
+  BlockArena arena;
+  auto make_lt = [&](std::int64_t lt) {
+    Block *b = arena.make("call_contract");
+    b->min_lt = lt;
+    b->min_lt_without_initiating_tx = lt;
+    return b;
+  };
+
+  Block *parent = make_lt(1);
+  Block *a = make_lt(10);
+  Block *a_child = make_lt(11);
+  Block *a_front = make_lt(12);
+  Block *b = make_lt(20);
+  Block *b_front = make_lt(21);
+  Block *other = make_lt(30);
+  parent->connect(a);
+  parent->connect(b);
+  parent->connect(other);
+  a->connect(a_child);
+  a_child->connect(a_front);
+  b->connect(b_front);
+  parent->compact_connections();
+
+  Block *merged = arena.make("merged");
+  check("block_tree/sibling_merge/accepted", merged->merge_blocks({b, a, a_child}));
+  check("block_tree/sibling_merge/parent_preserved",
+        parent->parent == nullptr && merged->previous_block == parent &&
+            parent->next_blocks == std::vector<Block *>({merged, other}));
+  check("block_tree/sibling_merge/frontier_combined",
+        merged->next_blocks == std::vector<Block *>({a_front, b_front}) &&
+            a_front->previous_block == merged && b_front->previous_block == merged);
+
+  // Disconnected cousins (different parents) and root+grandchild gaps must fail.
+  Block *p1 = make_lt(100);
+  Block *p2 = make_lt(101);
+  Block *c1 = make_lt(102);
+  Block *c2 = make_lt(103);
+  p1->connect(c1);
+  p2->connect(c2);
+  check("block_tree/sibling_merge/rejects_cousins",
+        !arena.make("bad1")->merge_blocks({c1, c2}));
+  Block *root = make_lt(200);
+  Block *mid = make_lt(201);
+  Block *leaf = make_lt(202);
+  root->connect(mid);
+  mid->connect(leaf);
+  check("block_tree/sibling_merge/rejects_root_gap",
+        !arena.make("bad2")->merge_blocks({root, leaf}));
+
+  // Parentless deploy markers (previous_block == nullptr) still merge.
+  Block *d1 = make_lt(300);
+  Block *d2 = make_lt(301);
+  check("block_tree/sibling_merge/accepts_null_parent_markers",
+        arena.make("deploys")->merge_blocks({d1, d2}));
+}
+
 // A Pred anchor is never prefiltered away and no build fn is registered, so the
 // build_fns lookup throws: the shortest route to the failure path.
 ClassifyResult classify_with_forced_failure(TraceContext &ctx) {
@@ -1457,6 +1516,7 @@ int run_classify_core_test() {
   test_out_messages_no_body_hash();
   test_compact_connections_drops_self_edge();
   test_find_frontier_terminates_on_self_edge();
+  test_sibling_merge_under_shared_parent();
   test_childless_root_failure_serializes_root();
   test_schema_tick_tock();
   test_tier2_uncovered_workchain_miss_preserves_trace();

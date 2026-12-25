@@ -273,7 +273,7 @@ One child chain and one parent per block; several children-set items concatenate
 Block form and arrow form emit identical IR.
 
 `maybe X` makes `X` optional and binds its captures to `null` when absent.
-`peek X` binds without consuming, which leaves the block available to later patterns and later matchers; everything below a peek must itself be peek (`C014`).
+`peek X` binds without consuming, which leaves the block available to later patterns and later matchers; everything below a peek must itself be peek (`C014`), except consuming siblings directly under a concrete `peek` parent on the root parent chain.
 `many X` on a child edge (`-> many X`) or as a children-set item takes every remaining candidate that matches and binds a list on the repeated block; bounds are `many[n..k]` and `many[0..]`.
 
 ### 5.4 Alternatives

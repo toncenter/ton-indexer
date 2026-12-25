@@ -159,8 +159,10 @@ struct Block {
 
  private:
   int direction() const;
-  std::vector<Block *> find_frontier(const std::vector<Block *> &in_set) const;
+  std::vector<Block *> find_frontier(const std::vector<Block *> &in_set,
+                                     const std::vector<Block *> &roots) const;
 
+  friend std::vector<Block *> collect_merge_roots(const std::vector<Block *> &blocks);
   friend Block *ensure_earliest_common_block(const std::vector<Block *> &blocks);
 };
 

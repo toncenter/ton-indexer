@@ -8,7 +8,7 @@ matcher coffee_mev_protect_hold_funds {
     produces coffee_mev_protect_hold_funds
 
     op CoffeeMevProtectHoldFunds @call
-      <- maybe ( any -> { op CoffeeServiceFee } )
+      <- maybe ( peek any -> { op CoffeeServiceFee } )
 
     out {
         sender:              call.msg.source
@@ -24,7 +24,7 @@ matcher coffee_mev_protect_hold_funds_jetton {
     produces coffee_mev_protect_hold_funds
 
     btype jetton_transfer @transfer where (.payload_opcode == 0x6bc79e7e)
-      <- maybe ( any -> { op CoffeeServiceFee } )
+      <- maybe ( peek any -> { op CoffeeServiceFee } )
 
     out {
         sender:              transfer.data.sender
