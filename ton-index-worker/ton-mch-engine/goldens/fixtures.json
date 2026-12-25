@@ -1775,6 +1775,18 @@
    "group": "stonfi-v2-swaps",
    "name": "Stonfi v2 provide liquidity refunded",
    "slug": "stonfi-v2-provide-liquidity-refunded"
+  },
+  "_YO2E3UQWbxIeny90Hx_ZC2QdmMMWTRmnZF5eavCLYA=": {
+   "group": "tonco",
+   "name": "Tonco partial-fill swap (output before refund)",
+   "slug": "tonco-partial-fill-swap-output-before-refund",
+   "note": "A partial-fill swap pays output before refunding unused input and reports the output leg"
+  },
+  "cQDtczkZVlpJkgjvb3CbnaqxtqW6WykCzVzoomR_9FY=": {
+   "group": "tonco",
+   "name": "Tonco partial-fill swap (refund before output)",
+   "slug": "tonco-partial-fill-swap-refund-before-output",
+   "note": "A partial-fill swap refunds unused input before paying output and reports the output leg"
   }
  }
 }
