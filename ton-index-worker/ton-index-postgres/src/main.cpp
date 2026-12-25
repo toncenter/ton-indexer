@@ -678,7 +678,7 @@ int main(int argc, char *argv[]) {
   storage::Layout layout{};
   if (!mch_task_mode) {
     try {
-      const auto history = storage::read_role(credential.get_connection_string());
+      const auto history = storage::read_role(credential.get_connection_string(), gramstat);
       std::optional<storage::Role> state;
       if (state_pg) state = storage::read_role(*state_pg);
       layout = storage::resolve(history, state, bounded_archive_range);

@@ -43,6 +43,8 @@ def run_suite(env, binary, migrate, worker, psql):
             run(worker, "--pg", "dbname=" + role, "--working-dir", "work", *args, *manage, error=error)
     run(worker, "--pg", "dbname=standalone", "--working-dir", "work", "--max-insert-actors", "13",
         error="at most 12 parallel history writers")
+    run(worker, "--pg", "dbname=cold", "--working-dir", "work", "--gramstat",
+        error="ton-index-postgres-migrate with --gramstat")
     sql("UPDATE ton_db_version SET patch=99", "state")
     run(worker, "--pg", "dbname=cold", "--state-pg", "dbname=state", "--working-dir", "work",
         error="schema version")

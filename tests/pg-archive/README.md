@@ -22,8 +22,11 @@ Add `--enable-classifier` to compute actions during import.
 Parallel workers must use disjoint ranges. Preserve the trace prewarm window
 at each boundary. Restart with the original arguments to fill missing blocks.
 A forced reindex uses staged upserts for raw history. Without MCH it leaves
-actions and account links intact. With `--gramstat`, ordinary resume fills
-missing account deltas and deployments without rewriting existing history.
+actions and account links intact. For optional metrics, pass `--gramstat`
+to the migrator and the worker. You can run the migrator with this flag on
+an existing history database. Use it again when building deferred indexes.
+With `--gramstat`, ordinary resume fills missing account deltas and deployments
+without rewriting existing history.
 
 ## Classify or replace an explicit range
 

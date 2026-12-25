@@ -13,6 +13,7 @@ namespace {
 struct Options {
   std::string connection;
   std::string role = "standalone";
+  bool gramstat = false;
   bool indexes = true;
   bool dry_run = false;
 };
@@ -80,7 +81,6 @@ void migrate(const Options& options) {
       apply(options.role == "hot" ? schema::hot : schema::cold);
       apply(schema::token_states);
       apply(schema::validator_round_results);
-      apply(schema::gramstat);
     }
     apply("CREATE TABLE ton_db_version (id integer PRIMARY KEY CHECK (id = 1), "
           "major integer NOT NULL, minor integer NOT NULL, patch integer NOT NULL, "
@@ -89,13 +89,12 @@ void migrate(const Options& options) {
           std::to_string(latest_version.minor) + ", " + std::to_string(latest_version.patch) + ", " +
           txn.quote(options.role) + ");");
   }
-  // Also allow adding secondary indexes after the initial bulk load.
+  // Gramstat can be enabled on an existing history database.
+  if (options.gramstat) apply(schema::gramstat);
   if (options.indexes) {
     if (state) apply(schema::state_indexes);
-    if (history) {
-      apply(schema::history_indexes);
-      apply(schema::gramstat_indexes);
-    }
+    if (history) apply(schema::history_indexes);
+    if (options.gramstat) apply(schema::gramstat_indexes);
   }
   txn.commit();
 }
@@ -117,6 +116,8 @@ int main(int argc, char* argv[]) {
                     [&](td::Slice value) { options.connection = value.str(); });
   parser.add_option('\0', "role", "Database role: standalone (default), hot, cold or state",
                     [&](td::Slice value) { options.role = value.str(); });
+  parser.add_option('\0', "gramstat", "Create optional Gramstat tables and indexes in a history database",
+                    [&] { options.gramstat = true; });
   parser.add_option('\0', "no-create-indexes", "Defer secondary indexes",
                     [&] { options.indexes = false; });
   parser.add_option('\0', "dry-run", "Validate the target and print SQL without applying it",
@@ -128,6 +129,10 @@ int main(int argc, char* argv[]) {
   }
   if (options.role != "standalone" && options.role != "state" && options.role != "hot" && options.role != "cold") {
     LOG(ERROR) << "Specify --role standalone, hot, cold or state";
+    return 2;
+  }
+  if (options.gramstat && options.role == "state") {
+    LOG(ERROR) << "--gramstat requires a history database";
     return 2;
   }
   try {

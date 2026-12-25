@@ -203,7 +203,7 @@ def main():
     if os.geteuid() == 0:
         return 77
     with temporary_server(initdb, pg_ctl) as env:
-        subprocess.run([migrate, "--pg", "dbname=postgres", "--role", "cold"], env=env, check=True)
+        subprocess.run([migrate, "--pg", "dbname=postgres", "--role", "cold", "--gramstat"], env=env, check=True)
         exercise(binary, env, str(Path(initdb).with_name("psql")))
     return 0
 

@@ -148,6 +148,8 @@ case $2 in
     middle=$(((A+B)/2))
     worker prefix "$A" "$middle" --enable-classifier
     protect_history "$A" "$middle"
+    [[ $(sql -c "SELECT to_regnamespace('gramstat') IS NULL") == t ]]
+    "$binary-migrate" --pg "$dsn" --role "${ROLE:-cold}" --gramstat >> "$out/migrate.log" 2>&1
     # Fill missing metrics only, then mix old and new blocks. Previously
     # committed deltas must be skipped even when the full range is retried.
     worker metrics "$A" "$((A+1))" --enable-classifier --gramstat

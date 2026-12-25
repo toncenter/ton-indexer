@@ -108,16 +108,14 @@ def main():
                     sql("CREATE EXTENSION pgton", db)
                 preview = run(*args, "--dry-run").stdout
                 assert ("CREATE EXTENSION pgton" in preview) == (role != "cold")
+                assert "gramstat" not in preview
                 installed = "SELECT extversion FROM pg_extension WHERE extname='pgton'"
                 assert sql(installed, db) == ("1.0" if role == "cold" else "")
                 assert sql("SELECT to_regclass('ton_db_version') IS NULL", db) == "t"
                 run(*args, "--no-create-indexes")
                 assert sql(installed, db) == "1.0"
-                history_tables = ("gramstat.account_deltas", "gramstat.deployments", "jetton_wallet_states",
-                                  "nft_item_states", "validator_round_results")
-                history_indexes = ("gramstat.account_deltas_gen_utime_idx", "gramstat.deployments_code_account_lt_idx",
-                                   "gramstat.deployments_gen_utime_idx", "gramstat.deployments_mc_seqno_idx",
-                                   "nft_item_states_owner_account_idx", "actions_accounts_gin_idx",
+                history_tables = ("jetton_wallet_states", "nft_item_states", "validator_round_results")
+                history_indexes = ("nft_item_states_owner_account_idx", "actions_accounts_gin_idx",
                                    "actions_trace_end_utime_idx", "action_accounts_account_lt_idx",
                                    "action_accounts_account_utime_idx", "action_accounts_index_4")
 
@@ -127,6 +125,7 @@ def main():
 
                 assert present(history_tables) == ("0" if role == "state" else str(len(history_tables)))
                 assert present(history_indexes) == "0"
+                assert sql("SELECT to_regnamespace('gramstat') IS NULL", db) == "t"
                 if role != "state":
                     sql(f"""CREATE TABLE actions_p_100_102 PARTITION OF actions FOR VALUES FROM (100) TO (102);
                             INSERT INTO actions(trace_id,action_id,type,trace_mc_seqno_end,payload,tx_hashes,accounts,
@@ -155,6 +154,7 @@ def main():
                     assert sql("SELECT to_regclass('pq_key_publications_wallet_lt_idx') IS NULL", db) == "t"
                 run(*args)
                 run(migrate, "--pg", db, "--role", role)
+                assert sql("SELECT to_regnamespace('gramstat') IS NULL", db) == "t"
                 assert present(history_indexes) == ("0" if role == "state" else str(len(history_indexes)))
                 assert sql("SELECT major,minor,patch,role FROM ton_db_version", db) == f"1\t4\t0\t{role}"
                 opposite = "hot" if role == "state" else "state"
@@ -170,7 +170,25 @@ def main():
                         f"UPDATE jetton_wallets SET balance=3,source_mc_seqno=2 WHERE address='{a}';", db)
                     assert sql("SELECT address FROM jetton_wallets ORDER BY id", db).splitlines() == [a, b]
                     if role == "state":
+                        invalid = subprocess.run([*args, "--gramstat"], capture_output=True, timeout=90)
+                        assert invalid.returncode == 2 and b"requires a history database" in invalid.stderr
                         continue
+                # Add metrics to existing history and build their indexes in a separate pass.
+                metrics = ("gramstat.account_deltas", "gramstat.deployments")
+                indexes = ("gramstat.account_deltas_gen_utime_idx", "gramstat.deployments_code_account_lt_idx",
+                           "gramstat.deployments_gen_utime_idx", "gramstat.deployments_mc_seqno_idx")
+                preview = run(*args, "--gramstat", "--no-create-indexes", "--dry-run").stdout
+                assert "gramstat.account_deltas" in preview and "CREATE INDEX" not in preview
+                assert sql("SELECT to_regnamespace('gramstat') IS NULL", db) == "t"
+                run(*args, "--gramstat", "--no-create-indexes")
+                assert present(metrics) == "2" and present(indexes) == "0"
+                sql("INSERT INTO gramstat.account_deltas VALUES (100, 1, 2, 3, 4)", db)
+                run(*args)
+                assert present(indexes) == "0"
+                run(*args, "--gramstat")
+                run(*args, "--gramstat")
+                assert present(indexes) == "4"
+                assert sql("SELECT mc_seqno FROM gramstat.account_deltas", db) == "100"
                 assert sql("SELECT to_regclass('latest_account_states') IS NOT NULL", db) == (
                     "t" if role == "standalone" else "f")
                 assert sql("SELECT to_regclass('account_states') "

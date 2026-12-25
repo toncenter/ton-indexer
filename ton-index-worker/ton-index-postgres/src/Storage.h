@@ -34,10 +34,16 @@ inline Role read_role(pqxx::dbtransaction& txn) {
   throw std::runtime_error("Unknown PostgreSQL database role");
 }
 
-inline Role read_role(const std::string& dsn) {
+inline Role read_role(const std::string& dsn, bool require_gramstat = false) {
   pqxx::connection db(dsn);
   pqxx::read_transaction txn(db);
-  return read_role(txn);
+  const auto role = read_role(txn);
+  if (require_gramstat && role != Role::State &&
+      !txn.query_value<bool>("SELECT to_regclass('gramstat.account_deltas') IS NOT NULL "
+                             "AND to_regclass('gramstat.deployments') IS NOT NULL")) {
+    throw std::runtime_error("Missing Gramstat tables. Run ton-index-postgres-migrate with --gramstat for this database.");
+  }
+  return role;
 }
 
 // Only the connection setup needs to know the deployment topology.
