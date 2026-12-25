@@ -234,13 +234,14 @@ actions:
       protocol: stonfi_v2
       tokens_minted: 74999998999
     tx_hashes:
-      - S7yXV+auxmKWYd7+c6UrapiMKqJhusO0dvFq73Bx9+4=
+      - 1WHD7+G2i0XjbI2dCyx+YJS8NYKxXK32HGEh6haDCmM=
       - 0/PcZR0t1XluViurIDAgL08Zx0TsMEc5eZ40QghXnVc=
       - 1g+y3Ae+kmgSkUfBL3/E8MRdhbRyNDnsQ3CX3SuTgrE=
       - BJDjrQeLq67F20yPhy3RPXLUvS7GCtj1y5vwO/2e0t8=
       - DFo7wYcsd19eDEbAz60A+O8hX1SkjPeHI9DNhGZ+Cis=
       - J5udYXWDK6ZFSli34XT50dFAkfdNv0AtCAkx/zfKQ0s=
       - S41PTPW1t9iLTHYDvFBEC1ra4UO698K50TxeK2TdxlE=
+      - S7yXV+auxmKWYd7+c6UrapiMKqJhusO0dvFq73Bx9+4=
       - S9IgsNsq3djbWXhWWzKerNqMNYUza9ZyiC5PQcrNxvY=
       - YVivssvJ/rgrYA56O/FCE4QRtv6ShNZPdXErtQUCSZs=
       - p1plTD0RjmoxbPHtlOqVXeWtPJYv7ENVsoYn2wlRs8c=
@@ -289,7 +290,7 @@ actions:
       protocol: stonfi_v2
       tokens_minted: 6328927383
     tx_hashes:
-      - fB8flBPYI6ND9EqsG+n08ea2V4H6i3lbfJm6nyTyYBA=
+      - 1WHD7+G2i0XjbI2dCyx+YJS8NYKxXK32HGEh6haDCmM=
       - 3hq642tqVUkFpTvk0P8nf97oV/Ijoqgd4NUmG15xERA=
       - EJXEfxBhKup5BtzUeNeM5UCqW/zwxt4ZHrNUSOyRrwE=
       - H1Jh0o5eMv4cNs+NYCFE7UzehwnTlaznZG8VLoEjxF4=
@@ -300,6 +301,7 @@ actions:
       - QzlX6BDQChi+NfWskGS6nTxq2QEixM6N3QzJ8/7Juuc=
       - TIDNCSehR7ioc96Heyf5j0Atr2eNwmBK27HTkNnOcBw=
       - dH7X3nHq/CpLxADuUzGo9NjUCtjSFEs04cQlApDF0hw=
+      - fB8flBPYI6ND9EqsG+n08ea2V4H6i3lbfJm6nyTyYBA=
       - lMm2hhZNvZHwi5NR8MoSMikzyQ74jzIjCEok62AVWjc=
       - saDoA5TX01ppVMh+U+kvB1rqeUNzhprTWmwPXhxd/l8=
       - taQJ52h+GZZj2DawrX5fhd+ERE+t0q/niMSCmNKU7eY=

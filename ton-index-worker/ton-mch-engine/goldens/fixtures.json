@@ -1787,6 +1787,12 @@
    "name": "Tonco partial-fill swap (refund before output)",
    "slug": "tonco-partial-fill-swap-refund-before-output",
    "note": "A partial-fill swap refunds unused input before paying output and reports the output leg"
+  },
+  "foLmQmbwDPSZPvZqdt0kR1BM-HkYktxPsQR15c07aUk=": {
+   "group": "nft",
+   "name": "Getgems auction finish with sibling seller payout",
+   "slug": "getgems-auction-finish-sibling-payout",
+   "note": "An internal finish settles a GetGems auction and merges the sibling seller payout into the purchase"
   }
  }
 }

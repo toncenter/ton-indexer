@@ -27,7 +27,7 @@ actions:
       protocol: stonfi_v2
       tokens_minted: 123456
     tx_hashes:
-      - n86tGTrdLZ2LRHQSEZYO8QlIo157jrBF5o/6fdAZGOI=
+      - Ib2z1E8lOmcyvssFbaG1Mt7fXdmi3ExrE5DVyoVSwSo=
       - 5m6tdOBWomKH2kF1I33fiYMJ9ZDqJX2yedo+JpqPm0M=
       - F8fOPl7dYOOid6OFd/+WQoSVauV8qgUMSl1NXnvsbiA=
       - IF1jDUKYQslWxNtFYQfhIFIfLBbwwAowg7c+736iy9Y=
@@ -36,6 +36,7 @@ actions:
       - andpnZ0QYiU/85yXKxPl1VhwC/dL217rs4AkdxDckiM=
       - bTqtG2/KnP8NPElBYc/bjQDXHMXuqvlAfXX+uRfkqqo=
       - jaoW09vTv34stljFA+feHwzvgdyPjGAG9pLeIlVqItY=
+      - n86tGTrdLZ2LRHQSEZYO8QlIo157jrBF5o/6fdAZGOI=
       - rV8QBiC4CbHJD/cytyeKfqaUinVQGELmwR5GhXEjhrw=
       - sf1Fy9UeBMzgcc81A05IxA3X0PSaFtj9ejMWlSN1+c8=
     accounts:
