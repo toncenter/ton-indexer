@@ -284,7 +284,7 @@ Under `->`, the earliest matching child by `lt` wins before arm order, so `or` f
 Either block is an atom and needs at least two arms (`P021`).
 
 ```mch
-    op ClaimReward @claim
+    op PayoutRewardMessage @payout_reward as PayoutRewardMessage
       -> maybe or {
                    op PayoutMessage @ton as PayoutMessage
                    btype jetton_transfer @jt

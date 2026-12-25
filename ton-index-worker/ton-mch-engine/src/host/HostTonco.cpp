@@ -626,7 +626,7 @@ EvalResult tonco_swap_data(BuildEnv &env, const std::vector<Value> &args) {
 
   // Partial fills pay both swap output and unused input refund in either order.
   // Pick the final payout leg whose asset differs from the final hop's input;
-  // fall back to the last leg on full-refund failed swaps.
+  // fall back to the last leg on full-refund failed swaps or unknown final input.
   Value last_in_asset = all_swaps.size() == 1 ? in_asset : Value::null();
   if (all_swaps.size() > 1 && swap_steps.size() == all_swaps.size()) {
     auto last_key = acc_str(swap_steps.back().source_wallet).value_or("");

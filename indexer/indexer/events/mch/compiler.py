@@ -270,10 +270,7 @@ def _lower_child_chain_from(
     if isinstance(first, ast_.ChildrenBlock):
         return None, [_lower_atom(it, ctx) for it in first.items]
     pairs = [(ast_.Edge.CHILD, a) for a in downstream_atoms]
-    child = _lower_chain_with_children_attach(pairs, ctx)
-    if child is not None and child.many:
-        return None, [child]
-    return child, None
+    return _lower_chain_with_children_attach(pairs, ctx), None
 
 
 def _lower_parent_chain_from(
@@ -359,14 +356,15 @@ def _lower_chain_with_children_attach(
 
 
 def _reject_ignored_chain_tail(host: LNode, span: Span, ctx: CompileCtx) -> None:
-    if host.kind in {"or", "recursive"}:
-        ctx.bag.error(
-            "C009_MIXED_CHILD_PARENT_CHAIN_UNSUPPORTED",
-            "a choice or recursive rule cannot have a child, children set, or parent chain tail; "
-            "move the relation into each branch",
-            span,
-        )
-        raise CompileError(ctx.bag)
+    if host.kind not in {"or", "recursive"}:
+        return
+    ctx.bag.error(
+        "C009_MIXED_CHILD_PARENT_CHAIN_UNSUPPORTED",
+        "a choice or recursive rule cannot have a child, children set, or parent chain tail; "
+        "move the relation into each branch",
+        span,
+    )
+    raise CompileError(ctx.bag)
 
 
 def _check_redundant_exclusive_heads(p: ast_.Alternative, ctx: CompileCtx) -> None:
