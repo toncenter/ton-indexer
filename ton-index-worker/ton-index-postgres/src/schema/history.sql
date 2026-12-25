@@ -312,7 +312,7 @@ create table action_accounts
     account            tonaddr not null,
     type               varchar not null,
     is_trace_initiator boolean not null,
-    primary key (account, trace_end_lt, trace_id, action_end_lt, action_id, trace_mc_seqno_end)
+    primary key (trace_id, action_id, trace_mc_seqno_end, account)
 ) partition by range (trace_mc_seqno_end);
 create table action_accounts_default partition of action_accounts default;
 

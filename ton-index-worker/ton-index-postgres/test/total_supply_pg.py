@@ -117,7 +117,9 @@ def main():
                                   "nft_item_states", "validator_round_results")
                 history_indexes = ("gramstat.account_deltas_gen_utime_idx", "gramstat.deployments_code_account_lt_idx",
                                    "gramstat.deployments_gen_utime_idx", "gramstat.deployments_mc_seqno_idx",
-                                   "nft_item_states_owner_account_idx", "actions_accounts_gin_idx")
+                                   "nft_item_states_owner_account_idx", "actions_accounts_gin_idx",
+                                   "actions_trace_end_utime_idx", "action_accounts_account_lt_idx",
+                                   "action_accounts_account_utime_idx", "action_accounts_index_4")
 
                 def present(names):
                     objects = ", ".join(f"'{name}'" for name in names)
@@ -133,6 +135,16 @@ def main():
                                     ARRAY['{a}'::tonaddr],1,2,1,2,2,2)""", db)
                     contains = f"SELECT count(*) FROM actions WHERE accounts @> ARRAY['{a}'::tonaddr]"
                     assert sql(contains, db) == "1"
+                    # The link is unique before any secondary indexes exist, even if a retry changes LT.
+                    sql(f"""CREATE TABLE action_accounts_p_100_102 PARTITION OF action_accounts
+                            FOR VALUES FROM (100) TO (102);
+                            INSERT INTO action_accounts(trace_id, action_id, trace_mc_seqno_end, account, type,
+                                trace_end_lt, action_end_lt, trace_end_utime, action_end_utime, is_trace_initiator)
+                            VALUES ('{code1}','{code2}',100,'{a}','unknown',2,2,2,2,true),
+                                   ('{code1}','{code2}',100,'{a}','unknown',3,3,3,3,true),
+                                   ('{code1}','{code2}',100,'{b}','unknown',2,2,2,2,false)
+                            ON CONFLICT (trace_id, action_id, trace_mc_seqno_end, account) DO NOTHING""", db)
+                    assert sql("SELECT count(*) FROM action_accounts", db) == "2"
                 if role == "standalone":
                     # Simulate an older catalog in this private initdb cluster.
                     for version in ("0.1", "0.2"):
@@ -166,14 +178,25 @@ def main():
                            "AND to_regclass('_classifier_block_issues') IS NULL", db) == "t"
                 assert sql("SELECT count(*) FROM information_schema.columns WHERE table_name='actions'", db) == "31"
                 assert sql(contains, db) == "1"
-                sql("CREATE TABLE actions_p_102_104 PARTITION OF actions FOR VALUES FROM (102) TO (104)", db)
-                assert sql("""SELECT i.indrelid::regclass FROM pg_partition_tree('actions_accounts_gin_idx') p
-                              JOIN pg_index i ON i.indexrelid=p.relid JOIN pg_class c ON c.oid=p.relid
-                              JOIN pg_am am ON am.oid=c.relam
-                              WHERE p.isleaf AND i.indisvalid AND am.amname='gin'
-                                AND pg_get_indexdef(i.indexrelid,1,true)='accounts'
-                              ORDER BY i.indrelid::regclass::text""",
-                           db).splitlines() == ["actions_default", "actions_p_100_102", "actions_p_102_104"]
+                for table in ("actions", "action_accounts"):
+                    sql(f"CREATE TABLE {table}_p_102_104 PARTITION OF {table} FOR VALUES FROM (102) TO (104)", db)
+                for table, index, method, columns in (
+                    ("actions", "actions_accounts_gin_idx", "gin", "accounts"),
+                    ("actions", "actions_trace_end_utime_idx", "btree", "trace_end_utime"),
+                    ("action_accounts", "action_accounts_pkey", "btree", "trace_id,action_id,trace_mc_seqno_end,account"),
+                    ("action_accounts", "action_accounts_account_lt_idx", "btree", "account,trace_end_lt,trace_mc_seqno_end"),
+                    ("action_accounts", "action_accounts_account_utime_idx", "btree", "account,trace_end_utime,trace_mc_seqno_end"),
+                    ("action_accounts", "action_accounts_index_4", "btree", "trace_mc_seqno_end"),
+                ):
+                    partitions = sql(f"""
+                        SELECT i.indrelid::regclass FROM pg_partition_tree('{index}') p
+                        JOIN pg_index i ON i.indexrelid=p.relid JOIN pg_class c ON c.oid=p.relid
+                        JOIN pg_am am ON am.oid=c.relam
+                        WHERE p.isleaf AND i.indisvalid AND am.amname='{method}'
+                          AND (SELECT string_agg(pg_get_indexdef(i.indexrelid,k,true), ',' ORDER BY k)
+                               FROM generate_series(1,i.indnatts) k) = '{columns}'
+                        ORDER BY i.indrelid::regclass::text""", db).splitlines()
+                    assert partitions == [table + suffix for suffix in ("_default", "_p_100_102", "_p_102_104")], index
                 assert sql("SELECT is_nullable FROM information_schema.columns WHERE table_name='actions' "
                            "AND column_name='payload'", db) == "NO"
                 assert sql("SELECT count(*) FROM information_schema.columns WHERE table_name='traces' "

@@ -499,6 +499,18 @@ def check_action_filters(db, get):
     db.execute("UPDATE action_accounts SET action_id=%s, account=%s, is_trace_initiator=true WHERE trace_id=%s",
                (key(202), ACCOUNT, key(102)))
 
+    # Heap order and the tonaddr index order can both differ from the writer's canonical text order.
+    extra = ["ext$5:A8", POOL, "-1:" + "F" * 64]
+    expected = sorted([ACCOUNT, *extra])
+    db.execute("UPDATE actions SET accounts=%s::text[]::tonaddr[] WHERE action_id=%s", (expected, key(200)))
+    db.execute("""INSERT INTO action_accounts (trace_id, action_id, account, type, is_trace_initiator,
+                   trace_mc_seqno_end, trace_end_lt, trace_end_utime, action_end_lt, action_end_utime)
+                  SELECT trace_id, action_id, addr, type, false, trace_mc_seqno_end, trace_end_lt,
+                         trace_end_utime, end_lt, end_utime
+                  FROM actions CROSS JOIN unnest(%s::text[]::tonaddr[]) u(addr) WHERE action_id=%s""", (extra, key(200)))
+    action, = get("actions", **params)["actions"]
+    assert action["accounts"] == expected, action["accounts"]
+
 
 def check_rotated_initiator(get):
     # Hot retained both actions in 103 but dropped their root transaction in 101.

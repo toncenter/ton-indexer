@@ -3,6 +3,7 @@ package crud
 import (
 	"errors"
 	"log"
+	"slices"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
@@ -47,6 +48,8 @@ func queryActionsAccountsImpl(actions []models.Action, idxs []int, conn *pgxpool
 		if err := rows.Scan(&ord, &accounts); err != nil {
 			return err
 		}
+		// Match actions.accounts: pgton orders address kinds differently from canonical text.
+		slices.Sort(accounts)
 		actions[idxs[ord-1]].Accounts = accounts
 	}
 	return rows.Err()

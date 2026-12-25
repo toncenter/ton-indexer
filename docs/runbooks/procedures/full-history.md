@@ -81,3 +81,26 @@ psql -X -d "$HISTORY_PG" -v first=1 -v last="$S" \
    [live-индексацию](live-indexing.md) с `N=$((S + 1))` и прежним размером
    партиций. В `standalone` и `cold + state` добавьте к соответствующей
    команде `--pg-partition-size-mc-seqnos "$P"`.
+
+## Дополнительные индексы для внешних читателей действий
+
+Для поиска участников по `action_id` сначала найдите действие в `actions`,
+затем соедините его с `action_accounts` по `(trace_id, action_id, trace_mc_seqno_end)`.
+Поиск только по `action_accounts.action_id` или `actions.end_lt` может читать
+партиции целиком. Для выдачи по LT API использует `trace_end_lt`.
+
+Если план конкретного запроса требует прежнего индекса, выполните только
+нужную команду в соответствующей базе истории. Команды сохраняют первичный
+ключ и данные, включая уже заполненные партиции. Планируйте окно обслуживания,
+поскольку обычный `CREATE INDEX` блокирует запись. После построения проверьте
+план запроса через `EXPLAIN (ANALYZE, BUFFERS)`.
+
+```sql
+CREATE INDEX IF NOT EXISTS action_accounts_index_1 ON action_accounts (action_id);
+CREATE INDEX IF NOT EXISTS action_accounts_index_2 ON action_accounts (trace_id, action_id);
+CREATE INDEX IF NOT EXISTS action_accounts_index_3 ON action_accounts
+    (account, trace_end_utime, trace_id, action_end_utime, action_id);
+CREATE INDEX IF NOT EXISTS action_accounts_full_lt_idx ON action_accounts
+    (account, trace_end_lt, trace_id, action_end_lt, action_id, trace_mc_seqno_end);
+CREATE INDEX IF NOT EXISTS actions_index_3 ON actions (end_lt);
+```

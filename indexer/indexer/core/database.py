@@ -280,14 +280,14 @@ class Trace(Base):
 
 class ActionAccount(Base):
     __tablename__ = 'action_accounts'
-    action_id: str = Column(TonHash, primary_key=True)
     trace_id: str = Column(TonHash, primary_key=True)
-    account: str = Column(TonAddr, primary_key=True)
-    trace_end_lt: int = Column(BigInteger)
-    action_end_lt: int = Column(BigInteger)
-    trace_end_utime: int = Column(BigInteger)
+    action_id: str = Column(TonHash, primary_key=True)
     trace_mc_seqno_end: int = Column(Integer, primary_key=True)
-    action_end_utime: int = Column(BigInteger)
+    account: str = Column(TonAddr, primary_key=True)
+    trace_end_lt: int = Column(BigInteger, nullable=False)
+    action_end_lt: int = Column(BigInteger, nullable=False)
+    trace_end_utime: int = Column(BigInteger, nullable=False)
+    action_end_utime: int = Column(BigInteger, nullable=False)
     type: str = Column(String, nullable=False)
     is_trace_initiator: bool = Column(Boolean, nullable=False)
 

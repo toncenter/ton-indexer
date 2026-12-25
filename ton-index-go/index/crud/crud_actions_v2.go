@@ -213,7 +213,8 @@ func actionsQueryPartsV2(req models.ActionRequest, sortOrder string) actionsQuer
 			account += fmt.Sprintf(" AND AA.is_trace_initiator = %t", *initiated)
 		}
 		if len(req.ActionId) != 0 || len(req.TransactionHash) != 0 || len(req.MessageHash) != 0 {
-			filters = append(filters, "EXISTS (SELECT 1 FROM action_accounts AA WHERE "+account+" AND "+actionAccountKey+")")
+			// Keep the full-key lookup correlated so PostgreSQL can prune partitions for each action.
+			filters = append(filters, "EXISTS (SELECT 1 FROM action_accounts AA WHERE "+account+" AND "+actionAccountKey+" OFFSET 0)")
 		} else {
 			alias, end = "AA.", "AA.action_end_"
 			// Keep the ordered account scan on the outside. The full action key is unique.
