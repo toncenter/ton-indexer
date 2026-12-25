@@ -1465,6 +1465,41 @@ void test_create_pq_keys_validation() {
   { BodyOpts o; o.leaf_special = true; check_bad_body("leaf_special", o); }
 }
 
+// A direct notify emitted before internal_transfer must not hide internal_transfer
+// from jetton_mint under single-match child arrows.
+void test_jetton_mint_notify_before_internal() {
+  const auto &matchers = gen_matchers_ir();
+  const auto setup = prepare_classify(matchers);
+  const CompiledMatcher *jm = nullptr;
+  for (const auto &m : matchers) {
+    if (m.name == "jetton_mint") { jm = &m; break; }
+  }
+  check("jetton_mint/found", jm != nullptr);
+  if (jm == nullptr) return;
+  int internal_slot = -1;
+  for (std::size_t i = 0; i < jm->slot_names.size(); ++i) {
+    if (jm->slot_names[i] == "internal") internal_slot = static_cast<int>(i);
+  }
+  BlockArena arena;
+  auto make_op = [&](std::uint32_t op, std::int64_t lt) {
+    Block *b = arena.make("call_contract");
+    b->opcode = op;
+    b->min_lt = lt;
+    return b;
+  };
+  Block *mint = make_op(0x642b7d07u, 10);
+  Block *notify = make_op(0x7362d09cu, 20);
+  Block *internal = make_op(0x178d4519u, 30);
+  mint->connect(notify);
+  mint->connect(internal);
+  auto matched = matcher_match(*jm, mint, setup.where_fns);
+  check("jetton_mint/notify_before_internal_binds_internal",
+        matched.has_value() && internal_slot >= 0 &&
+        matched->captures[internal_slot].vals.size() == 1 &&
+        matched->captures[internal_slot].vals[0] == internal &&
+        matched->consumed.size() == 3);
+}
+
 // Startup is fatal on a skipped matcher, so the compiled-in table must have none:
 // a skip means a host name the engine does not provide.
 void test_engine_prep_has_no_skips() {
@@ -1501,6 +1536,7 @@ int run_classify_core_test() {
   test_fixed_sale_cancel_bounce_not_absorbed();
   test_dex_long_route_lookup_converges();
   test_create_pq_keys_validation();
+  test_jetton_mint_notify_before_internal();
   test_engine_prep_has_no_skips();
   std::printf("CLASSIFY-CORE-TEST %s\n", g_fail == 0 ? "ALL PASS" : "FAILURES");
   return g_fail == 0 ? 0 : 1;

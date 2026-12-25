@@ -19,10 +19,11 @@ def emit(pattern, rules="", build="out { v: 1 }"):
 
 
 @pytest.mark.parametrize("pattern,rules,message", [
-    ("many op 1 @x", "", "child edge or children-set item"),
-    ("op 1 @x <- many op 2", "", "child edge or children-set item"),
-    ("op 1 @x -> { or { many op 2; op 3 } }", "", "child edge or children-set item"),
-    ("op 1 @x -> many op 2 -> op 3 @ys", "", "repeated block"),
+    ("many op 1 @x", "", "children-set item"),
+    ("op 1 @x -> many op 2", "", "children-set item"),
+    ("op 1 @x <- many op 2", "", "children-set item"),
+    ("op 1 @x -> { or { many op 2; op 3 } }", "", "children-set item"),
+    ("op 1 @x -> { op 2 -> many op 3 }", "", "children-set item"),
     ("op 1 @x -> { many op 2 -> op 3 @ys }", "", "repeated block"),
     ("op 1 @x -> { many op 2 { -> op 3 @ys } }", "", "repeated block"),
     ("op 1 @x -> { many op 2 -> { many op 3 @ys } }", "", "repeated block"),
@@ -120,23 +121,3 @@ def test_many_annotation_and_uncaptured_nested_items():
     doc = emit("op 1 @x -> { many op 2 @ys as Msg -> { many op 3; peek op 4 } }")
     assert sum(n.get("many", False) for n in doc["nodes"]) == 2
     assert doc["matchers"][0]["build_program"][0]["types"] == ["Msg"]
-
-
-@pytest.mark.parametrize("direct,set_form", [
-    ("op 1 @x -> many[0..2] op 2 @ys -> op 3", "op 1 @x -> { many[0..2] op 2 @ys -> op 3 }"),
-    ("op 1 @x -> peek many op 2 @ys", "op 1 @x -> { peek many op 2 @ys }"),
-    ("op 1 @x { -> many op 2 @ys }", "op 1 @x -> { many op 2 @ys }"),
-    ("op 1 @x -> many op 2 @ys -> many op 3", "op 1 @x -> { many op 2 @ys -> { many op 3 } }"),
-])
-def test_direct_arrow_many_lowers_like_children_set(direct, set_form):
-    assert emit(direct) == emit(set_form)
-
-
-@pytest.mark.parametrize("pattern,rules", [
-    ("op 1 @x -> (op 5 -> many op 2) -> op 3", ""),
-    ("op 1 @x -> $r -> op 3", "rule r = op 5 -> many op 2"),
-])
-def test_chain_after_grouped_many_rejected(pattern, rules):
-    with pytest.raises(CompileError) as exc:
-        emit(pattern, rules)
-    assert any(d.code == "C009_MIXED_CHILD_PARENT_CHAIN_UNSUPPORTED" for d in exc.value.bag.items)

@@ -373,28 +373,6 @@ def _parse_sequence(s: _ParserState, entry_position: bool = False,
             del tail[i:]
     if not tail:
         return head
-    for i in range(len(tail) - 1, -1, -1):
-        edge, atom = tail[i]
-        if edge is not ast_.Edge.CHILD or i == len(tail) - 1:
-            continue
-        if any(e is not ast_.Edge.CHILD for e, _ in tail[i + 1:]):
-            continue
-        modifiers = []
-        inner = atom
-        while isinstance(inner, (ast_.Maybe, ast_.Peek)):
-            modifiers.append(inner)
-            inner = inner.inner
-        if not isinstance(inner, ast_.Many):
-            continue
-        sub_tail = tuple(tail[i + 1:])
-        sub_end = sub_tail[-1][1].span
-        inner = replace(inner, inner=ast_.Sequence(inner.inner, sub_tail,
-                                                  _join(inner.inner.span, sub_end)),
-                        span=_join(inner.span, sub_end))
-        for modifier in reversed(modifiers):
-            inner = replace(modifier, inner=inner)
-        tail[i] = (edge, replace(inner, span=_join(atom.span, sub_end)))
-        del tail[i + 1:]
     last_span = tail[-1][1].span
     modifiers = []
     inner = head

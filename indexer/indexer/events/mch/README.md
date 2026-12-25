@@ -274,19 +274,20 @@ Block form and arrow form emit identical IR.
 
 `maybe X` makes `X` optional and binds its captures to `null` when absent.
 `peek X` binds without consuming, which leaves the block available to later patterns and later matchers; everything below a peek must itself be peek (`C014`), except consuming siblings directly under a `peek` parent on the root parent chain that is not `or`, `xor` or a recursive rule.
-`many X` on a child edge (`-> many X`) or as a children-set item takes every remaining candidate that matches and binds a list on the repeated block; bounds are `many[n..k]` and `many[0..]`.
+`many X` as a children-set item takes every remaining candidate that matches and binds a list on the repeated block; bounds are `many[n..k]` and `many[0..]`.
 
 ### 5.4 Alternatives
 
 `or { A ; B }` tries arms in declaration order and the first whose whole subtree matches wins.
+Under `->`, the earliest matching child by `lt` wins before arm order, so `or` fits mutually exclusive outcomes while a children set fits messages that can co-occur.
 `xor { A ; B }` first counts the arms whose head passes; with exactly one it matches that arm in full and tries no other, and with none or several the node fails.
 Either block is an atom and needs at least two arms (`P021`).
 
 ```mch
-    op [JettonMint, MinterJettonMint] @mint as MinterJettonMint | JettonMint
+    op ClaimReward @claim
       -> maybe or {
-                   op JettonNotify
-                   op JettonInternalTransfer @internal as JettonInternalTransfer -> maybe op JettonNotify
+                   op PayoutMessage @ton as PayoutMessage
+                   btype jetton_transfer @jt
                }
 ```
 

@@ -352,12 +352,7 @@ def _lower_chain_with_children_attach(
                 while previous_lowered.child is not None:
                     previous_lowered = previous_lowered.child
                 _reject_ignored_chain_tail(previous_lowered, atom.span, ctx)
-                if lowered.many:
-                    if previous_lowered.children is None:
-                        previous_lowered.children = []
-                    previous_lowered.children.append(lowered)
-                else:
-                    previous_lowered.child = lowered
+                previous_lowered.child = lowered
         previous_lowered = lowered
 
     return head_matcher
@@ -369,14 +364,6 @@ def _reject_ignored_chain_tail(host: LNode, span: Span, ctx: CompileCtx) -> None
             "C009_MIXED_CHILD_PARENT_CHAIN_UNSUPPORTED",
             "a choice or recursive rule cannot have a child, children set, or parent chain tail; "
             "move the relation into each branch",
-            span,
-        )
-        raise CompileError(ctx.bag)
-    if any(c.many for c in (host.children or ())):
-        ctx.bag.error(
-            "C009_MIXED_CHILD_PARENT_CHAIN_UNSUPPORTED",
-            "an edge after `many` in a grouped sequence or rule is unsupported; "
-            "place the tail inside `many` or use a relation block",
             span,
         )
         raise CompileError(ctx.bag)
@@ -696,14 +683,9 @@ def _lower_node(n: ast_.Node, ctx: CompileCtx) -> LNode:
 
 def _lower_relations(r: ast_.Relations, m: LNode, ctx: CompileCtx) -> None:
     if r.children_all is not None:
-        lowered = _lower_atom(r.children_all, ctx)
-        if lowered.many:
-            m.children = [lowered]
-        else:
-            m.child = lowered
+        m.child = _lower_atom(r.children_all, ctx)
     if r.children_first is not None:
-        items = [_lower_atom(item, ctx) for item in r.children_first]
-        m.children = (m.children or []) + items
+        m.children = [_lower_atom(item, ctx) for item in r.children_first]
     if r.parent is not None:
         m.parent = _lower_atom(r.parent, ctx)
 
