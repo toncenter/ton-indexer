@@ -41,7 +41,7 @@ struct (0x25938561) StonfiSwapMessage {
     from_user_address: any_address;
     token_wallet: any_address;
     amount: coins;
-    _min_out: coins;
+    min_out: coins;
     _has_ref: bits1;
     info: Cell<StonfiSwapInfo>;
 }

@@ -33,6 +33,7 @@
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace mch {
@@ -1047,7 +1048,8 @@ void test_dex_long_route_lookup_converges() {
     vm::CellBuilder cb;
     store_addr(cb, static_cast<std::uint8_t>(0x10 + i));
     cb.store_long_bool(0, 1);
-    cb.store_long_bool(0, 4);
+    cb.store_long_bool(1, 4);
+    cb.store_long_bool(i + 1, 8);
     cb.store_long_bool(next_step.not_null() ? 1 : 0, 1);
     if (next_step.not_null()) cb.store_ref_bool(next_step);
     next_step = cb.finalize();
@@ -1115,12 +1117,16 @@ void test_dex_long_route_lookup_converges() {
         !dedust_threw && !dedust_res.is_rejected && dedust_passes == 3 &&
         dedust_dst != nullptr && dedust_dst->t == VType::Asset &&
         dedust_dst->str == hex_addr(0x20 + kHops));
+  const Value *dedust_min_out = dedust_out.field("min_out");
+  check("dex_long_route/dedust_min_out_is_last_hop_limit",
+        dedust_min_out != nullptr && dedust_min_out->t == VType::Amount &&
+        td::cmp(dedust_min_out->num, kHops) == 0);
   BuildOutcome miss_res = run_dedust(1, miss_out, miss_passes, miss_threw);
   check("dex_long_route/dedust_genuine_miss_rejects_cleanly",
         !miss_threw && miss_res.is_rejected && miss_passes == 3 &&
         miss_res.reject_reason.find("dedust_pool missing for " + hex_addr(0x11)) != std::string::npos);
 
-  // 2. STON.fi v2 9-hop swap route.
+  // 2. STON.fi v2 9-hop swap route. Every hop carries the rest of the route in custom_payload.
   auto make_jt = [&](std::int64_t lt, std::uint8_t asset_id, std::uint8_t base_id, bool has_internal) {
     auto b = std::make_unique<Block>();
     b->btype = "jetton_transfer";
@@ -1139,36 +1145,42 @@ void test_dex_long_route_lookup_converges() {
   auto in_jt = make_jt(1, 0x40, 0x50, true);
   auto out_jt = make_jt(100, 0x40 + kHops, 0x54, true);
 
-  std::vector<Value> stonfi_consumed_items;
-  Block *first_swap = nullptr;
-  Block *last_pay = nullptr;
-  for (int i = 0; i < kHops; ++i) {
-    const std::uint8_t w = static_cast<std::uint8_t>(0x31 + i);
+  std::vector<td::Ref<vm::Cell>> dex_payloads(kHops);
+  for (int i = kHops - 1; i >= 0; --i) {
+    const bool has_next = i + 1 < kHops;
     vm::CellBuilder sb;
+    sb.store_long_bool(1, 4);
+    sb.store_long_bool(i + 1, 8);
+    store_addr(sb, 0x60);
     sb.store_long_bool(0, 4);
-    sb.store_long_bool(0, 2);
-    sb.store_long_bool(0, 4);
-    sb.store_long_bool(0, 1);
+    sb.store_long_bool(has_next ? 1 : 0, 1);
+    if (has_next) sb.store_ref_bool(dex_payloads[i + 1]);
     vm::CellBuilder dex;
-    dex.store_long_bool(0, 32);
-    store_addr(dex, w);
+    dex.store_long_bool(0x6664de2au, 32);
+    store_addr(dex, static_cast<std::uint8_t>(0x31 + i));
     dex.store_long_bool(0, 2);
     dex.store_long_bool(0, 2);
     dex.store_long_bool(0, 64);
     dex.store_ref_bool(sb.finalize());
+    dex_payloads[i] = dex.finalize();
+  }
+
+  std::vector<Value> stonfi_consumed_items;
+  Block *last_pay = nullptr;
+  auto add_hop = [&](int i, std::uint32_t exit_code) {
     vm::CellBuilder sw;
     sw.store_long_bool(0x6664de2au, 32);
     sw.store_long_bool(0, 64);
     sw.store_long_bool(0, 2);
     sw.store_long_bool(0, 4);
     sw.store_long_bool(0, 4);
-    sw.store_ref_bool(dex.finalize());
+    sw.store_ref_bool(dex_payloads[i]);
 
     vm::CellBuilder info;
     info.store_long_bool(0, 4);
     info.store_long_bool(1, 4);
     info.store_long_bool(100, 8);
-    store_addr(info, w);
+    store_addr(info, static_cast<std::uint8_t>(0x31 + i));
     info.store_long_bool(0, 4);
     info.store_long_bool(0, 2);
     vm::CellBuilder pt;
@@ -1177,24 +1189,18 @@ void test_dex_long_route_lookup_converges() {
     pt.store_long_bool(0, 2);
     pt.store_long_bool(0, 2);
     pt.store_long_bool(0, 2);
-    pt.store_long_bool(0xc64370e5u, 32);
+    pt.store_long_bool(exit_code, 32);
     pt.store_long_bool(0, 1);
     pt.store_ref_bool(info.finalize());
 
     Block *sw_blk = make_call(0x6664de2au, 10 + i * 2, sw.finalize());
     Block *pt_blk = make_call(0x657b54f5u, 11 + i * 2, pt.finalize());
     sw_blk->next_blocks.push_back(pt_blk);
-    if (i == 0) {
-      sw_blk->previous_block = in_jt.get();
-      first_swap = sw_blk;
-    }
+    if (i == 0) sw_blk->previous_block = in_jt.get();
     last_pay = pt_blk;
     stonfi_consumed_items.push_back(Value::make_block(sw_blk));
     stonfi_consumed_items.push_back(Value::make_block(pt_blk));
-  }
-  out_jt->previous_block = last_pay;
-  stonfi_consumed_items.push_back(Value::make_block(out_jt.get()));
-  Value stonfi_consumed = Value::make_list(std::move(stonfi_consumed_items));
+  };
 
   TieredLookupSource stonfi_src(nullptr, [&](const std::string &kind, const std::vector<Value> &args) -> Value {
     if (kind != "jetton_wallet" || args.empty()) return Value::null();
@@ -1207,28 +1213,50 @@ void test_dex_long_route_lookup_converges() {
   });
 
   const auto &stonfi_fn = host_fns().at("stonfi_v2_swap_data").fn;
-  int stonfi_passes = 0;
-  Value stonfi_out;
-  bool stonfi_threw = false;
-  BuildOutcome stonfi_res;
-  try {
-    stonfi_res = run_two_phase(
-        [&](BuildEnv &env) -> BuildOutcome {
-          ++stonfi_passes;
-          EvalResult r = stonfi_fn(env, {stonfi_consumed});
-          if (r.faulted) return BuildOutcome::rejected(r.message);
-          stonfi_out = std::move(r.value);
-          return BuildOutcome::accepted();
-        },
-        first_swap, {}, stonfi_consumed, {"jetton_wallet"}, stonfi_src, true);
-  } catch (const LookupNotConverged &) {
-    stonfi_threw = true;
-  }
+  auto run_stonfi = [&](Block *payout, Value &out_val, int &passes) {
+    payout->previous_block = last_pay;
+    stonfi_consumed_items.push_back(Value::make_block(payout));
+    Value consumed = Value::make_list(std::exchange(stonfi_consumed_items, {}));
+    const Block *anchor = (*consumed.items)[0].block;
+    try {
+      return !run_two_phase(
+          [&](BuildEnv &env) -> BuildOutcome {
+            ++passes;
+            EvalResult r = stonfi_fn(env, {consumed});
+            if (r.faulted) return BuildOutcome::rejected(r.message);
+            out_val = std::move(r.value);
+            return BuildOutcome::accepted();
+          },
+          anchor, {}, consumed, {"jetton_wallet"}, stonfi_src, true).is_rejected;
+    } catch (const LookupNotConverged &) {
+      return false;
+    }
+  };
+  auto is_last_hop_limit = [](const Value *v) {
+    return v != nullptr && v->t == VType::Amount && td::cmp(v->num, kHops) == 0;
+  };
+
+  int stonfi_passes = 0, refund_passes = 0;
+  Value stonfi_out, refund_out;
+  for (int i = 0; i < kHops; ++i) add_hop(i, 0xc64370e5u);
+  const bool stonfi_ok = run_stonfi(out_jt.get(), stonfi_out, stonfi_passes);
   const Value *peer_swaps = stonfi_out.field("peer_swaps");
   check("dex_long_route/stonfi_v2_9_hops_converges",
-        !stonfi_threw && !stonfi_res.is_rejected && stonfi_passes == 3 &&
+        stonfi_ok && stonfi_passes == 3 &&
         peer_swaps != nullptr && peer_swaps->t == VType::List &&
         peer_swaps->items != nullptr && peer_swaps->items->size() == kHops);
+  check("dex_long_route/stonfi_v2_min_out_is_last_hop_limit",
+        is_last_hop_limit(stonfi_out.field("min_out_amount")));
+
+  // The first hop refunds: destination and minimum come from the requested route.
+  auto refund_jt = make_jt(100, 0x40, 0x54, true);
+  add_hop(0, 0x5ffe1295u);
+  const bool refund_ok = run_stonfi(refund_jt.get(), refund_out, refund_passes);
+  const Value *refund_dst = refund_out.field("destination_asset");
+  check("dex_long_route/stonfi_v2_refund_keeps_requested_route",
+        refund_ok && refund_dst != nullptr && refund_dst->t == VType::Asset &&
+        refund_dst->str == hex_addr(0x40 + kHops) &&
+        is_last_hop_limit(refund_out.field("min_out_amount")));
 }
 
 // Verify RSVK v2 positive encoding and negative structural/network rejections end-to-end.

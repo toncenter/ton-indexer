@@ -74,8 +74,9 @@ matcher dedust_swap {
             destination:               legs.outgoing_destination ?? sender
             destination_jetton_wallet: legs.outgoing_destination_jetton_wallet
         }
-        in:         in_leg
-        out:        out_leg
-        peer_swaps: hops if len(hops) > 1 else []
+        in:             in_leg
+        out:            out_leg
+        peer_swaps:     hops if len(hops) > 1 else []
+        min_out_amount: legs.min_out
     }
 }
