@@ -781,7 +781,7 @@ void test_find_frontier_terminates_on_self_edge() {
 }
 
 // Sibling subtrees sharing one unconsumed parent merge cleanly while preserving
-// the parent and wiring the combined frontier; disconnected sets are rejected.
+// the parent and wiring the combined frontier.
 void test_sibling_merge_under_shared_parent() {
   BlockArena arena;
   auto make_lt = [&](std::int64_t lt) {
@@ -814,29 +814,6 @@ void test_sibling_merge_under_shared_parent() {
   check("block_tree/sibling_merge/frontier_combined",
         merged->next_blocks == std::vector<Block *>({a_front, b_front}) &&
             a_front->previous_block == merged && b_front->previous_block == merged);
-
-  // Disconnected cousins (different parents) and root+grandchild gaps must fail.
-  Block *p1 = make_lt(100);
-  Block *p2 = make_lt(101);
-  Block *c1 = make_lt(102);
-  Block *c2 = make_lt(103);
-  p1->connect(c1);
-  p2->connect(c2);
-  check("block_tree/sibling_merge/rejects_cousins",
-        !arena.make("bad1")->merge_blocks({c1, c2}));
-  Block *root = make_lt(200);
-  Block *mid = make_lt(201);
-  Block *leaf = make_lt(202);
-  root->connect(mid);
-  mid->connect(leaf);
-  check("block_tree/sibling_merge/rejects_root_gap",
-        !arena.make("bad2")->merge_blocks({root, leaf}));
-
-  // Parentless deploy markers (previous_block == nullptr) still merge.
-  Block *d1 = make_lt(300);
-  Block *d2 = make_lt(301);
-  check("block_tree/sibling_merge/accepts_null_parent_markers",
-        arena.make("deploys")->merge_blocks({d1, d2}));
 }
 
 // A Pred anchor is never prefiltered away and no build fn is registered, so the

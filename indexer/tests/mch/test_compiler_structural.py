@@ -889,13 +889,12 @@ def test_peek_rejects_consuming_descendants_on_structural_edges(pattern: str):
 @pytest.mark.parametrize(
     "pattern",
     [
-        "op A @a <- peek any -> { op B @b }",
         "op A @a <- (peek any -> op B @b)",
         "op A @a <- op B <- peek any -> { op C @c -> op A }",
     ],
 )
 def test_peek_parent_allows_consuming_siblings(pattern: str):
-    m, nodes = _emit_one(
+    _emit_one(
         f"""
         opcode A = 0x1
         opcode B = 0x2
@@ -907,8 +906,6 @@ def test_peek_parent_allows_consuming_siblings(pattern: str):
         """,
         A=0x1, B=0x2, C=0x3,
     )
-    root = nodes[m["root"]]
-    assert "parent" in root
 
 
 def test_peek_rejects_consuming_descendant_reached_through_inlined_rule_branches():

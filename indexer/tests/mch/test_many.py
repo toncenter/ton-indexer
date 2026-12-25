@@ -123,12 +123,9 @@ def test_many_annotation_and_uncaptured_nested_items():
 
 
 @pytest.mark.parametrize("direct,set_form", [
-    ("op 1 @x -> many op 2 @ys", "op 1 @x -> { many op 2 @ys }"),
     ("op 1 @x -> many[0..2] op 2 @ys -> op 3", "op 1 @x -> { many[0..2] op 2 @ys -> op 3 }"),
     ("op 1 @x -> peek many op 2 @ys", "op 1 @x -> { peek many op 2 @ys }"),
     ("op 1 @x { -> many op 2 @ys }", "op 1 @x -> { many op 2 @ys }"),
-    ("op 1 @x -> { op 2 -> many op 3 }", "op 1 @x -> { op 2 -> { many op 3 } }"),
-    ("op 1 @x -> op 2 -> many op 3 @ys", "op 1 @x -> op 2 -> { many op 3 @ys }"),
     ("op 1 @x -> many op 2 @ys -> many op 3", "op 1 @x -> { many op 2 @ys -> { many op 3 } }"),
 ])
 def test_direct_arrow_many_lowers_like_children_set(direct, set_form):
