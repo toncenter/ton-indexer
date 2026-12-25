@@ -46,6 +46,10 @@ std::string address_text(td::Slice wire) {
 
 int main(int argc, char** argv) {
   CHECK(argc == 2);
+  CopyBinaryRows fields;
+  fields.write(true, false, std::string_view("a\0b", 3));
+  CHECK(fields.take().chunks->at(1) == td::hex_decode("00030000000101000000010000000003610062ffff").move_as_ok());
+
   std::ifstream vectors(argv[1]);
   CHECK(vectors.is_open());
   std::string line;
@@ -57,7 +61,18 @@ int main(int argc, char** argv) {
     std::getline(row, input, '|');
     std::getline(row, expected, '|');
     std::getline(row, hex);
-    // The worker only writes typed values. C and Go also test invalid text input.
+    if (type == "tonaddr") {
+      std::string canonical;
+      try {
+        auto bytes = pgton::address_bytes(input, &canonical);
+        CHECK(expected != "-" && canonical == expected);
+        CHECK(bytes == td::hex_decode(hex).move_as_ok());
+      } catch (const std::runtime_error&) {
+        CHECK(expected == "-");
+        ++checked;
+        continue;
+      }
+    }
     if (expected == "-") continue;
     const auto wire = td::hex_decode(hex).move_as_ok();
     std::string text;

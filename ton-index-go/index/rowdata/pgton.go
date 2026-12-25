@@ -76,8 +76,11 @@ func (c tonCodec) Encode(value any, buf []byte) ([]byte, error) {
 }
 
 func (c tonCodec) PlanScan(m *pgtype.Map, oid uint32, format int16, target any) pgtype.ScanPlan {
-	if _, ok := target.(*[32]byte); ok && c == "tonhash" {
-		return hashPlan(format)
+	if c == "tonhash" {
+		switch target.(type) {
+		case *[32]byte, *models.HexHash:
+			return hashPlan(format)
+		}
 	}
 	if format == pgtype.TextFormatCode {
 		return pgtype.TextCodec{}.PlanScan(m, oid, format, target)
@@ -153,7 +156,13 @@ func (p hashPlan) Scan(src []byte, dst any) error {
 	if len(src) != 32 {
 		return fmt.Errorf("invalid tonhash length %d", len(src))
 	}
-	*dst.(*[32]byte) = [32]byte(src)
+	switch v := dst.(type) {
+	case *[32]byte:
+		*v = [32]byte(src)
+	case *models.HexHash:
+		var buf [64]byte
+		*v = models.HexHash(appendUpperHex(buf[:0], src))
+	}
 	return nil
 }
 
@@ -232,13 +241,17 @@ func addressText(src []byte) (string, error) {
 	if bits > 511 || len(src) != (bits+7)/8 || (bits%8 != 0 && src[len(src)-1]&(0xff>>(bits%8)) != 0) {
 		return "", fmt.Errorf("invalid tonaddr payload for %d bits", bits)
 	}
-	const alphabet = "0123456789ABCDEF"
-	buf = append(buf, ':')
-	for _, b := range src {
-		buf = append(buf, alphabet[b>>4], alphabet[b&15])
-	}
+	buf = appendUpperHex(append(buf, ':'), src)
 	if (bits+3)/4%2 != 0 {
 		buf = buf[:len(buf)-1]
 	}
 	return string(buf), nil
+}
+
+func appendUpperHex(buf, src []byte) []byte {
+	const alphabet = "0123456789ABCDEF"
+	for _, b := range src {
+		buf = append(buf, alphabet[b>>4], alphabet[b&15])
+	}
+	return buf
 }

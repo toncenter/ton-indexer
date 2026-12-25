@@ -143,9 +143,20 @@ def exercise(binary, env, psql):
     assert classification() == previous
     sql("ALTER TABLE action_accounts DROP CONSTRAINT fail_replay")
 
+    # The first statement on a new writer reads the two type OIDs.
+    proc = subprocess.run([binary, "replay"], env=dict(env, PGOPTIONS="-c search_path=pg_catalog"),
+                          cwd=env["PGHOST"], capture_output=True, text=True, timeout=20)
+    assert proc.returncode and "Cannot read action type OIDs" in proc.stderr, proc.stderr
+    assert "42704" in proc.stderr and "Retrying action type OID" not in proc.stderr, proc.stderr
+    asyncio.run(fault(binary, env, "lost-oid", drop_count=4, client_mode="replay",
+                      expected_error=b"Cannot read action type OIDs"))
+    assert classification() == previous
+
     # Both blocks already exist when the COMMIT reply is lost. Repeating the
     # replacement must restore the exact rows and keep diagnostics idempotent.
     asyncio.run(fault(binary, env, "lost-commit", client_mode="replay"))
+    assert classification() == expected
+    asyncio.run(fault(binary, env, "lost-oid", drop_count=3, client_mode="replay"))
     assert classification() == expected
     # A pre-existing root alone cannot confirm a metrics backfill. Losing
     # the COMMIT reply must not cause a second UPSERT or any MCH replacement.

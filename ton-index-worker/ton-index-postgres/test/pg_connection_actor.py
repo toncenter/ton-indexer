@@ -10,24 +10,28 @@ import sys
 import tempfile
 
 
-async def run(binary, mode, env):
-    proc = await asyncio.create_subprocess_exec(binary, mode, env=env)
+async def run(binary, mode, env, expected_error=None):
+    options = dict(stderr=asyncio.subprocess.PIPE, cwd=env["PGHOST"]) if expected_error else {}
+    proc = await asyncio.create_subprocess_exec(binary, mode, env=env, **options)
     try:
-        status = await asyncio.wait_for(proc.wait(), timeout=50)
+        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=50)
     except asyncio.TimeoutError:
         proc.kill()
         await proc.wait()
         raise
-    if status:
-        raise RuntimeError(f"PgConnectionActor {mode} exited with status {status}")
+    if expected_error:
+        assert proc.returncode and expected_error in stderr, stderr
+    elif proc.returncode:
+        raise RuntimeError(f"PgConnectionActor {mode} exited with status {proc.returncode}")
 
 
-async def fault(binary, env, mode, drop_count=1, *, client_mode=None):
+async def fault(binary, env, mode, drop_count=1, *, client_mode=None, expected_error=None):
     # A private Unix socket avoids opening any additional TCP listeners.
     port = int(env.get("PGPORT", "5432"))
     host = env["PGHOST"]
     injected = asyncio.Event()
-    drop_tag = {"lost-commit": b"COMMIT\0", "lost-insert": b"INSERT 0 1\0", "timeout-copy": b"COPY 1\0"}.get(mode)
+    drop_tag = {"lost-commit": b"COMMIT\0", "lost-insert": b"INSERT 0 1\0",
+                "timeout-copy": b"COPY 1\0", "lost-oid": b"SELECT 1\0"}.get(mode)
 
     async def frame(server):
         header = await server.readexactly(5)
@@ -105,7 +109,7 @@ async def fault(binary, env, mode, drop_count=1, *, client_mode=None):
         async with await asyncio.start_unix_server(relay, path=f"{root}/.s.PGSQL.{port}"):
             client = dict(env, PGHOST=root, PGSSLMODE="disable", PGGSSENCMODE="disable")
             client.pop("PGHOSTADDR", None)
-            await run(binary, client_mode or mode, client)
+            await run(binary, client_mode or mode, client, expected_error)
             if not injected.is_set():
                 raise AssertionError(f"{mode} fault was not reached")
 

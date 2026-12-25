@@ -28,6 +28,7 @@ RunReport replay(std::span<const Target> targets) {
       a.action_id = td::base64_encode(row.trace_id.as_slice());
       a.type = "unknown";
       a.accounts = {"0:" + std::string(64, 'A')};
+      if (fixture == "invalid-address" && &t == targets.data()) a.accounts = {"0:00"};
       if (fixture == "no-accounts") a.accounts.clear();
       block.traces.push_back({trace, TraceOutcome::classified, {a}, {}});
     }

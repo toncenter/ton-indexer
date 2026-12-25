@@ -3,6 +3,7 @@ cmake_minimum_required(VERSION 3.16)
 add_library(tondb-scanner STATIC
     src/InsertManager.cpp
     src/InsertManagerBase.cpp
+    src/PgtonAddress.cpp
     src/DbScanner.cpp
     src/DbEventListener.cpp
     src/DataParser.cpp

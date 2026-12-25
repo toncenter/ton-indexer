@@ -28,7 +28,6 @@ struct TraceEdgeImpl {
     
     // methods
     schema::TraceEdge to_schema() const;
-    static TraceEdgeImpl from_schema(const schema::TraceEdge& edge);
 
     MSGPACK_DEFINE(trace_id, msg_hash, msg_lt, left_tx, right_tx, type, incomplete, broken);
 };
@@ -70,7 +69,6 @@ struct TraceImpl {
         state(State::pending), nodes(1) {}
     
     schema::Trace to_schema() const;
-    static TraceImplPtr from_schema(const schema::Trace& trace);
 
     MSGPACK_DEFINE(trace_id, root_account, external_hash, external_hash_norm, mc_seqno_start, mc_seqno_end,
                    start_lt, start_utime, end_lt, end_utime, state, pending_edges, edges, nodes);

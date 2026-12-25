@@ -14,6 +14,30 @@ import (
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
 )
 
+func TestHexHash(t *testing.T) {
+	m := pgtype.NewMap()
+	const oid = 90001
+	m.RegisterType(&pgtype.Type{Name: "tonhash", OID: oid, Codec: tonCodec("tonhash")})
+	raw := [32]byte{1: 0xab, 31: 0xcd}
+	want := models.HexHash("00AB" + strings.Repeat("00", 29) + "CD")
+	for _, format := range []int16{pgtype.BinaryFormatCode, pgtype.TextFormatCode} {
+		src, err := m.Encode(oid, format, raw, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var hash *models.HexHash
+		if err := m.Scan(oid, format, src, &hash); err != nil || hash == nil || *hash != want {
+			t.Fatalf("format %d: hash=%v err=%v", format, hash, err)
+		}
+		if err := m.Scan(oid, format, nil, &hash); err != nil || hash != nil {
+			t.Fatalf("format %d: NULL hash=%v err=%v", format, hash, err)
+		}
+		if err := m.Scan(oid, format, src[:5], new(models.HexHash)); err == nil {
+			t.Fatalf("format %d: accepted a short hash", format)
+		}
+	}
+}
+
 func TestTONCodec(t *testing.T) {
 	data, err := os.ReadFile("../models/testdata/pgton.txt")
 	if err != nil {

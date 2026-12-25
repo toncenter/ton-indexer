@@ -1,11 +1,10 @@
 #include "ActionCopy.h"
 
 #include "ActionPayload.h"
-#include "td/utils/JsonBuilder.h"
+#include "ExtraCurrencies.h"
+#include "PgtonAddress.h"
 #include "td/utils/base64.h"
-#include "td/utils/misc.h"
 
-#include <charconv>
 #include <map>
 #include <set>
 
@@ -18,62 +17,9 @@ std::string hash_bytes(const std::string& hash) {
   return bytes.move_as_ok();
 }
 
-std::int32_t decimal(std::string_view& raw) {
-  std::int32_t n;
-  const auto end = raw.data() + raw.size();
-  auto [ptr, ec] = std::from_chars(raw.data(), end, n);
-  if (ec != std::errc{} || ptr == end || *ptr != ':') throw std::runtime_error("Invalid action address");
-  raw.remove_prefix(ptr - raw.data() + 1);
-  return n;
-}
-
-void append_word(std::string& out, std::uint32_t n) {
-  for (int shift = 24; shift >= 0; shift -= 8) out.push_back(static_cast<char>(n >> shift));
-}
-
-// Match pgton's tonaddr_send, including non-byte-aligned external and variable addresses.
-std::string address_bytes(std::string_view raw, std::string* canonical = nullptr) {
-  std::string out;
-  out.reserve(36);
-  if (raw == "addr_none") {
-    if (canonical) *canonical = raw;
-    append_word(out, 0x80000000);
-    return out;
-  }
-  int bits = 256;
-  if (raw.starts_with("var$") || raw.starts_with("ext$")) {
-    bool var = raw.starts_with("var$");
-    raw.remove_prefix(4);
-    auto wc = var ? decimal(raw) : 0;
-    bits = decimal(raw);
-    if (bits < 0 || bits > 511) throw std::runtime_error("Invalid action address length");
-    append_word(out, (var ? 0x80010000 : 0x80020000) | bits);
-    if (var) append_word(out, wc);
-    if (canonical) {
-      *canonical = var ? "var$" + std::to_string(wc) + ":" : "ext$";
-      *canonical += std::to_string(bits) + ":";
-    }
-  } else {
-    auto workchain = decimal(raw);
-    auto wc = static_cast<std::uint32_t>(workchain);
-    if (wc == 0x80000000 || (wc >> 16) == 0x8001 || (wc >> 16) == 0x8002)
-      throw std::runtime_error("Reserved workchain in action address");
-    append_word(out, wc);
-    if (canonical) *canonical = std::to_string(workchain) + ":";
-  }
-  if (raw.size() != static_cast<std::size_t>((bits + 3) / 4)) throw std::runtime_error("Invalid action address length");
-  auto bytes = raw.size() % 2 ? td::hex_decode(std::string(raw) + "0") : td::hex_decode(td::Slice(raw.data(), raw.size()));
-  if (bytes.is_error()) throw std::runtime_error("Invalid action address hex");
-  out += bytes.ok();
-  if (canonical) {
-    for (char c : raw) canonical->push_back(c >= 'a' && c <= 'f' ? c - 'a' + 'A' : c);
-  }
-  return out;
-}
-
 std::optional<std::string> address(const Value& v) {
   if (omitted(v)) return {};
-  return address_bytes(v.str);
+  return pgton::address_bytes(v.str);
 }
 
 std::optional<CopyBinaryRows::Numeric> amount(const Value& v) {
@@ -89,16 +35,6 @@ std::optional<std::int64_t> opcode(const Value& v) {
   return v.num->to_long();
 }
 
-std::string currencies(const Action& action) {
-  if (action.value_extra_currencies.empty()) return {};
-  td::JsonBuilder jb;
-  {
-    auto object = jb.enter_object();
-    for (const auto& [key, value] : action.value_extra_currencies) object(std::to_string(key), value);
-  }
-  return jb.string_builder().as_cslice().str();
-}
-
 }  // namespace
 
 ActionRows encode_actions(const schema::Trace& trace, std::span<const Action> actions, ActionOids oids) {
@@ -106,8 +42,7 @@ ActionRows encode_actions(const schema::Trace& trace, std::span<const Action> ac
   ActionRows rows;
   std::string root;
   root.reserve(36);
-  append_word(root, trace.root_account.workchain);
-  root.append(trace.root_account.addr.as_slice().data(), 32);
+  pgton::append_address(root, trace.root_account);
   std::set<std::string> ids;
   for (const auto& a : actions) {
     const auto id = hash_bytes(a.action_id);
@@ -119,12 +54,12 @@ ActionRows encode_actions(const schema::Trace& trace, std::span<const Action> ac
     std::map<std::string, std::string> unique;
     for (const auto& raw : a.accounts) {
       std::string key;
-      auto bytes = address_bytes(raw, &key);
+      auto bytes = pgton::address_bytes(raw, &key);
       unique.emplace(std::move(key), std::move(bytes));
     }
     accounts.reserve(unique.size());
     for (auto& [_, bytes] : unique) accounts.push_back(std::move(bytes));
-    const auto extra = currencies(a);
+    const auto extra = extra_currencies_json(a.value_extra_currencies);
     const auto seqno = static_cast<std::uint32_t>(trace.mc_seqno_end);
     const auto time = static_cast<std::uint64_t>(trace.end_utime);
     Rows::write_to(rows.actions, trace.trace_id, id, a.start_lt, a.end_lt, a.start_utime, a.end_utime,
@@ -135,7 +70,7 @@ ActionRows encode_actions(const schema::Trace& trace, std::span<const Action> ac
         static_cast<std::uint32_t>(a.mc_seqno_end), seqno,
         a.parent_action_id.empty() ? std::nullopt : std::make_optional(hash_bytes(a.parent_action_id)),
         Rows::Array{1043, a.ancestor_type}, // VARCHAROID
-        extra.empty() ? std::nullopt : std::make_optional(Rows::Jsonb{extra}), action_payload_bytes(a));
+        extra ? std::make_optional(Rows::Jsonb{*extra}) : std::nullopt, action_payload_bytes(a));
     for (const auto& account : accounts) {
       Rows::write_to(rows.accounts, trace.end_lt, a.end_lt, time, a.end_utime, seqno, id, trace.trace_id,
                      account, a.type, account == root);

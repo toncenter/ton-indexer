@@ -333,7 +333,7 @@ add_executable(ton-mch-engine
     harness/RedisActionSerializeTest.cpp
     harness/CelldbTier2LookupTest.cpp
     harness/ClassifyCoreTest.cpp
-    src/ActionJson.cpp
+    harness/ActionJson.cpp
     harness/ActionJsonTest.cpp
     harness/GhostExternalTest.cpp
     harness/ExprVectorsTest.cpp

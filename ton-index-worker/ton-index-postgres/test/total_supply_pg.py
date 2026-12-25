@@ -130,9 +130,10 @@ def main():
                 if role != "state":
                     sql(f"""CREATE TABLE actions_p_100_102 PARTITION OF actions FOR VALUES FROM (100) TO (102);
                             INSERT INTO actions(trace_id,action_id,type,trace_mc_seqno_end,payload,tx_hashes,accounts,
-                                                start_lt,end_lt,start_utime,end_utime,trace_end_lt,trace_end_utime)
+                                                start_lt,end_lt,start_utime,end_utime,trace_end_lt,trace_end_utime,
+                                                mc_seqno_end,success,ancestor_type)
                             VALUES ('{code1}','{code2}','unknown',100,decode('0180','hex'),'{{}}',
-                                    ARRAY['{a}'::tonaddr],1,2,1,2,2,2)""", db)
+                                    ARRAY['{a}'::tonaddr],1,2,1,2,2,2,100,true,'{{}}')""", db)
                     contains = f"SELECT count(*) FROM actions WHERE accounts @> ARRAY['{a}'::tonaddr]"
                     assert sql(contains, db) == "1"
                     # The link is unique before any secondary indexes exist, even if a retry changes LT.
@@ -177,6 +178,10 @@ def main():
                            "AND to_regclass('_blocks_classified') IS NULL "
                            "AND to_regclass('_classifier_block_issues') IS NULL", db) == "t"
                 assert sql("SELECT count(*) FROM information_schema.columns WHERE table_name='actions'", db) == "31"
+                assert sql("""SELECT count(*) FROM information_schema.columns
+                              WHERE table_schema='public' AND table_name='actions'
+                                AND column_name IN ('mc_seqno_end','success','ancestor_type')
+                                AND is_nullable='NO' AND column_default IS NULL""", db) == "3"
                 assert sql(contains, db) == "1"
                 for table in ("actions", "action_accounts"):
                     sql(f"CREATE TABLE {table}_p_102_104 PARTITION OF {table} FOR VALUES FROM (102) TO (104)", db)

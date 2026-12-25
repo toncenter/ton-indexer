@@ -1,6 +1,7 @@
 #pragma once
 
 #include "IndexData.h"
+#include "PgtonAddress.h"
 #include "PostgresBatch.h"
 #include "td/utils/buffer.h"
 
@@ -90,6 +91,10 @@ class CopyBinaryRows {
     put32(out, n);
   }
 
+  template <typename T>
+  static void field(std::string&, T*) = delete;
+  static void field(std::string&, std::nullptr_t) = delete;
+
   static void field(std::string& out, bool value) {
     put32(out, 1);
     out.push_back(value);
@@ -117,13 +122,8 @@ class CopyBinaryRows {
   }
 
   static void field(std::string& out, const block::StdAddress& address) {
-    const auto wc = static_cast<std::uint32_t>(address.workchain);
-    if (wc == 0x80000000 || (wc >> 16) == 0x8001 || (wc >> 16) == 0x8002) {
-      throw std::invalid_argument("Reserved workchain in standard address");
-    }
     put32(out, 36);
-    put32(out, wc);
-    out.append(address.addr.as_slice().data(), 32);
+    pgton::append_address(out, address);
   }
 
   static void field(std::string& out, const td::RefInt256& amount) {

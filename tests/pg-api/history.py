@@ -249,9 +249,10 @@ def block(db, height, hot):
         end = start if n == 901 else height
         hashes = [trace, h] if n == 901 else [h]
         db.execute("""INSERT INTO actions(trace_id,action_id,start_lt,end_lt,start_utime,end_utime,
-            trace_end_lt,trace_end_utime,mc_seqno_end,trace_mc_seqno_end,tx_hashes,source,type,payload,accounts)
+            trace_end_lt,trace_end_utime,mc_seqno_end,trace_mc_seqno_end,tx_hashes,source,type,payload,accounts,
+            success,ancestor_type)
             VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::text[]::tonhash[],%s,'ton_transfer',decode('0180','hex'),
-                    ARRAY[%s::tonaddr])""",
+                    ARRAY[%s::tonaddr],true,'{}')""",
             (trace, key(n), start, end, 2**31 + start, 2**31 + end, height, ts, end, height, hashes, ACCOUNT, ACCOUNT))
         db.execute("""INSERT INTO action_accounts(action_id,trace_id,account,trace_end_lt,action_end_lt,
             trace_end_utime,trace_mc_seqno_end,action_end_utime,type,is_trace_initiator)

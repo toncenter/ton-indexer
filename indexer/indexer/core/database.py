@@ -278,19 +278,6 @@ class Trace(Base):
         return self._finality_cache
 
 
-class ActionAccount(Base):
-    __tablename__ = 'action_accounts'
-    trace_id: str = Column(TonHash, primary_key=True)
-    action_id: str = Column(TonHash, primary_key=True)
-    trace_mc_seqno_end: int = Column(Integer, primary_key=True)
-    account: str = Column(TonAddr, primary_key=True)
-    trace_end_lt: int = Column(BigInteger, nullable=False)
-    action_end_lt: int = Column(BigInteger, nullable=False)
-    trace_end_utime: int = Column(BigInteger, nullable=False)
-    action_end_utime: int = Column(BigInteger, nullable=False)
-    type: str = Column(String, nullable=False)
-    is_trace_initiator: bool = Column(Boolean, nullable=False)
-
 class Action(Base):
     __tablename__ = 'actions'
 
@@ -313,18 +300,18 @@ class Action(Base):
     asset2: str | None = Column(TonAddr)
     asset2_secondary: str | None = Column(TonAddr)
     opcode: int | None = Column(BigInteger)
-    success: bool = Column(Boolean)
+    success: bool = Column(Boolean, nullable=False)
     finality: FinalityState = FinalityState.finalized
     payload: bytes = Column(LargeBinary, nullable=False)
     trace_end_lt: int = Column(BigInteger)
     trace_end_utime: int = Column(BigInteger)
     trace_external_hash: str = Column(TonHash)
     trace_external_hash_norm: str = Column(TonHash)
-    mc_seqno_end: int = Column(Integer)
+    mc_seqno_end: int = Column(Integer, nullable=False)
     trace_mc_seqno_end: int = Column(Integer, primary_key=True)
     value_extra_currencies: dict = Column(JSONB)
     parent_action_id: str | None = Column(TonHash)
-    ancestor_type: list[str] = Column(ARRAY(String), default=[])
+    ancestor_type: list[str] = Column(ARRAY(String), nullable=False)
     accounts: list[str] = Column(TonAddrArray(), nullable=False)
 
     def __repr__(self):
@@ -334,21 +321,6 @@ class Action(Base):
                 continue
             full_repr += f"{key}={value}, "
         return full_repr
-
-    def get_action_accounts(self):
-        accounts = []
-        for account in self.accounts:
-            accounts.append(ActionAccount(action_id=self.action_id,
-                                          trace_id=self.trace_id,
-                                          account=account,
-                                          type=self.type,
-                                          action_end_lt=self.end_lt,
-                                          trace_end_lt=self.trace_end_lt,
-                                          trace_end_utime=self.trace_end_utime,
-                                          trace_mc_seqno_end=self.trace_mc_seqno_end,
-                                          action_end_utime=self.end_utime))
-        return accounts
-
 
     def to_dict(self):
         r = self.__dict__.copy()

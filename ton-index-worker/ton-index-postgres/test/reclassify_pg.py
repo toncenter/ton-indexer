@@ -80,9 +80,9 @@ def seed(db, k, ids):
                                      block_workchain,block_shard,block_seqno,now,orig_status,end_status,total_fees,descr)
                 VALUES('0:{'B'*64}','{tid}',{k},{k},'{tid}','{a}','{a}',-1,0,{k},1,'active','active',0,'ord');
             INSERT INTO actions(trace_id,action_id,type,trace_mc_seqno_end,payload,start_lt,end_lt,start_utime,end_utime,
-                                trace_end_lt,trace_end_utime,tx_hashes,accounts)
+                                trace_end_lt,trace_end_utime,tx_hashes,accounts,mc_seqno_end,success,ancestor_type)
                 VALUES('{tid}','{tid}','old',{k},decode('0180','hex'),1,2,1,2,2,2,
-                       ARRAY['{tid}'::tonhash],ARRAY['0:{'B'*64}'::tonaddr]);
+                       ARRAY['{tid}'::tonhash],ARRAY['0:{'B'*64}'::tonaddr],{k},true,'{{}}');
             INSERT INTO action_accounts(action_id,trace_id,account,trace_end_lt,action_end_lt,trace_mc_seqno_end,
                                         trace_end_utime,action_end_utime,type,is_trace_initiator)
                 VALUES('{tid}','{tid}','0:{'B'*64}',2,2,{k},2,2,'old',true);
@@ -170,6 +170,20 @@ def standalone(root, db):
     assert sql(db, f"SELECT count(*) FROM action_accounts WHERE trace_id IN ('{a}','{b}')") == "0"
     enqueue(db, "--mch-enqueue-blocks", path)
     assert drain(db)["changed_traces"] == 2
+
+    # A malformed address in the first trace must not abort the rest of the same replay.
+    sql(db, f"""UPDATE actions SET type='old';
+                UPDATE action_accounts SET type='old';
+                INSERT INTO _classifier_tasks(trace_id) VALUES('{a}'),('{b}')""")
+    before = versions(db, a)
+    report = drain(db, mode="invalid-address")
+    assert report["runs"] == report["completed"] == report["failed"] == report["waiting"] == 1, report
+    assert versions(db, a) == before
+    assert sql(db, "SELECT trace_id FROM _classifier_tasks WHERE claimed_at IS NULL AND start_after>now()") == a
+    for table in ("actions", "action_accounts"):
+        assert sql(db, f"SELECT trace_id FROM {table} WHERE type='unknown'") == b
+    retry(db)
+    assert drain(db)["changed_traces"] == 1
 
     # A row error rolls back both tables and the acknowledgement, leaving other targets eligible.
     sql(db, f"""UPDATE actions SET type='old';

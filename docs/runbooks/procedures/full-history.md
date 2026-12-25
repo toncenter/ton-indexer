@@ -97,7 +97,6 @@ psql -X -d "$HISTORY_PG" -v first=1 -v last="$S" \
 
 ```sql
 CREATE INDEX IF NOT EXISTS action_accounts_index_1 ON action_accounts (action_id);
-CREATE INDEX IF NOT EXISTS action_accounts_index_2 ON action_accounts (trace_id, action_id);
 CREATE INDEX IF NOT EXISTS action_accounts_index_3 ON action_accounts
     (account, trace_end_utime, trace_id, action_end_utime, action_id);
 CREATE INDEX IF NOT EXISTS action_accounts_full_lt_idx ON action_accounts

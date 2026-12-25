@@ -113,14 +113,17 @@ type NominatorPoolValidatorRewardsResponse struct {
 	AddressBook AddressBook                    `json:"address_book"`
 } // @name NominatorPoolValidatorRewardsResponse
 
+// HexHash preserves the validator API's uppercase hex representation of a tonhash.
+type HexHash string
+
 type ValidatorEvent struct {
 	TxHash             HashType       `json:"tx_hash"`
 	TxLt               int64          `json:"tx_lt,string"`
 	Utime              uint64         `json:"utime"`
 	Type               string         `json:"type" enums:"stake_accepted,stake_rejected,stake_recovered"` // "stake_accepted", "stake_rejected", "stake_recovered"
 	StakeHolderAddress AccountAddress `json:"stake_holder_address"`
-	ValidatorPubkey    *string        `json:"validator_pubkey,omitempty"`
-	AdnlAddr           *string        `json:"adnl_addr,omitempty"`
+	ValidatorPubkey    *HexHash       `json:"validator_pubkey,omitempty"`
+	AdnlAddr           *HexHash       `json:"adnl_addr,omitempty"`
 	ElectionId         *int64         `json:"election_id,omitempty"`
 	QueryId            *string        `json:"query_id,omitempty"`
 	Amount             string         `json:"amount"`
@@ -135,12 +138,12 @@ type ValidatorEventsResponse struct {
 } // @name ValidatorEventsResponse
 
 type ValidatorElectionParticipant struct {
-	ValidatorPubkey    string         `json:"validator_pubkey"`
+	ValidatorPubkey    HexHash        `json:"validator_pubkey"`
 	ValidatorIndex     *int32         `json:"validator_index,omitempty"`
 	Stake              string         `json:"stake"`
 	MaxFactor          int64          `json:"max_factor"`
 	StakeHolderAddress AccountAddress `json:"stake_holder_address"`
-	AdnlAddr           string         `json:"adnl_addr"`
+	AdnlAddr           HexHash        `json:"adnl_addr"`
 } // @name ValidatorElectionParticipant
 
 type ValidatorElection struct {
@@ -161,8 +164,8 @@ type ValidatorElectionsResponse struct {
 
 type ValidatorCycleValidator struct {
 	ValidatorIndex     int32           `json:"validator_index"`
-	ValidatorPubkey    string          `json:"validator_pubkey"`
-	AdnlAddr           string          `json:"adnl_addr"`
+	ValidatorPubkey    HexHash         `json:"validator_pubkey"`
+	AdnlAddr           HexHash         `json:"adnl_addr"`
 	Weight             string          `json:"weight"`
 	StakeHolderAddress *AccountAddress `json:"stake_holder_address,omitempty"`
 	Stake              *string         `json:"stake,omitempty"`
@@ -203,18 +206,18 @@ type ValidatorCyclesResponse struct {
 } // @name ValidatorCyclesResponse
 
 type ValidatorComplaintVote struct {
-	ValidatorIndex  int32   `json:"validator_index"`
-	ValidatorPubkey *string `json:"validator_pubkey,omitempty"`
-	AdnlAddr        *string `json:"adnl_addr,omitempty"`
-	Weight          *string `json:"weight,omitempty"`
+	ValidatorIndex  int32    `json:"validator_index"`
+	ValidatorPubkey *HexHash `json:"validator_pubkey,omitempty"`
+	AdnlAddr        *HexHash `json:"adnl_addr,omitempty"`
+	Weight          *string  `json:"weight,omitempty"`
 } // @name ValidatorComplaintVote
 
 type ValidatorComplaint struct {
 	CycleStart         int64                    `json:"cycle_start"`
 	ElectionId         int64                    `json:"election_id"`
 	ComplaintHash      string                   `json:"complaint_hash" example:"PJI18TRG8OZhVPZNN7epvMb25yZivlGQvVj9LC8omOg="`
-	ValidatorPubkey    string                   `json:"validator_pubkey"`
-	AdnlAddr           *string                  `json:"adnl_addr"`
+	ValidatorPubkey    HexHash                  `json:"validator_pubkey"`
+	AdnlAddr           *HexHash                 `json:"adnl_addr"`
 	StakeHolderAddress *AccountAddress          `json:"stake_holder_address,omitempty"`
 	DescriptionBoc     string                   `json:"description_boc"`
 	CreatedAt          int64                    `json:"created_at"`

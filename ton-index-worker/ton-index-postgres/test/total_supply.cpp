@@ -415,8 +415,7 @@ int main(int argc, char** argv) {
     {
         pqxx::work txn(connection);
         txn.exec0("CREATE EXTENSION pgton;");
-        gramstat::postgres::ensure_schema(txn);
-        gramstat::postgres::ensure_schema(txn);
+        txn.exec0(schema::gramstat);
         txn.exec0("CREATE TABLE blocks (workchain int, seqno bigint, shard bigint DEFAULT 0, "
                   "mc_block_seqno bigint DEFAULT 0, transaction_fees numeric(38,0), import_fees numeric(38,0), "
                   "created numeric(38,0), burned numeric(38,0), gen_utime bigint DEFAULT 0, "

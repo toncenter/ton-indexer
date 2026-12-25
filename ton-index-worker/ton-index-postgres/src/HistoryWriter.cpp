@@ -21,6 +21,35 @@ Task<pg::Reply> send(Id db, pg::Request request) {
   co_return co_await ask(db, &pg::PgConnectionActor::execute, std::move(request));
 }
 
+constexpr int kMaxRetries = 3;
+
+td::Timestamp retry_at(int attempt) {
+  return td::Timestamp::in(0.25 * (1 << attempt));
+}
+
+bool retry_oid_lookup(const td::Status& error) {
+  // The SELECT is safe to replay even if the connection dropped after dispatch.
+  if (error.code() == pg::ConnectionLost || error.code() == pg::Timeout || error.code() == pg::OutcomeUnknown)
+    return true;
+  const auto state = pg::sqlstate(error);
+  return state.starts_with("08") || state == "57P01" || state == "57P02" || state == "57P03" ||
+         state == "40001" || state == "40P01" || state == "53300";
+}
+
+Task<mch::ActionOids> read_action_oids(Id db) {
+  for (int attempt = 0;; ++attempt) {
+    auto reply = co_await send(db, {.sql = mch::ActionOids::query}).wrap();
+    if (reply.is_ok()) {
+      auto* result = reply.ok().result.get();
+      co_return mch::ActionOids{static_cast<std::uint32_t>(std::stoul(PQgetvalue(result, 0, 0))),
+                                static_cast<std::uint32_t>(std::stoul(PQgetvalue(result, 0, 1)))};
+    }
+    if (attempt == kMaxRetries || !retry_oid_lookup(reply.error())) co_return reply.move_as_error();
+    LOG(WARNING) << "Retrying action type OID lookup: " << reply.error();
+    co_await coro_sleep(retry_at(attempt));
+  }
+}
+
 using Roots = std::map<std::uint32_t, std::string>;
 
 // Only count rows that this transaction adds. During a metrics backfill
@@ -182,10 +211,10 @@ Task<td::Unit> persist(Id db, const HistoryTransaction& work) {
       }
     }
     if (error.code() == StateWriter::WaitExpired) continue;
-    if (retries >= 3 || error.code() == pg::InvalidRequest) {
+    if (retries >= kMaxRetries || error.code() == pg::InvalidRequest) {
       co_return std::move(error);
     }
-    co_await coro_sleep(td::Timestamp::in(0.25 * (1 << retries++)));
+    co_await coro_sleep(retry_at(retries++));
   }
 }
 }  // namespace
@@ -207,11 +236,9 @@ td::actor::Task<td::Unit> HistoryWriter::run(std::vector<InsertTaskStruct> tasks
         td::actor::ActorOptions().with_name("HistoryDB").with_poll(), conninfo_);
   }
   if (classifier_ && !action_oids_) {
-    auto reply = co_await send(connection_.get(), {.sql = mch::ActionOids::query}).wrap();
-    if (reply.is_error()) LOG(FATAL) << "Cannot read action type OIDs: " << reply.error();
-    auto* result = reply.ok().result.get();
-    action_oids_ = mch::ActionOids{static_cast<std::uint32_t>(std::stoul(PQgetvalue(result, 0, 0))),
-                                  static_cast<std::uint32_t>(std::stoul(PQgetvalue(result, 0, 1)))};
+    auto oids = co_await read_action_oids(connection_.get()).wrap();
+    if (oids.is_error()) LOG(FATAL) << "Cannot read action type OIDs: " << oids.error();
+    action_oids_ = oids.move_as_ok();
   }
   PreparedCopyBatch batch;
   Roots roots;

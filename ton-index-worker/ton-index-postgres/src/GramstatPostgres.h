@@ -6,7 +6,6 @@
 
 namespace gramstat::postgres {
 
-void ensure_schema(pqxx::work& txn);
 void insert_deployments(PostgresTableTarget txn, const std::vector<InsertTaskStruct>& tasks);
 void insert_account_deltas(PostgresTableTarget txn, const std::vector<InsertTaskStruct>& tasks);
 

@@ -46,8 +46,8 @@ func (db *DbClient) QueryValidatorEvents(
 	settings models.RequestSettings,
 ) ([]models.ValidatorEvent, error) {
 	q := newEventQuery(`SELECT tx_hash, tx_lt, tx_now AS utime, event_type AS type, stake_holder_address,
-		upper(encode(tonhash_send(validator_pubkey), 'hex')) AS validator_pubkey,
-		upper(encode(tonhash_send(adnl_addr), 'hex')) AS adnl_addr,
+		validator_pubkey,
+		adnl_addr,
 		election_id, query_id::text, amount::text, reason FROM validator_events`)
 	if req.StakeHolderAddress != nil {
 		q.filter("stake_holder_address", string(*req.StakeHolderAddress))
@@ -192,8 +192,8 @@ func (db *DbClient) queryValidatorElectionParticipants(
 	matchFilter *validatorMemberFilter,
 ) ([]models.ValidatorElectionParticipant, error) {
 	query := `
-		SELECT upper(encode(tonhash_send(p.validator_pubkey), 'hex')), cycle_member.validator_index, p.stake::text, p.max_factor,
-		       p.stake_holder_address, upper(encode(tonhash_send(p.adnl_addr), 'hex'))
+		SELECT p.validator_pubkey, cycle_member.validator_index, p.stake::text, p.max_factor,
+		       p.stake_holder_address, p.adnl_addr
 		FROM validator_election_participants p
 		LEFT JOIN LATERAL (
 			SELECT m.validator_index
@@ -432,8 +432,8 @@ func (db *DbClient) queryValidatorCycleValidators(
 	matchFilter *validatorMemberFilter,
 ) ([]models.ValidatorCycleValidator, error) {
 	query := `
-		SELECT m.validator_index, upper(encode(tonhash_send(m.validator_pubkey), 'hex')),
-		       upper(encode(tonhash_send(m.adnl_addr), 'hex')), m.weight::text,
+		SELECT m.validator_index, m.validator_pubkey,
+		       m.adnl_addr, m.weight::text,
 		       p.stake_holder_address::text, p.max_factor,
 		       m.stake::text AS stake
 		FROM validator_cycle_members m
@@ -514,8 +514,8 @@ func (db *DbClient) queryValidatorCycleValidators(
 
 const validatorComplaintsQuery = `
 		SELECT vc.utime_since, c.election_id, c.complaint_hash,
-		       upper(encode(tonhash_send(c.validator_pubkey), 'hex')),
-		       upper(encode(tonhash_send(c.adnl_addr), 'hex')),
+		       c.validator_pubkey,
+		       c.adnl_addr,
 		       p.stake_holder_address::text, c.description_boc, c.created_at, c.severity,
 		       c.reward_address, c.paid::text, c.suggested_fine::text,
 		       c.suggested_fine_part, c.voted_validators, c.vset_id, c.weight_remaining,
@@ -535,7 +535,7 @@ func (db *DbClient) queryValidatorCycleComplaints(
 	ctx context.Context,
 	conn *pgxpool.Conn,
 	utimeSince int64,
-) (map[string][]models.ValidatorComplaint, error) {
+) (map[models.HexHash][]models.ValidatorComplaint, error) {
 	rows, err := conn.Query(ctx, validatorComplaintsQuery+`
 		WHERE vc.utime_since = $1
 		ORDER BY c.created_at DESC, c.complaint_hash
@@ -545,7 +545,7 @@ func (db *DbClient) queryValidatorCycleComplaints(
 	}
 	defer rows.Close()
 
-	complaintsByPubkey := map[string][]models.ValidatorComplaint{}
+	complaintsByPubkey := map[models.HexHash][]models.ValidatorComplaint{}
 	for rows.Next() {
 		complaint, err := scanValidatorComplaint(rows)
 		if err != nil {
