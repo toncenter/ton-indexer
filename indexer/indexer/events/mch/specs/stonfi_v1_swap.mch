@@ -61,6 +61,8 @@ matcher stonfi_v1_swap {
         referral_amount:    d.referral_amount
         referral_address:   d.referral_address
         peer_swaps:          []
+        # A failed swap shows the refunded asset unless the payload's wallet names the requested one.
+        min_out_amount:      amount(swap.body.min_out) if d.success or (payload != null and out_wallet.jetton != null) else null
         success:             d.success
     }
 }

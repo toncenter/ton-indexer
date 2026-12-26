@@ -375,3 +375,22 @@ func addrString(a *models.AccountAddress) string {
 	}
 	return string(*a)
 }
+
+// TestJettonSwapMinOutAmount pins that any exchange with a known minimum returns it, zero included.
+// The frozen baseline covers the rows without one.
+func TestJettonSwapMinOutAmount(t *testing.T) {
+	for _, dex := range []string{"stonfi", "stonfi_v2", "dedust", "dedust_v2", "tonco"} {
+		action, err := parse.ParseRawAction(&models.RawAction{
+			Type:                   "jetton_swap",
+			JettonSwapDex:          strPtr(dex),
+			JettonSwapMinOutAmount: strPtr("0"),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		details, ok := action.Details.(*models.ActionDetailsToncoJettonSwap)
+		if !ok || strString(details.MinOutAmount) != "0" {
+			t.Errorf("%s: details = %+v, want min_out_amount 0", dex, action.Details)
+		}
+	}
+}

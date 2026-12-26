@@ -57,5 +57,6 @@ matcher stonfi_v2_swap {
         referral_amount:       d.referral_amount
         referral_address:      d.referral_address
         peer_swaps:            d.peer_swaps
+        min_out_amount:        d.min_out_amount
     }
 }
