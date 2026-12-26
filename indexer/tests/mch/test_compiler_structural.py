@@ -865,6 +865,10 @@ def _compile_error_codes(src: str, **opcodes: int) -> list[str]:
         "op A @a -> peek op B @b -> op C @c",
         "op A @a -> peek op B @b -> { op C @c }",
         "op A @a <- peek op B @b <- op C @c",
+        "op A @a <- peek op B @b <- peek op C -> { op A }",
+        "op A @a <- peek op B @b -> { peek op C -> op A }",
+        "op A @a -> op B { <- peek any -> { op C } }",
+        "op A @a <- peek or { op B -> { op C } ; op C }",
     ],
 )
 def test_peek_rejects_consuming_descendants_on_structural_edges(pattern: str):
@@ -879,6 +883,28 @@ def test_peek_rejects_consuming_descendants_on_structural_edges(pattern: str):
     """
     assert "C014_PEEK_SUBTREE_CONSUMES" in _compile_error_codes(
         src, A=0x1, B=0x2, C=0x3,
+    )
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "op A @a <- (peek any -> op B @b)",
+        "op A @a <- op B <- peek any -> { op C @c -> op A }",
+    ],
+)
+def test_peek_parent_allows_consuming_siblings(pattern: str):
+    _emit_one(
+        f"""
+        opcode A = 0x1
+        opcode B = 0x2
+        opcode C = 0x3
+        matcher m {{ produces MB
+            {pattern}
+            out {{ v: 1 }}
+        }}
+        """,
+        A=0x1, B=0x2, C=0x3,
     )
 
 

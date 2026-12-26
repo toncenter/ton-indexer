@@ -135,15 +135,6 @@ struct Block {
   // order instead of Python's set()).
   void compact_connections();
 
-  // Block.insert_between splices new_block between this
-  // and each block in `targets` (each of which must currently be in
-  // next_blocks). Grandchild edges from this block's children that reached a
-  // target are redirected to new_block; each target's children that pointed
-  // back at the target are reparented to new_block. Used by shapers
-  // (host/HostNftSale.cpp getgems_proxy_insert). No sort: mirrors Python's
-  // append-only connect() exactly so topology parity holds.
-  void insert_between(const std::vector<Block *> &targets, Block *new_block);
-
   // Returns false when the merged set has no earliest common block (clean
   // build rejection). Must be called only AFTER a build accepts: merges
   // are never rolled back.
@@ -159,9 +150,10 @@ struct Block {
 
  private:
   int direction() const;
-  std::vector<Block *> find_frontier(const std::vector<Block *> &in_set) const;
+  std::vector<Block *> find_frontier(const std::vector<Block *> &in_set,
+                                     const std::vector<Block *> &roots) const;
 
-  friend Block *ensure_earliest_common_block(const std::vector<Block *> &blocks);
+  friend std::vector<Block *> collect_merge_roots(const std::vector<Block *> &blocks);
 };
 
 // Owns every Block; blocks reference each other by raw pointer.
