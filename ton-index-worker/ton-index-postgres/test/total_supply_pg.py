@@ -16,6 +16,40 @@ def run(*args, input=None):
     return result
 
 
+def check_index_retry(args, sql):
+    sql("""
+        CREATE SEQUENCE build_number;
+        CREATE FUNCTION fail_index() RETURNS event_trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF nextval('build_number') = 8 THEN
+                IF (SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+                    AND backend_type = 'client backend') <> 4 THEN
+                    RAISE EXCEPTION 'expected four migration connections';
+                END IF;
+                RAISE EXCEPTION 'injected index failure';
+            END IF;
+        END $$;
+        CREATE EVENT TRIGGER fail_index ON ddl_command_start WHEN TAG IN ('CREATE INDEX')
+            EXECUTE FUNCTION fail_index();
+    """)
+    failed = subprocess.run([*args, "--index-jobs", "4"], capture_output=True, text=True, timeout=90)
+    assert failed.returncode == 1 and "injected index failure" in failed.stderr, failed.stderr
+    sql("DROP EVENT TRIGGER fail_index; DROP FUNCTION fail_index(); DROP SEQUENCE build_number")
+
+    def built():
+        return set(sql("""SELECT indexrelid FROM pg_index JOIN pg_class ON oid = indexrelid
+                          WHERE relnamespace = 'public'::regnamespace AND NOT indisprimary
+                            AND indisvalid AND indisready""").splitlines())
+
+    partial = built()
+    assert partial
+    run(*args, "--index-jobs", "2")
+    complete = built()
+    assert partial < complete
+    run(*args)
+    assert built() == complete
+
+
 def main():
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         print("initdb requires an unprivileged user")
@@ -98,6 +132,11 @@ def main():
             reject(scratch, "Expected pgton 1.0")
             assert sql("SELECT to_regclass('ton_db_version') IS NULL", scratch) == "t"
 
+            for value in ("0", "-1", "2x", "4294967296"):
+                invalid = subprocess.run([migrate, "--pg", scratch, "--index-jobs", value],
+                                         capture_output=True, timeout=90)
+                assert invalid.returncode == 2, invalid.stderr
+
             for role in ("hot", "cold", "state", "standalone"):
                 sql(f"CREATE DATABASE {role};")
                 db = connection.replace("dbname=postgres", f"dbname={role}")
@@ -106,13 +145,14 @@ def main():
                     args.extend(["--role", role])
                 if role == "cold":
                     sql("CREATE EXTENSION pgton", db)
-                preview = run(*args, "--dry-run").stdout
+                preview = run(*args, "--dry-run", "--index-jobs", "4").stdout
+                assert preview == run(*args, "--dry-run").stdout
                 assert ("CREATE EXTENSION pgton" in preview) == (role != "cold")
                 assert "gramstat" not in preview
                 installed = "SELECT extversion FROM pg_extension WHERE extname='pgton'"
                 assert sql(installed, db) == ("1.0" if role == "cold" else "")
                 assert sql("SELECT to_regclass('ton_db_version') IS NULL", db) == "t"
-                run(*args, "--no-create-indexes")
+                run(*args, "--no-create-indexes", "--index-jobs", "4")
                 assert sql(installed, db) == "1.0"
                 history_tables = ("jetton_wallet_states", "nft_item_states", "validator_round_results")
                 history_indexes = ("nft_item_states_owner_account_idx", "actions_accounts_gin_idx",
@@ -152,7 +192,10 @@ def main():
                         reject(db, "Expected pgton 1.0")
                     sql("UPDATE pg_extension SET extversion='1.0' WHERE extname='pgton'", db)
                     assert sql("SELECT to_regclass('pq_key_publications_wallet_lt_idx') IS NULL", db) == "t"
-                run(*args)
+                if role == "cold":
+                    check_index_retry(args, lambda query: sql(query, db))
+                else:
+                    run(*args, "--index-jobs", "4")
                 run(migrate, "--pg", db, "--role", role)
                 assert sql("SELECT to_regnamespace('gramstat') IS NULL", db) == "t"
                 assert present(history_indexes) == ("0" if role == "state" else str(len(history_indexes)))
@@ -185,7 +228,7 @@ def main():
                 sql("INSERT INTO gramstat.account_deltas VALUES (100, 1, 2, 3, 4)", db)
                 run(*args)
                 assert present(indexes) == "0"
-                run(*args, "--gramstat")
+                run(*args, "--gramstat", "--index-jobs", "4")
                 run(*args, "--gramstat")
                 assert present(indexes) == "4"
                 assert sql("SELECT mc_seqno FROM gramstat.account_deltas", db) == "100"

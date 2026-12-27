@@ -1,8 +1,17 @@
+#include <algorithm>
+#include <atomic>
+#include <functional>
+#include <future>
 #include <iostream>
+#include <regex>
+#include <sstream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include "td/utils/OptionParser.h"
+#include "td/utils/Timer.h"
+#include "td/utils/misc.h"
 #include "td/utils/port/signals.h"
 #include "Pgton.h"
 #include "Schema.h"
@@ -13,10 +22,13 @@ namespace {
 struct Options {
   std::string connection;
   std::string role = "standalone";
+  size_t index_jobs = 1;
   bool gramstat = false;
   bool indexes = true;
   bool dry_run = false;
 };
+
+constexpr char session_settings[] = "SET search_path = public; SET client_min_messages = warning";
 
 // Validate the version before reading columns introduced in 1.4 or executing any DDL.
 bool needs_bootstrap(pqxx::work& txn, const Options& options) {
@@ -43,12 +55,111 @@ bool needs_bootstrap(pqxx::work& txn, const Options& options) {
   return false;
 }
 
+struct Index {
+  std::string name;
+  std::string table;
+  std::string sql;
+};
+
+// The embedded *_indexes.sql files contain only plain, semicolon-terminated CREATE INDEX statements.
+void append_indexes(std::vector<Index>& indexes, const std::string& sql) {
+  static const std::regex header(R"(^\s*create\s+(?:unique\s+)?index\s+if\s+not\s+exists\s+(\w+)\s+on\s+([\w.]+)\b)",
+                                 std::regex::icase);
+  static const std::regex comments(R"(^[ \t]*--[^\n]*)", std::regex::multiline);
+  std::istringstream input(std::regex_replace(sql, comments, ""));
+  std::string statement;
+  while (std::getline(input, statement, ';')) {
+    if (statement.find_first_not_of(" \r\n\t") == std::string::npos) continue;
+    std::smatch match;
+    if (!std::regex_search(statement, match, header)) {
+      throw std::runtime_error("Unexpected index DDL: " + statement);
+    }
+    indexes.push_back({match[1], match[2], statement});
+  }
+}
+
+std::vector<Index> pending_indexes(pqxx::work& txn, const std::vector<Index>& indexes) {
+  std::vector<std::string> names, tables;
+  for (const auto& index : indexes) {
+    names.push_back(index.name);
+    tables.push_back(index.table);
+  }
+  // Start the largest heaps first. One job builds the parent index and all its partitions.
+  const auto plan = txn.exec(R"SQL(
+    WITH jobs AS (
+      SELECT name, tbl::regclass AS rel, n
+      FROM unnest($1::text[], $2::text[]) WITH ORDINALITY AS j(name, tbl, n)
+    ), sizes AS (
+      SELECT rel, sum(pg_relation_size(coalesce(inhrelid, rel))) AS bytes
+      FROM (SELECT DISTINCT rel FROM jobs) t LEFT JOIN pg_inherits ON inhparent = rel
+      GROUP BY rel
+    )
+    SELECT n - 1, c.oid IS NOT NULL, coalesce(i.indisvalid AND i.indisready, false)
+    FROM jobs JOIN sizes USING (rel) JOIN pg_class t ON t.oid = rel
+    LEFT JOIN pg_class c ON c.relnamespace = t.relnamespace AND c.relname = jobs.name
+    LEFT JOIN pg_index i ON i.indexrelid = c.oid AND i.indrelid = rel
+    ORDER BY bytes DESC, n
+  )SQL", pqxx::params{names, tables});
+  std::vector<Index> pending;
+  for (const auto& row : plan) {
+    const auto& index = indexes.at(row[0].as<size_t>());
+    if (!row[1].as<bool>()) {
+      pending.push_back(index);
+    } else if (!row[2].as<bool>()) {
+      throw std::runtime_error("Invalid or conflicting index: " + index.name);
+    }
+  }
+  return pending;
+}
+
+void build_indexes(pqxx::connection& connection, const Options& options, const std::vector<Index>& indexes) {
+  const auto jobs = std::min(options.index_jobs, indexes.size());
+  if (!jobs) return;
+  td::Timer total;
+  LOG(INFO) << "Building " << indexes.size() << " indexes with " << jobs << " jobs";
+  std::atomic_size_t next{0}, completed{0};
+  auto worker = [&](pqxx::connection& db) {
+    pqxx::nontransaction session(db);
+    for (;;) {
+      const auto pos = next++;
+      if (pos >= indexes.size()) return;
+      const auto& index = indexes[pos];
+      td::Timer timer;
+      try {
+        // Autocommit keeps each parent index and its partitions atomic.
+        session.exec(index.sql).no_rows();
+      } catch (const std::exception& e) {
+        next = indexes.size();
+        throw std::runtime_error(index.name + ": " + e.what());
+      }
+      const auto count = ++completed;
+      LOG(INFO) << "[" << count << "/" << indexes.size() << "] " << index.name << " in " << timer;
+    }
+  };
+
+  std::vector<pqxx::connection> connections;
+  connections.reserve(jobs - 1);
+  for (size_t i = 1; i < jobs; ++i) {
+    auto& db = connections.emplace_back(options.connection);
+    pqxx::nontransaction session(db);
+    session.exec(session_settings);
+    // A server-side build can outlive a killed migrator. Let the next run wait for it.
+    session.exec("SELECT pg_advisory_lock_shared(5525326, 141)");
+  }
+  std::vector<std::future<void>> workers;
+  for (auto& db : connections) workers.push_back(std::async(std::launch::async, worker, std::ref(db)));
+  worker(connection);
+  for (auto& task : workers) task.get();
+  LOG(INFO) << "Built " << indexes.size() << " indexes in " << total;
+}
+
 void migrate(const Options& options) {
   pqxx::connection connection(options.connection);
   pqxx::work txn(connection);
-  txn.exec("SET LOCAL search_path = public");
-  txn.exec("SET LOCAL client_min_messages = warning");
-  txn.exec("SELECT pg_advisory_xact_lock(5525326, 140)");
+  txn.exec(session_settings);
+  // Serialize migrators across commits, then drain any outstanding jobs from a crashed process.
+  txn.exec("SELECT pg_advisory_lock(5525326, 140)");
+  txn.exec("SELECT pg_advisory_xact_lock(5525326, 141)");
   const auto apply = [&](const std::string& sql) {
     if (options.dry_run) {
       std::cout << sql << '\n';
@@ -91,12 +202,23 @@ void migrate(const Options& options) {
   }
   // Gramstat can be enabled on an existing history database.
   if (options.gramstat) apply(schema::gramstat);
-  if (options.indexes) {
-    if (state) apply(schema::state_indexes);
-    if (history) apply(schema::history_indexes);
-    if (options.gramstat) apply(schema::gramstat_indexes);
+  if (!options.indexes) {
+    txn.commit();
+    return;
   }
+  std::vector<Index> indexes;
+  const auto add = [&](const std::string& sql) {
+    if (options.dry_run) apply(sql);
+    else append_indexes(indexes, sql);
+  };
+  if (state) add(schema::state_indexes);
+  if (history) add(schema::history_indexes);
+  if (options.gramstat) add(schema::gramstat_indexes);
+  if (options.dry_run) return;
+  auto pending = pending_indexes(txn, indexes);
   txn.commit();
+  LOG(INFO) << "Skipping " << indexes.size() - pending.size() << " existing indexes";
+  build_indexes(connection, options, pending);
 }
 }  // namespace
 
@@ -120,6 +242,12 @@ int main(int argc, char* argv[]) {
                     [&] { options.gramstat = true; });
   parser.add_option('\0', "no-create-indexes", "Defer secondary indexes",
                     [&] { options.indexes = false; });
+  parser.add_checked_option('\0', "index-jobs", "Maximum simultaneous CREATE INDEX commands (default 1)", [&](td::Slice value) {
+    TRY_RESULT(jobs, td::to_integer_safe<td::uint32>(value));
+    if (jobs == 0) return td::Status::Error("--index-jobs must be positive");
+    options.index_jobs = jobs;
+    return td::Status::OK();
+  });
   parser.add_option('\0', "dry-run", "Validate the target and print SQL without applying it",
                     [&] { options.dry_run = true; });
   auto status = parser.run(argc, argv);

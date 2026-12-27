@@ -76,6 +76,17 @@ FROM _ton_state_scan_ranges GROUP BY shard ORDER BY shard;
 Дождитесь кода выхода `0` и сообщения `State scan finished successfully`.
 Проверьте число шардов и совпадение `expected` и `committed` в каждой строке.
 
+Если отдельную базу state создавали с `--no-create-indexes`, постройте
+отложенные индексы до публикации снимка. При сбое повторите команду.
+
+```bash
+ton-index-postgres-migrate --pg "$STATE_PG" --role state --index-jobs 2
+psql -X -d "$STATE_PG" -c 'ANALYZE'
+```
+
+Если загружаете снимок и историю в `standalone`, дождитесь окончания
+обоих импортов и постройте индексы [одной командой](full-history.md#3-проверить-архив-и-классификацию).
+
 ## 4. Восстановить авторов DNS-записей
 
 При наличии архива [восстановите авторов](dns-self-assigned.md)
