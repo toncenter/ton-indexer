@@ -781,6 +781,42 @@ void test_find_frontier_terminates_on_self_edge() {
   check("block_tree/find_frontier/frontier_reparented", z->previous_block == merged);
 }
 
+// Sibling subtrees sharing one unconsumed parent merge cleanly while preserving
+// the parent and wiring the combined frontier.
+void test_sibling_merge_under_shared_parent() {
+  BlockArena arena;
+  auto make_lt = [&](std::int64_t lt) {
+    Block *b = arena.make("call_contract");
+    b->min_lt = lt;
+    b->min_lt_without_initiating_tx = lt;
+    return b;
+  };
+
+  Block *parent = make_lt(1);
+  Block *a = make_lt(10);
+  Block *a_child = make_lt(11);
+  Block *a_front = make_lt(12);
+  Block *b = make_lt(20);
+  Block *b_front = make_lt(21);
+  Block *other = make_lt(30);
+  parent->connect(a);
+  parent->connect(b);
+  parent->connect(other);
+  a->connect(a_child);
+  a_child->connect(a_front);
+  b->connect(b_front);
+  parent->compact_connections();
+
+  Block *merged = arena.make("merged");
+  check("block_tree/sibling_merge/accepted", merged->merge_blocks({b, a, a_child}));
+  check("block_tree/sibling_merge/parent_preserved",
+        parent->parent == nullptr && merged->previous_block == parent &&
+            parent->next_blocks == std::vector<Block *>({merged, other}));
+  check("block_tree/sibling_merge/frontier_combined",
+        merged->next_blocks == std::vector<Block *>({a_front, b_front}) &&
+            a_front->previous_block == merged && b_front->previous_block == merged);
+}
+
 // A Pred anchor is never prefiltered away and no build fn is registered, so the
 // build_fns lookup throws: the shortest route to the failure path.
 ClassifyResult classify_with_forced_failure(TraceContext &ctx) {
@@ -1457,6 +1493,41 @@ void test_create_pq_keys_validation() {
   { BodyOpts o; o.leaf_special = true; check_bad_body("leaf_special", o); }
 }
 
+// A direct notify emitted before internal_transfer must not hide internal_transfer
+// from jetton_mint under single-match child arrows.
+void test_jetton_mint_notify_before_internal() {
+  const auto &matchers = gen_matchers_ir();
+  const auto setup = prepare_classify(matchers);
+  const CompiledMatcher *jm = nullptr;
+  for (const auto &m : matchers) {
+    if (m.name == "jetton_mint") { jm = &m; break; }
+  }
+  check("jetton_mint/found", jm != nullptr);
+  if (jm == nullptr) return;
+  int internal_slot = -1;
+  for (std::size_t i = 0; i < jm->slot_names.size(); ++i) {
+    if (jm->slot_names[i] == "internal") internal_slot = static_cast<int>(i);
+  }
+  BlockArena arena;
+  auto make_op = [&](std::uint32_t op, std::int64_t lt) {
+    Block *b = arena.make("call_contract");
+    b->opcode = op;
+    b->min_lt = lt;
+    return b;
+  };
+  Block *mint = make_op(0x642b7d07u, 10);
+  Block *notify = make_op(0x7362d09cu, 20);
+  Block *internal = make_op(0x178d4519u, 30);
+  mint->connect(notify);
+  mint->connect(internal);
+  auto matched = matcher_match(*jm, mint, setup.where_fns);
+  check("jetton_mint/notify_before_internal_binds_internal",
+        matched.has_value() && internal_slot >= 0 &&
+        matched->captures[internal_slot].vals.size() == 1 &&
+        matched->captures[internal_slot].vals[0] == internal &&
+        matched->consumed.size() == 3);
+}
+
 // Startup is fatal on a skipped matcher, so the compiled-in table must have none:
 // a skip means a host name the engine does not provide.
 void test_engine_prep_has_no_skips() {
@@ -1485,6 +1556,7 @@ int run_classify_core_test() {
   test_out_messages_no_body_hash();
   test_compact_connections_drops_self_edge();
   test_find_frontier_terminates_on_self_edge();
+  test_sibling_merge_under_shared_parent();
   test_childless_root_failure_serializes_root();
   test_schema_tick_tock();
   test_tier2_uncovered_workchain_miss_preserves_trace();
@@ -1492,6 +1564,7 @@ int run_classify_core_test() {
   test_fixed_sale_cancel_bounce_not_absorbed();
   test_dex_long_route_lookup_converges();
   test_create_pq_keys_validation();
+  test_jetton_mint_notify_before_internal();
   test_engine_prep_has_no_skips();
   std::printf("CLASSIFY-CORE-TEST %s\n", g_fail == 0 ? "ALL PASS" : "FAILURES");
   return g_fail == 0 ? 0 : 1;

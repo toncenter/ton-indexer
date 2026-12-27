@@ -130,6 +130,7 @@ actions:
       protocol: stonfi_v2
       tokens_minted: 2449489741782
     tx_hashes:
+      - HLTHeEB4Avf/m7j55oVgh/u3lzUMEz/02d2K1H/FdZ8=
       - 6NjGiZW0txORCCgGd5H9ca8vwx+r1OCSDG+YqrlWgT4=
       - AuRK/qfumtRv4bUvX8IDyLiy60tTlFk3wL3WKjHfVGE=
       - CBvmejAP/JDTYJGt7FMubQASxHiju1e0b3QO0pHvsA4=

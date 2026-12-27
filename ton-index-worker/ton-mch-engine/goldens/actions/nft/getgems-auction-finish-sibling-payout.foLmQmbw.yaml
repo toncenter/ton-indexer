@@ -1,0 +1,218 @@
+# nft / Getgems auction finish with sibling seller payout
+# note: An internal finish settles a GetGems auction and merges the sibling seller payout into the purchase
+# trace: foLmQmbwDPSZPvZqdt0kR1BM-HkYktxPsQR15c07aUk=
+actions:
+  - type: nft_finish_auction
+    matcher: nft_finish_auction
+    anchor: nft_finish_auction@125498664000006
+    id: L/8MGXETE/kHRrdaTheFcYVgfS6/1aKk6a2qwgazCA4=
+    success: true
+    source: 0:B5EE649F5E4E16DE25F1C1C90D6C69FD57746A7F306A7139033FB4D186929E63
+    source_secondary: null
+    destination: 0:FB88EDF1359F54F5E90675D85891CD05B94677E07E52C9A80FC35A8D0B7A7B52
+    destination_secondary: null
+    asset: 0:80D78A35F955A14B679FAA887FF4CD5BFC0F43B4A4EEA2A7E6927F3701B273C2
+    asset_secondary: 0:396D0371657E291EEF55F66F8F472D8853FC5AF4028E045F139A947C14FE91EA
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: null
+    opcode: null
+    data:
+      marketplace_address: 0:584EE61B2DFF0837116D0FCB5078D93964BCBE9C05FD6A141B1BFCA5D6A43E18
+    tx_hashes:
+      - foLmQmbwDPSZPvZqdt0kR1BM+HkYktxPsQR15c07aUk=
+      - P6z7I3lACtu7f8z9a35tAVPZe3290941a3M5+ehtSOM=
+    accounts:
+      - 0:396D0371657E291EEF55F66F8F472D8853FC5AF4028E045F139A947C14FE91EA
+      - 0:62666C4DD7D5059D27032960FD90E2E574B9E5BBE47B88085A7B3169FAA6AC15
+      - 0:B5EE649F5E4E16DE25F1C1C90D6C69FD57746A7F306A7139033FB4D186929E63
+      - 0:FB88EDF1359F54F5E90675D85891CD05B94677E07E52C9A80FC35A8D0B7A7B52
+    start_lt: 125498664000006
+    end_lt: 125498664000007
+    start_utime: 1798210990
+    end_utime: 1798210990
+    mc_seqno_end: 114133956
+  - type: nft_purchase
+    matcher: getgems_nft_purchase
+    anchor: nft_purchase@125498664000009
+    id: 3wgPOxySlhhGjX2wwNvKo7nWj7+WjGjeOzJkqhI7TaE=
+    success: true
+    source: 0:FB88EDF1359F54F5E90675D85891CD05B94677E07E52C9A80FC35A8D0B7A7B52
+    source_secondary: null
+    destination: 0:B5EE649F5E4E16DE25F1C1C90D6C69FD57746A7F306A7139033FB4D186929E63
+    destination_secondary: null
+    asset: 0:80D78A35F955A14B679FAA887FF4CD5BFC0F43B4A4EEA2A7E6927F3701B273C2
+    asset_secondary: 0:396D0371657E291EEF55F66F8F472D8853FC5AF4028E045F139A947C14FE91EA
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: null
+    opcode: null
+    data:
+      forward_amount: 1
+      forward_payload: cellhash:96A296D224F285C67BEE93C30F8A309157F0DAA35DC5B87E410B78630A09CFC7
+      is_purchase: true
+      marketplace_address: 0:584EE61B2DFF0837116D0FCB5078D93964BCBE9C05FD6A141B1BFCA5D6A43E18
+      nft_index: "40744148785589738710774351623561612462290573801162888062476745659673007432339"
+      payout_amount: 6539933333
+      payout_comment: Profit
+      payout_comment_encoded: false
+      payout_comment_encrypted: false
+      price: 6600000000
+      query_id: 125498664000007
+      real_prev_owner: 0:62666C4DD7D5059D27032960FD90E2E574B9E5BBE47B88085A7B3169FAA6AC15
+      response_destination: 0:62666C4DD7D5059D27032960FD90E2E574B9E5BBE47B88085A7B3169FAA6AC15
+    tx_hashes:
+      - P6z7I3lACtu7f8z9a35tAVPZe3290941a3M5+ehtSOM=
+      - 2PI239dED4Xf8I0giFSz3x5dI9IfX720VjUIQEiOBaY=
+      - HbubaWNlVWx8iePu1ZSe7RcnryLUglDcBRNo9QgD+M0=
+      - VI6e8ccbVH52pt2dwV6crV6M44EFWdnIx1sBymASQL4=
+      - wji3v0mpAy8o7sa0CGJFLLemmCIZBd8IzJuaEgNUEPY=
+    accounts:
+      - 0:396D0371657E291EEF55F66F8F472D8853FC5AF4028E045F139A947C14FE91EA
+      - 0:62666C4DD7D5059D27032960FD90E2E574B9E5BBE47B88085A7B3169FAA6AC15
+      - 0:B5EE649F5E4E16DE25F1C1C90D6C69FD57746A7F306A7139033FB4D186929E63
+      - 0:FB88EDF1359F54F5E90675D85891CD05B94677E07E52C9A80FC35A8D0B7A7B52
+    start_lt: 125498664000009
+    end_lt: 125498664000014
+    start_utime: 1798210990
+    end_utime: 1798210990
+    mc_seqno_end: 114133956
+  - type: nft_transfer
+    matcher: nft_transfer
+    anchor: nft_transfer@125498664000010
+    id: ra+4CWz+RD8KJY/suBcZ51oYKY3siGfrD18yq/WM6Qs=
+    success: true
+    source: 0:FB88EDF1359F54F5E90675D85891CD05B94677E07E52C9A80FC35A8D0B7A7B52
+    source_secondary: null
+    destination: 0:B5EE649F5E4E16DE25F1C1C90D6C69FD57746A7F306A7139033FB4D186929E63
+    destination_secondary: null
+    asset: 0:80D78A35F955A14B679FAA887FF4CD5BFC0F43B4A4EEA2A7E6927F3701B273C2
+    asset_secondary: 0:396D0371657E291EEF55F66F8F472D8853FC5AF4028E045F139A947C14FE91EA
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: null
+    opcode: null
+    data:
+      forward_amount: 1
+      forward_payload: cellhash:96A296D224F285C67BEE93C30F8A309157F0DAA35DC5B87E410B78630A09CFC7
+      is_purchase: true
+      marketplace_address: 0:584EE61B2DFF0837116D0FCB5078D93964BCBE9C05FD6A141B1BFCA5D6A43E18
+      nft_index: "40744148785589738710774351623561612462290573801162888062476745659673007432339"
+      price: 6600000000
+      query_id: 125498664000007
+      real_prev_owner: 0:62666C4DD7D5059D27032960FD90E2E574B9E5BBE47B88085A7B3169FAA6AC15
+      response_destination: 0:62666C4DD7D5059D27032960FD90E2E574B9E5BBE47B88085A7B3169FAA6AC15
+    tx_hashes:
+      - P6z7I3lACtu7f8z9a35tAVPZe3290941a3M5+ehtSOM=
+      - 2PI239dED4Xf8I0giFSz3x5dI9IfX720VjUIQEiOBaY=
+      - HbubaWNlVWx8iePu1ZSe7RcnryLUglDcBRNo9QgD+M0=
+      - VI6e8ccbVH52pt2dwV6crV6M44EFWdnIx1sBymASQL4=
+    accounts:
+      - 0:396D0371657E291EEF55F66F8F472D8853FC5AF4028E045F139A947C14FE91EA
+      - 0:62666C4DD7D5059D27032960FD90E2E574B9E5BBE47B88085A7B3169FAA6AC15
+      - 0:B5EE649F5E4E16DE25F1C1C90D6C69FD57746A7F306A7139033FB4D186929E63
+      - 0:FB88EDF1359F54F5E90675D85891CD05B94677E07E52C9A80FC35A8D0B7A7B52
+    start_lt: 125498664000010
+    end_lt: 125498664000014
+    start_utime: 1798210990
+    end_utime: 1798210990
+    mc_seqno_end: 114133956
+    parent_action_id: 3wgPOxySlhhGjX2wwNvKo7nWj7+WjGjeOzJkqhI7TaE=
+    ancestor_type:
+      - nft_purchase
+  - type: ton_transfer
+    anchor: ton_transfer@125498664000006
+    id: rADzAd6+FO2kFRgVr5KhvqRcmkTJFle2EVfPaImcVy0=
+    success: true
+    source: 0:62666C4DD7D5059D27032960FD90E2E574B9E5BBE47B88085A7B3169FAA6AC15
+    source_secondary: null
+    destination: 0:FB88EDF1359F54F5E90675D85891CD05B94677E07E52C9A80FC35A8D0B7A7B52
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 200000000
+    opcode: null
+    data:
+      comment: finish
+      comment_encrypted: false
+    tx_hashes:
+      - foLmQmbwDPSZPvZqdt0kR1BM+HkYktxPsQR15c07aUk=
+      - P6z7I3lACtu7f8z9a35tAVPZe3290941a3M5+ehtSOM=
+    accounts:
+      - 0:62666C4DD7D5059D27032960FD90E2E574B9E5BBE47B88085A7B3169FAA6AC15
+      - 0:FB88EDF1359F54F5E90675D85891CD05B94677E07E52C9A80FC35A8D0B7A7B52
+    start_lt: 125498664000006
+    end_lt: 125498664000007
+    start_utime: 1798210990
+    end_utime: 1798210990
+    mc_seqno_end: 114133956
+    parent_action_id: L/8MGXETE/kHRrdaTheFcYVgfS6/1aKk6a2qwgazCA4=
+    ancestor_type:
+      - nft_finish_auction
+  - type: ton_transfer
+    anchor: ton_transfer@125498664000008
+    id: aw4BXYXZ1zTUMlfjNLe0pVAsgdUF/jmtS0N3FFx7Wu4=
+    success: true
+    source: 0:FB88EDF1359F54F5E90675D85891CD05B94677E07E52C9A80FC35A8D0B7A7B52
+    source_secondary: null
+    destination: 0:BEE7A3D7B8C06F9552032C3880A56A74B702AD8B224F42BFB1AC1C33BD719080
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 59933333
+    opcode: null
+    data:
+      comment: Marketplace fee
+      comment_encrypted: false
+    tx_hashes:
+      - P6z7I3lACtu7f8z9a35tAVPZe3290941a3M5+ehtSOM=
+      - qdy1H/kN0Wbwasqbz0ArzxEqXl6myJqFjC9UeAfn1SQ=
+    accounts:
+      - 0:BEE7A3D7B8C06F9552032C3880A56A74B702AD8B224F42BFB1AC1C33BD719080
+      - 0:FB88EDF1359F54F5E90675D85891CD05B94677E07E52C9A80FC35A8D0B7A7B52
+    start_lt: 125498664000008
+    end_lt: 125498664000009
+    start_utime: 1798210990
+    end_utime: 1798210990
+    mc_seqno_end: 114133956
+  - type: ton_transfer
+    anchor: ton_transfer@125498664000009
+    id: lB4uHn4cT5FGeZGsei2nfN/E3t7VtZjYUnWC60sXET4=
+    success: true
+    source: 0:FB88EDF1359F54F5E90675D85891CD05B94677E07E52C9A80FC35A8D0B7A7B52
+    source_secondary: null
+    destination: 0:62666C4DD7D5059D27032960FD90E2E574B9E5BBE47B88085A7B3169FAA6AC15
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 6539933333
+    opcode: null
+    data:
+      comment: Profit
+      comment_encrypted: false
+    tx_hashes:
+      - P6z7I3lACtu7f8z9a35tAVPZe3290941a3M5+ehtSOM=
+      - wji3v0mpAy8o7sa0CGJFLLemmCIZBd8IzJuaEgNUEPY=
+    accounts:
+      - 0:62666C4DD7D5059D27032960FD90E2E574B9E5BBE47B88085A7B3169FAA6AC15
+      - 0:FB88EDF1359F54F5E90675D85891CD05B94677E07E52C9A80FC35A8D0B7A7B52
+    start_lt: 125498664000009
+    end_lt: 125498664000010
+    start_utime: 1798210990
+    end_utime: 1798210990
+    mc_seqno_end: 114133956
+    parent_action_id: 3wgPOxySlhhGjX2wwNvKo7nWj7+WjGjeOzJkqhI7TaE=
+    ancestor_type:
+      - nft_purchase

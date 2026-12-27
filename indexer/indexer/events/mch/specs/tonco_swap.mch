@@ -3,14 +3,22 @@
 import "lib/opcodes.mch"
 opcode ToncoPoolV3Swap    = 0xa7fb58f8
 
+# A partial fill pays swap output and refunds unused input in either order.
+rule tonco_payout = or {
+    op JettonTransfer -> op PTonTransfer
+    btype jetton_transfer -> { maybe op PTonTransfer }
+}
+
 rule tonco_hop cyclic = (
     op ToncoPoolV3Swap
       -> op ToncoRouterV3PayTo
-      -> or {
-             btype jetton_transfer -> op PTonTransfer -> op JettonNotify -> $tonco_hop
-             btype jetton_transfer -> $tonco_hop
-             op JettonTransfer -> op PTonTransfer
-             btype jetton_transfer -> { maybe op PTonTransfer }
+      -> {
+             maybe or {
+                 btype jetton_transfer -> op PTonTransfer -> op JettonNotify -> $tonco_hop
+                 btype jetton_transfer -> $tonco_hop
+             }
+           ; maybe $tonco_payout
+           ; maybe $tonco_payout
          }
 )
 
@@ -20,11 +28,13 @@ matcher tonco_swap {
     op ToncoPoolV3Swap @swap {
         -> {
             op ToncoRouterV3PayTo
-                -> or {
-                       btype jetton_transfer -> op PTonTransfer -> op JettonNotify -> $tonco_hop
-                       btype jetton_transfer -> $tonco_hop
-                       op JettonTransfer -> op PTonTransfer
-                       btype jetton_transfer -> { maybe op PTonTransfer }
+                -> {
+                       maybe or {
+                           btype jetton_transfer -> op PTonTransfer -> op JettonNotify -> $tonco_hop
+                           btype jetton_transfer -> $tonco_hop
+                       }
+                     ; maybe $tonco_payout
+                     ; maybe $tonco_payout
                    }
         }
         <- xor {

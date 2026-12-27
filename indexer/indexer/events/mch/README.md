@@ -232,7 +232,7 @@ The opcode-set spelling is the readable one:
 | `op [A, B]` | a `call_contract` block whose opcode is any member |
 | `any` | any block |
 
-A `btype` head must name a leaf btype the engine builds itself (`call_contract`, `contract_deploy`, `empty`, `gasless_request`, `jetton_transfer`, `root`, `tick_tock`, `ton_transfer`) or a btype some matcher's `produces` names.
+A `btype` head must name a leaf btype the engine builds itself (`call_contract`, `contract_deploy`, `gasless_request`, `jetton_transfer`, `root`, `tick_tock`, `ton_transfer`) or a btype some matcher's `produces` names.
 Anything else is `R043_UNKNOWN_BTYPE`, checked across the whole compiled spec set.
 
 `@name` binds the matched block for the build phase.
@@ -252,7 +252,7 @@ The clause stays synchronous: no `lookup`, no host function, no comprehension, n
 
 ### 5.3 Edges, children sets and relation blocks
 
-`A -> B` makes `B` a child of `A`; `A <- B` makes `B` a parent of `A`.
+`A -> B` matches the first child of `A` that satisfies `B`; `A <- B` makes `B` a parent of `A`.
 `A -> { item; item }` declares an ordered children set on `A`, matched per item in declaration order against the left sibling's children, first remaining candidate wins.
 A children block binds to the node immediately on its left and ends that chain, so an edge after it is `C009`.
 
@@ -273,20 +273,21 @@ One child chain and one parent per block; several children-set items concatenate
 Block form and arrow form emit identical IR.
 
 `maybe X` makes `X` optional and binds its captures to `null` when absent.
-`peek X` binds without consuming, which leaves the block available to later patterns and later matchers; everything below a peek must itself be peek (`C014`).
+`peek X` binds without consuming, which leaves the block available to later patterns and later matchers; everything below a peek must itself be peek (`C014`), except consuming siblings directly under a `peek` parent on the root parent chain that is not `or`, `xor` or a recursive rule.
 `many X` as a children-set item takes every remaining candidate that matches and binds a list on the repeated block; bounds are `many[n..k]` and `many[0..]`.
 
 ### 5.4 Alternatives
 
 `or { A ; B }` tries arms in declaration order and the first whose whole subtree matches wins.
+Under `->`, the earliest matching child by `lt` wins before arm order, so `or` fits mutually exclusive outcomes while a children set fits messages that can co-occur.
 `xor { A ; B }` first counts the arms whose head passes; with exactly one it matches that arm in full and tries no other, and with none or several the node fails.
 Either block is an atom and needs at least two arms (`P021`).
 
 ```mch
-    op [JettonMint, MinterJettonMint] @mint as MinterJettonMint | JettonMint
+    op PayoutRewardMessage @payout_reward as PayoutRewardMessage
       -> maybe or {
-                   op JettonNotify
-                   op JettonInternalTransfer @internal as JettonInternalTransfer -> maybe op JettonNotify
+                   op PayoutMessage @ton as PayoutMessage
+                   btype jetton_transfer @jt
                }
 ```
 

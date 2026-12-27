@@ -59,10 +59,10 @@ matcher jetton_mint {
     produces jetton_mint
 
     op [JettonMint, MinterJettonMint] @mint as MinterJettonMint | JettonMint
-      -> maybe or {
-                   op JettonNotify
-                   op JettonInternalTransfer @internal as JettonInternalTransfer -> maybe op JettonNotify
-               }
+      -> {
+             maybe op JettonInternalTransfer @internal as JettonInternalTransfer -> maybe op JettonNotify
+           ; maybe op JettonNotify
+         }
 
     let use_internal = not mint.failed and internal != null
     let rjwallet     = lookup jetton_wallet(internal.msg.destination)

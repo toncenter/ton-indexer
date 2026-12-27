@@ -73,7 +73,7 @@ matcher tgbtc_new_key {
             ; maybe op TgBTCPayout
                 -> { maybe op TgBTCPayoutNotify ; maybe btype ton_transfer }
         }
-        <- any -> { op TgBTCDkgCompletedLog @dkg as TgBTCDkgCompletedEvent }
+        <- peek any -> { op TgBTCDkgCompletedLog @dkg as TgBTCDkgCompletedEvent }
     }
 
     require n = log.body

@@ -175,12 +175,7 @@ bool try_build(const CompiledMatcher &m, const BuildFn &fn, Block *block,
     const std::string &shaper_name = *m.ref_shapers.begin();
     auto sit = host_shapers().find(shaper_name);
     if (sit != host_shapers().end()) {
-      ShaperMatch sm;
-      sm.arena = &arena;
-      sm.consumed = res->consumed;
-      for (const Capture &c : res->captures) {
-        sm.captures[c.name] = c.vals.empty() ? nullptr : c.vals.front();
-      }
+      ShaperMatch sm{res->consumed};
       sit->second(produced, sm);
     }
   }
@@ -232,22 +227,21 @@ void unwind_dns_claims(std::vector<Block *> &spine) {
 }
 
 // Order is load-bearing: V1 merge before V2 pairing, markers unwound last.
-void run_post_processors(std::vector<Block *> &spine, BlockArena &arena,
-                         std::set<Block *> &removed) {
+void run_post_processors(std::vector<Block *> &spine, std::set<Block *> &removed) {
   post_process_dedust_liquidity(spine, removed);
   post_process_dedust_v2_liquidity(spine, removed);
-  post_process_stonfi_v2_liquidity(spine, arena, removed);
+  post_process_stonfi_v2_liquidity(spine, removed);
   unwind_nft_mints(spine);
   unwind_dns_claims(spine);
   unwind_markers(spine, mch::btype::kContractDeploy);
   unwind_markers(spine, mch::btype::kGaslessRequest);
 }
 
-// A spine block becomes a row unless it is the root wrapper, an `empty`
-// proxy, or a call_contract whose message has a null source (external-in)
-// or a null destination (log / notification).
+// A spine block becomes a row unless it is the root wrapper or a call_contract
+// whose message has a null source (external-in) or a null destination (log /
+// notification).
 bool serializes_to_row(const Block *b) {
-  if (b->btype == mch::btype::kRoot || b->btype == mch::btype::kEmpty) return false;
+  if (b->btype == mch::btype::kRoot) return false;
   if (b->btype != mch::btype::kCallContract) return true;
   return !pp_field(b->data, "source").is_null() && !pp_field(b->data, "destination").is_null();
 }
@@ -366,7 +360,7 @@ std::vector<ActionRow> basic_classify_fallback(TraceContext &ctx) {
     Block *wrap = wrap_root(ctx.arena, root);
     std::vector<Block *> spine = collect_spine(wrap);
     std::set<Block *> removed;
-    run_post_processors(spine, ctx.arena, removed);
+    run_post_processors(spine, removed);
     // Recursive serialization; basic btypes are all v1_ops, so recursion
     // normally has no additional rows.
     out = serialize_rows(spine, "");
@@ -408,7 +402,7 @@ std::vector<ActionRow> ghost_external_rows(TraceContext &ctx, const LookupSource
     }
     std::vector<Block *> spine = collect_spine(wrapper);
     std::set<Block *> removed;
-    run_post_processors(spine, ctx.arena, removed);
+    run_post_processors(spine, removed);
     // Flat: apply the row filter directly, so a ghost row never recurses
     // into children and never carries parent_action_id.
     for (Block *sb : spine) {
@@ -549,7 +543,7 @@ ClassifyResult classify_trace(TraceContext &ctx, const std::vector<CompiledMatch
 
     std::vector<Block *> spine = collect_spine(wrapper);
     std::set<Block *> removed;
-    run_post_processors(spine, ctx.arena, removed);
+    run_post_processors(spine, removed);
     for (CoreAction &a : pending) {
       if (!removed.count(a.produced)) result.actions.push_back(std::move(a));
     }
