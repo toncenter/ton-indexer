@@ -4,7 +4,6 @@
 #include <future>
 #include <iostream>
 #include <regex>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -62,19 +61,20 @@ struct Index {
 };
 
 // The embedded *_indexes.sql files contain only plain, semicolon-terminated CREATE INDEX statements.
-void append_indexes(std::vector<Index>& indexes, const std::string& sql) {
-  static const std::regex header(R"(^\s*create\s+(?:unique\s+)?index\s+if\s+not\s+exists\s+(\w+)\s+on\s+([\w.]+)\b)",
+void append_indexes(std::vector<Index>& indexes, td::Slice sql) {
+  static const std::regex header(R"(^create\s+(?:unique\s+)?index\s+if\s+not\s+exists\s+(\w+)\s+on\s+([\w.]+)\b)",
                                  std::regex::icase);
-  static const std::regex comments(R"(^[ \t]*--[^\n]*)", std::regex::multiline);
-  std::istringstream input(std::regex_replace(sql, comments, ""));
-  std::string statement;
-  while (std::getline(input, statement, ';')) {
-    if (statement.find_first_not_of(" \r\n\t") == std::string::npos) continue;
-    std::smatch match;
-    if (!std::regex_search(statement, match, header)) {
-      throw std::runtime_error("Unexpected index DDL: " + statement);
+  sql = td::trim(sql);
+  while (!sql.empty()) {
+    const bool comment = td::begins_with(sql, "--");
+    auto [statement, rest] = td::split(sql, comment ? '\n' : ';');
+    sql = td::trim(rest);
+    if (comment || statement.empty()) continue;
+    std::cmatch match;
+    if (!std::regex_search(statement.begin(), statement.end(), match, header)) {
+      throw std::runtime_error("Unexpected index DDL: " + statement.str());
     }
-    indexes.push_back({match[1], match[2], statement});
+    indexes.push_back({match[1], match[2], statement.str()});
   }
 }
 
@@ -130,7 +130,8 @@ void build_indexes(pqxx::connection& connection, const Options& options, const s
         session.exec(index.sql).no_rows();
       } catch (const std::exception& e) {
         next = indexes.size();
-        throw std::runtime_error(index.name + ": " + e.what());
+        LOG(ERROR) << "Failed to build index " << index.name << ": " << e.what();
+        return;
       }
       const auto count = ++completed;
       LOG(INFO) << "[" << count << "/" << indexes.size() << "] " << index.name << " in " << timer;
@@ -150,16 +151,22 @@ void build_indexes(pqxx::connection& connection, const Options& options, const s
   for (auto& db : connections) workers.push_back(std::async(std::launch::async, worker, std::ref(db)));
   worker(connection);
   for (auto& task : workers) task.get();
-  LOG(INFO) << "Built " << indexes.size() << " indexes in " << total;
+  LOG(INFO) << "Built " << completed.load() << " of " << indexes.size() << " indexes in " << total;
+  if (completed != indexes.size()) throw std::runtime_error("Index build incomplete. Rerun the migrator to resume.");
 }
 
 void migrate(const Options& options) {
   pqxx::connection connection(options.connection);
   pqxx::work txn(connection);
   txn.exec(session_settings);
-  // Serialize migrators across commits, then drain any outstanding jobs from a crashed process.
-  txn.exec("SELECT pg_advisory_lock(5525326, 140)");
-  txn.exec("SELECT pg_advisory_xact_lock(5525326, 141)");
+  if (!txn.query_value<bool>("SELECT pg_try_advisory_lock(5525326, 140)")) {
+    LOG(INFO) << "Waiting for the previous migration to release its lock";
+    txn.exec("SELECT pg_advisory_lock(5525326, 140)");
+  }
+  if (!txn.query_value<bool>("SELECT pg_try_advisory_xact_lock(5525326, 141)")) {
+    LOG(INFO) << "Waiting for PostgreSQL to finish index builds from the previous migration";
+    txn.exec("SELECT pg_advisory_xact_lock(5525326, 141)");
+  }
   const auto apply = [&](const std::string& sql) {
     if (options.dry_run) {
       std::cout << sql << '\n';

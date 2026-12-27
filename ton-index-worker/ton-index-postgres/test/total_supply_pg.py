@@ -33,7 +33,8 @@ def check_index_retry(args, sql):
             EXECUTE FUNCTION fail_index();
     """)
     failed = subprocess.run([*args, "--index-jobs", "4"], capture_output=True, text=True, timeout=90)
-    assert failed.returncode == 1 and "injected index failure" in failed.stderr, failed.stderr
+    assert failed.returncode == 1 and failed.stderr.count("injected index failure") == 1, failed.stderr
+    assert failed.stderr.index("injected index failure") < failed.stderr.index("Migration failed"), failed.stderr
     sql("DROP EVENT TRIGGER fail_index; DROP FUNCTION fail_index(); DROP SEQUENCE build_number")
 
     def built():
