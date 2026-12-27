@@ -1,0 +1,38 @@
+# jetton-transfer / Jetton transfer rejected by the sender wallet
+# trace: so9_PErWpbWY3mN6KnxzwQXYjsc16v9EbUik4SQ-KQQ=
+actions:
+  - type: jetton_transfer
+    matcher: rejected_jetton_transfer
+    anchor: jetton_transfer@125376694000040
+    id: 2X/j79Nxy/Ql98ZekqeDjIFgaW2unX5oyeAoiLJO8uA=
+    success: false
+    source: 0:56E50628894138610CD38E59AEA77E24B56D6E4C489BA82BE778BDFCB59302B4
+    source_secondary: 0:2DAD1C67A5041541AD1F57266FEC43C16F6E8B83D56277334A8EC17A285F18F9
+    destination: 0:4BA816EAC55EC009C9F48F38A41149F2FB314827592B3AEE03960120ADC1CD38
+    destination_secondary: null
+    asset: 0:B113A994B5024A16719F69139328EB759596C38A25F59028B146FECDC3621DFE
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: 7650000
+    value: null
+    opcode: null
+    data:
+      comment_encrypted: false
+      forward_amount: 100000000
+      forward_payload: cellhash:F2E3FD2278FDF1382E0D1183E0DDE86F0BDC1B0122631547B61959692EB511B1
+      query_id: 4368542084300332474
+      response_destination: 0:56E50628894138610CD38E59AEA77E24B56D6E4C489BA82BE778BDFCB59302B4
+    tx_hashes:
+      - so9/PErWpbWY3mN6KnxzwQXYjsc16v9EbUik4SQ+KQQ=
+      - LFR+A4v9KU99bs/oQjaNRMJBsNuvJk+6KCyjwAzN6X4=
+      - qVyJWXw1ltxTaCrjdiBuugcOAt2RiqJFupO2aZrUuc0=
+    accounts:
+      - 0:2DAD1C67A5041541AD1F57266FEC43C16F6E8B83D56277334A8EC17A285F18F9
+      - 0:4BA816EAC55EC009C9F48F38A41149F2FB314827592B3AEE03960120ADC1CD38
+      - 0:56E50628894138610CD38E59AEA77E24B56D6E4C489BA82BE778BDFCB59302B4
+    start_lt: 125376694000040
+    end_lt: 125376694000043
+    start_utime: 1798162266
+    end_utime: 1798162266
+    mc_seqno_end: 114013600
