@@ -430,8 +430,7 @@ def _check_many(pattern, file, recursion, bag):
             if isinstance(inner, ast_.Maybe):
                 error("write many[0..] / many[0..N]")
             if not item:
-                error("`many` requires a children-set item; `->` already takes every match; "
-                      "write `-> { many X @xs }` for a list")
+                error("`many` requires a children-set item; write `-> { many X }`")
             walk(p.inner, repeated=True, head=not repeated, path=path)
         elif isinstance(p, (ast_.Maybe, ast_.Peek)):
             if isinstance(p, ast_.Maybe):

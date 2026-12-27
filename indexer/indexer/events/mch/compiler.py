@@ -270,8 +270,7 @@ def _lower_child_chain_from(
     if isinstance(first, ast_.ChildrenBlock):
         return None, [_lower_atom(it, ctx) for it in first.items]
     pairs = [(ast_.Edge.CHILD, a) for a in downstream_atoms]
-    child = _lower_chain_with_children_attach(pairs, ctx)
-    return child, None
+    return _lower_chain_with_children_attach(pairs, ctx), None
 
 
 def _lower_parent_chain_from(
@@ -402,39 +401,67 @@ def _lnode_refs(n: LNode):
     yield from n.branches or ()
 
 
-def _check_peek_subtree_closure(root: LNode, matcher_name: str, ctx: CompileCtx) -> None:
-    all_nodes: list[LNode] = []
-    seen_all: set[int] = set()
-    stack = [root]
-    while stack:
-        node = stack.pop()
-        if id(node) in seen_all:
-            continue
-        seen_all.add(id(node))
-        all_nodes.append(node)
-        stack.extend(_lnode_refs(node))
+_CONCRETE_PEEK_HOST_KINDS = frozenset({"contract", "block_type", "pred", "any"})
 
-    for origin in all_nodes:
-        if not origin.peek:
+
+def _check_peek_subtree_closure(root: LNode, matcher_name: str, ctx: CompileCtx) -> None:
+    # A `peek` parent on the root parent chain (mode "host") may host consuming
+    # siblings via `child`/`children` while its own parent enters "peek_only";
+    # any other `peek` switches its entire subtree to "peek_only" (C014).
+    seen: set[tuple[int, str]] = set()
+    stack: list[tuple[LNode, str, Span | None]] = [(root, "host", None)]
+    while stack:
+        node, mode, origin_span = stack.pop()
+        key = (id(node), mode)
+        if key in seen:
             continue
-        seen = {id(origin)}
-        descendants = list(_lnode_refs(origin))
-        while descendants:
-            node = descendants.pop()
-            if id(node) in seen:
-                continue
-            seen.add(id(node))
+        seen.add(key)
+
+        if mode == "peek_only":
             if not node.peek:
-                if origin.peek_span is None:
+                if origin_span is None:
                     raise AssertionError("peek node missing source span")
                 ctx.bag.error(
                     "C014_PEEK_SUBTREE_CONSUMES",
                     f"matcher {matcher_name!r}: a `peek` subtree contains a consuming node; "
                     "every reachable node must also be `peek`",
-                    origin.peek_span,
+                    origin_span,
                 )
                 raise CompileError(ctx.bag)
-            descendants.extend(_lnode_refs(node))
+            for ref in _lnode_refs(node):
+                stack.append((ref, "peek_only", origin_span))
+            continue
+
+        if node.peek:
+            span = node.peek_span
+            if mode == "host" and node.kind in _CONCRETE_PEEK_HOST_KINDS:
+                if node.child is not None:
+                    stack.append((node.child, "normal", None))
+                for c in node.children or ():
+                    stack.append((c, "normal", None))
+                if node.parent is not None:
+                    stack.append((node.parent, "peek_only", span))
+            else:
+                for ref in _lnode_refs(node):
+                    stack.append((ref, "peek_only", span))
+            continue
+
+        parent_mode = (
+            "host"
+            if (mode == "host" and node.kind in _CONCRETE_PEEK_HOST_KINDS)
+            else "normal"
+        )
+        if node.parent is not None:
+            stack.append((node.parent, parent_mode, None))
+        if node.child is not None:
+            stack.append((node.child, "normal", None))
+        for c in node.children or ():
+            stack.append((c, "normal", None))
+        for ref in (node.step, node.exit_, node.target):
+            if ref is not None:
+                stack.append((ref, "normal", None))
+        for b in node.branches or ():
+            stack.append((b, "normal", None))
 
 
 def _anchor_group_head_sets(

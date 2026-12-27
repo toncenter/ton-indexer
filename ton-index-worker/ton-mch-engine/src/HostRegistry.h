@@ -12,8 +12,7 @@
 
 namespace mch {
 
-struct Block;   // BlockTree.h
-struct BlockArena;  // BlockTree.h
+struct Block;     // BlockTree.h
 struct BuildEnv;  // BuildRuntime.h
 
 using HostPredFn = bool (*)(const Block *);
@@ -43,20 +42,11 @@ const std::map<std::string, HostFnEntry> &host_fns();
 // nullptr and rt_call_hostfn reports the usual runtime fault.
 const HostFnEntry *find_hostfn(const std::string &name);
 
-// Host `shape` implementations: a post-build topology pass. Captured blocks
-// are reached by name; an arena is needed to mint proxy blocks (C++ blocks
-// are arena-owned). Shapers run from ClassifyCore::try_build after merge as
-// the last build step. Registration keeps build_skip_reason from reporting a
-// registered shaper as missing.
+// Host `shape` implementations: a post-build topology pass run from
+// ClassifyCore::try_build after merge as the last build step. Registration
+// keeps build_skip_reason from reporting a registered shaper as missing.
 struct ShaperMatch {
-  std::map<std::string, Block *> captures;  // capture name -> block (or absent)
-  std::vector<Block *> consumed;            // match consumed set (`match.consumed`)
-  BlockArena *arena{nullptr};               // proxy-block allocation
-
-  Block *capture(const std::string &name) const {
-    auto it = captures.find(name);
-    return it == captures.end() ? nullptr : it->second;
-  }
+  std::vector<Block *> consumed;  // match consumed set (`match.consumed`)
 };
 
 using HostShaperFn = void (*)(Block *produced, const ShaperMatch &m);

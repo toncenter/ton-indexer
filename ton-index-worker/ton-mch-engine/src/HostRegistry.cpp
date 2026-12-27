@@ -91,7 +91,6 @@ const std::map<std::string, HostPredFn> &host_predicates() {
 
 const std::map<std::string, HostShaperFn> &host_shapers() {
   static const std::map<std::string, HostShaperFn> shapers = {
-      {"getgems_proxy_insert", getgems_proxy_insert},
       {"nft_transfer_parent_absorb", nft_transfer_parent_absorb},
       {"tgbtc_deploy_absorb", tgbtc_deploy_absorb},
   };
