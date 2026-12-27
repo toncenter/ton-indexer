@@ -131,10 +131,17 @@ void JettonMasterDetectorR::start_up() {
     return;
   }
   auto stack = stack_r.move_as_ok();
+  auto total_supply = stack[0].as_int();
+  auto mintable = stack[1].as_int();
+  if (!total_supply->is_valid() || total_supply->sgn() < 0 || !mintable->is_valid()) {
+    promise_.set_error(td::Status::Error("Invalid jetton master integer field"));
+    stop();
+    return;
+  }
   Result data;
   data.address = address_;
-  data.total_supply = stack[0].as_int();
-  data.mintable = stack[1].as_int()->to_long() != 0;
+  data.total_supply = std::move(total_supply);
+  data.mintable = mintable->sgn() != 0;
   auto admin_addr_cs = stack[2].as_slice();
   if (admin_addr_cs->size() == 2 && admin_addr_cs->prefetch_ulong(2) == 0) {
     // addr_none case
@@ -340,13 +347,17 @@ td::Status NftItemDetectorR::get_auction_info(Result::DNSEntry& entry) {
     return max_bid_address.move_as_error_prefix("dns auction max_bid_address parsing failed: ");
   }
 
+  auto max_bid_amount = stack[1].as_int();
   auto auction_end_time = stack[2].as_int();
-  if (auction_end_time->sgn() < 0 || auction_end_time->to_long() >= (static_cast<int64_t>(1) << 40)) {
+  if (!max_bid_amount->is_valid() || max_bid_amount->sgn() < 0) {
+    return td::Status::Error("get_auction_info returned invalid max_bid_amount");
+  }
+  if (!auction_end_time->unsigned_fits_bits(40)) {
     return td::Status::Error("get_auction_info returned out-of-range auction_end_time");
   }
 
   entry.max_bid_address = max_bid_address.move_as_ok();
-  entry.max_bid_amount = stack[1].as_int();
+  entry.max_bid_amount = std::move(max_bid_amount);
   entry.auction_end_time = static_cast<uint64_t>(auction_end_time->to_long());
   return td::Status::OK();
 }
@@ -356,7 +367,7 @@ td::Status NftItemDetectorR::get_last_fill_up_time(Result::DNSEntry& entry) {
         {vm::StackEntry::Type::t_int}));
 
   auto value = stack[0].as_int();
-  if (value->sgn() < 0 || value->to_long() >= (static_cast<int64_t>(1) << 40)) {
+  if (!value->unsigned_fits_bits(40)) {
     return td::Status::Error("get_last_fill_up_time returned out-of-range value");
   }
   entry.last_fill_up_time = static_cast<uint64_t>(value->to_long());
@@ -520,9 +531,16 @@ void NftCollectionDetectorR::start_up() {
     return;
   }
   auto stack = stack_r.move_as_ok();
+  auto next_item_index = stack[0].as_int();
+  // TEP-62 uses -1 for non-sequential collections; reject only NaN.
+  if (!next_item_index->is_valid()) {
+    promise_.set_error(td::Status::Error("Invalid nft collection next_item_index"));
+    stop();
+    return;
+  }
   Result data;
   data.address = address_;
-  data.next_item_index = stack[0].as_int();
+  data.next_item_index = std::move(next_item_index);
   auto owner_addr_cs = stack[2].as_slice();
   if (owner_addr_cs->size() == 2 && owner_addr_cs->prefetch_ulong(2) == 0) {
     // addr_none case

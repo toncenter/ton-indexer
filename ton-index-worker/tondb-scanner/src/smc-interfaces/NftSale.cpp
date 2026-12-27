@@ -66,6 +66,9 @@ td::Result<GetGemsNftFixPriceSale::Result> GetGemsNftFixPriceSale::detect(
   }
   data.royalty_address = royalty_address.move_as_ok();
   data.royalty_amount = stack[10].as_int();
+  if (!data.full_price->is_valid() || !data.marketplace_fee->is_valid() || !data.royalty_amount->is_valid()) {
+    return td::Status::Error("get_sale_data: invalid integer field");
+  }
 
   return data;
 }
@@ -187,6 +190,10 @@ td::Result<GetGemsNftAuction::Result> GetGemsNftAuction::detect(
 
     data.is_broken_state = stack[24].as_int()->to_long() != 0;
     data.public_key = stack[25].as_int();
+    if (!data.last_bid->is_valid() || !data.max_bid->is_valid() || !data.min_bid->is_valid() ||
+        !(*data.public_key)->is_valid()) {
+      return td::Status::Error("get_auction_data_v4: invalid integer field");
+    }
     return data;
   }
 
@@ -257,6 +264,9 @@ td::Result<GetGemsNftAuction::Result> GetGemsNftAuction::detect(
   data.royalty_fee_base = stack[14].as_int()->to_long();
   data.max_bid = stack[15].as_int();
   data.min_bid = stack[16].as_int();
+  if (!data.last_bid->is_valid() || !data.max_bid->is_valid() || !data.min_bid->is_valid()) {
+    return td::Status::Error("get_sale_data: invalid auction integer field");
+  }
   data.created_at = stack[17].as_int()->to_long();
   data.last_bid_at = stack[18].as_int()->to_long();
   data.is_canceled = stack[19].as_int()->to_long() != 0;

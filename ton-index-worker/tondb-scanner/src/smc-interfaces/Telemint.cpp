@@ -72,6 +72,9 @@ td::Result<TelemintContract::Result> TelemintContract::detect(
     data.bid_ts = auction_state_stack[2].as_int()->to_long();
     data.min_bid = auction_state_stack[3].as_int();
     data.end_time = auction_state_stack[4].as_int()->to_long();
+    if (!data.bid->is_valid() || !data.min_bid->is_valid()) {
+      return td::Status::Error("get_telemint_auction_state returned invalid integer");
+    }
   } else {
     // No auction - set defaults
     data.bidder_address = std::nullopt;
@@ -105,12 +108,21 @@ td::Result<TelemintContract::Result> TelemintContract::detect(
   }
   if (auction_config_stack[1].type() != vm::StackEntry::Type::t_null) {
     data.initial_min_bid = auction_config_stack[1].as_int();
+    if (!(*data.initial_min_bid)->is_valid()) {
+      return td::Status::Error("get_telemint_auction_config returned invalid initial_min_bid");
+    }
   }
   if (auction_config_stack[2].type() != vm::StackEntry::Type::t_null) {
     data.max_bid = auction_config_stack[2].as_int();
+    if (!(*data.max_bid)->is_valid()) {
+      return td::Status::Error("get_telemint_auction_config returned invalid max_bid");
+    }
   }
   if (auction_config_stack[3].type() != vm::StackEntry::Type::t_null) {
     data.min_bid_step = auction_config_stack[3].as_int();
+    if (!(*data.min_bid_step)->is_valid()) {
+      return td::Status::Error("get_telemint_auction_config returned invalid min_bid_step");
+    }
   }
   if (auction_config_stack[4].type() != vm::StackEntry::Type::t_null) {
     data.min_extend_time = auction_config_stack[4].as_int()->to_long();

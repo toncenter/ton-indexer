@@ -70,6 +70,9 @@ td::Result<GetGemsNftFixPriceSaleV4::Result> GetGemsNftFixPriceSaleV4::detect(
   }
   data.royalty_address = royalty_address.move_as_ok();
   data.royalty_amount = stack[9].as_int();
+  if (!data.full_price->is_valid() || !data.marketplace_fee->is_valid() || !data.royalty_amount->is_valid()) {
+    return td::Status::Error("get_fix_price_data_v4: invalid integer field");
+  }
 
   data.sold_at = stack[10].as_int()->to_long();
   TRY_RESULT_ASSIGN(data.sold_query_id, convert::to_uint64(stack[11].as_int()));
