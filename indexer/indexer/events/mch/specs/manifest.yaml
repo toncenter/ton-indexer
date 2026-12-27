@@ -179,6 +179,9 @@ order:
 
   - create_pq_keys
 
+  # Claim only rejected transfer requests left by every other matcher.
+  - rejected_jetton_transfer
+
   # A DNS claim wraps the action that triggered it, after every consumer of that action.
   - dns_claim
 

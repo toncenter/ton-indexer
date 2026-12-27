@@ -38,6 +38,31 @@ matcher jetton_transfer {
     }
 }
 
+# A transfer the sender's jetton wallet rejected, so no internal transfer exists.
+matcher rejected_jetton_transfer {
+    produces jetton_transfer
+
+    op JettonTransfer @transfer as JettonTransfer
+
+    reject when not tx_failed(transfer)
+    require wallet = lookup jetton_wallet(transfer.msg.destination)
+    failed when true
+    out {
+        sender:                transfer.msg.source
+        sender_wallet:         transfer.msg.destination
+        receiver:              account(transfer.body.destination)
+        response_address:      account(transfer.body.response) ?? addr_none()
+        forward_amount:        amount(transfer.body.forward_amount)
+        query_id:              transfer.body.query_id
+        asset:                 asset(wallet.jetton)
+        amount:                amount(transfer.body.amount)
+        forward_payload:       b64(transfer.body.forward_payload)
+        custom_payload:        b64(transfer.body.custom_payload)
+        comment:               transfer.body.comment
+        encrypted_comment:     transfer.body.encrypted_comment
+    }
+}
+
 matcher jetton_burn {
     produces jetton_burn
     include_bounces false
