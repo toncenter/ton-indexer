@@ -42,6 +42,11 @@ void JettonWalletDetectorR::start_up() {
   Result data;
   data.address = address_;
   data.balance = stack[0].as_int();
+  if (!data.balance->is_valid() || data.balance->sgn() < 0) {
+    promise_.set_error(td::Status::Error("Invalid jetton wallet balance"));
+    stop();
+    return;
+  }
   auto owner = convert::to_std_address(stack[1].as_slice());
   if (owner.is_error()) {
     promise_.set_error(owner.move_as_error());
@@ -141,10 +146,17 @@ void JettonMasterDetectorR::start_up() {
     return;
   }
   auto stack = stack_r.move_as_ok();
+  auto total_supply = stack[0].as_int();
+  auto mintable = stack[1].as_int();
+  if (!total_supply->is_valid() || total_supply->sgn() < 0 || !mintable->is_valid()) {
+    promise_.set_error(td::Status::Error("Invalid jetton master integer field"));
+    stop();
+    return;
+  }
   Result data;
   data.address = address_;
-  data.total_supply = stack[0].as_int();
-  data.mintable = stack[1].as_int()->to_long() != 0;
+  data.total_supply = std::move(total_supply);
+  data.mintable = mintable->sgn() != 0;
   auto admin_addr_cs = stack[2].as_slice();
   if (admin_addr_cs->size() == 2 && admin_addr_cs->prefetch_ulong(2) == 0) {
     // addr_none case
@@ -197,10 +209,17 @@ void NftItemDetectorR::start_up() {
   }
   auto stack = stack_r.move_as_ok();
 
+  auto init = stack[0].as_int();
+  auto index = stack[1].as_int();
+  if (!init->is_valid() || !index->is_valid() || index->sgn() < 0) {
+    promise_.set_error(td::Status::Error("Invalid NFT init/index"));
+    stop();
+    return;
+  }
   Result data;
   data.address = address_;
-  data.init = stack[0].as_int()->to_long() != 0;
-  data.index = stack[1].as_int();
+  data.init = init->sgn() != 0;
+  data.index = std::move(index);
   
   auto collection_addr_cs = stack[2].as_slice();
   if (collection_addr_cs->size() == 2 && collection_addr_cs->prefetch_ulong(2) == 0) {
@@ -501,9 +520,16 @@ void NftCollectionDetectorR::start_up() {
     return;
   }
   auto stack = stack_r.move_as_ok();
+  auto next_item_index = stack[0].as_int();
+  // TEP-62 uses -1 for non-sequential collections; reject only NaN.
+  if (!next_item_index->is_valid()) {
+    promise_.set_error(td::Status::Error("Invalid nft collection next_item_index"));
+    stop();
+    return;
+  }
   Result data;
   data.address = address_;
-  data.next_item_index = stack[0].as_int();
+  data.next_item_index = std::move(next_item_index);
   auto owner_addr_cs = stack[2].as_slice();
   if (owner_addr_cs->size() == 2 && owner_addr_cs->prefetch_ulong(2) == 0) {
     // addr_none case

@@ -2,6 +2,7 @@
 #include "convert-utils.h"
 #include "execute-smc.h"
 #include "tokens-tlb.h"
+#include "td/utils/utf8.h"
 
 
 TelemintContract::TelemintContract(block::StdAddress address,
@@ -46,7 +47,13 @@ void TelemintContract::start_up()
     stop();
     return;
   }
-  data.token_name = token_name_result.move_as_ok();
+  auto token_name = token_name_result.move_as_ok();
+  if (!td::check_utf8(token_name)) {
+    promise_.set_error(td::Status::Error("get_telemint_token_name returned invalid UTF-8"));
+    stop();
+    return;
+  }
+  data.token_name = std::move(token_name);
 
   // if (!tlb::csr_unpack(token_name_slice, str)) {
   //   LOG(INFO) << "Unable to parse token";
@@ -83,6 +90,11 @@ void TelemintContract::start_up()
     data.bid_ts = auction_state_stack[2].as_int()->to_long();
     data.min_bid = auction_state_stack[3].as_int();
     data.end_time = auction_state_stack[4].as_int()->to_long();
+    if (!data.bid->is_valid() || !data.min_bid->is_valid()) {
+      promise_.set_error(td::Status::Error("get_telemint_auction_state returned invalid integer"));
+      stop();
+      return;
+    }
   } else {
     // No auction - set defaults
     data.bidder_address = std::nullopt;
@@ -122,6 +134,11 @@ void TelemintContract::start_up()
   data.initial_min_bid = auction_config_stack[1].as_int();
   data.max_bid = auction_config_stack[2].as_int();
   data.min_bid_step = auction_config_stack[3].as_int();
+  if (!data.initial_min_bid->is_valid() || !data.max_bid->is_valid() || !data.min_bid_step->is_valid()) {
+    promise_.set_error(td::Status::Error("get_telemint_auction_config returned invalid integer"));
+    stop();
+    return;
+  }
   data.min_extend_time = auction_config_stack[4].as_int()->to_long();
   data.duration = auction_config_stack[5].as_int()->to_long();
 

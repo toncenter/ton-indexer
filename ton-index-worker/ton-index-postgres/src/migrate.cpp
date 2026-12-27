@@ -614,10 +614,10 @@ void run_1_2_0_migrations(const std::string& connection_string, bool custom_type
     "create table if not exists vesting_contracts ("
       "id bigserial not null, "
       "address                tonaddr not null primary key, "
-      "vesting_start_time     integer, "
-      "vesting_total_duration integer, "
-      "unlock_period          integer, "
-      "cliff_duration         integer, "
+      "vesting_start_time     bigint, "
+      "vesting_total_duration bigint, "
+      "unlock_period          bigint, "
+      "cliff_duration         bigint, "
       "vesting_total_amount   numeric, "
       "vesting_sender_address tonaddr, "
       "owner_address          tonaddr, "
@@ -1093,9 +1093,9 @@ void run_1_2_7_migrations(const std::string& connection_string, bool dry_run) {
       "token_name           varchar, "
       "bidder_address       tonaddr, "
       "bid                  numeric, "
-      "bid_ts               integer, "
+      "bid_ts               bigint, "
       "min_bid              numeric, "
-      "end_time             integer, "
+      "end_time             bigint, "
       "beneficiary_address  tonaddr, "
       "initial_min_bid      numeric, "
       "max_bid              numeric, "
@@ -1339,6 +1339,40 @@ void run_1_2_10_migrations(const std::string& connection_string, bool dry_run) {
   LOG(INFO) << "Migration to version 1.2.10 completed successfully.";
 }
 
+void run_1_2_11_migrations(const std::string& connection_string, bool dry_run) {
+  LOG(INFO) << "Running migrations to version 1.2.11";
+  // Widen unsigned 32-bit contract timestamps/durations so values >= 2^31 do not overflow Postgres integer.
+  try {
+    pqxx::connection c(connection_string);
+    pqxx::work txn(c);
+
+    std::string query = "";
+    query += "ALTER TABLE IF EXISTS vesting_contracts "
+             "ALTER COLUMN vesting_start_time TYPE bigint, "
+             "ALTER COLUMN vesting_total_duration TYPE bigint, "
+             "ALTER COLUMN unlock_period TYPE bigint, "
+             "ALTER COLUMN cliff_duration TYPE bigint;\n";
+    query += "ALTER TABLE IF EXISTS telemint_nft_items "
+             "ALTER COLUMN bid_ts TYPE bigint, "
+             "ALTER COLUMN end_time TYPE bigint;\n";
+    query += set_version_query({1, 2, 11});
+
+    if (dry_run) {
+      std::cout << query << std::endl;
+      return;
+    }
+
+    LOG(DEBUG) << query;
+    txn.exec(query).no_rows();
+    txn.commit();
+  } catch (const std::exception &e) {
+    LOG(ERROR) << "Error while migrating database: " << e.what();
+    std::exit(1);
+  }
+
+  LOG(INFO) << "Migration to version 1.2.11 completed successfully.";
+}
+
 void create_indexes(std::string connection_string, bool dry_run) {
   try {
     pqxx::connection c(connection_string);
@@ -1559,9 +1593,13 @@ int main(int argc, char *argv[]) {
       run_1_2_9_migrations(pg_connection_string, dry_run);
       current_version = Version{1, 2, 9};
     }
-    if (rerun_last_migration || migration_needed(current_version, Version{1, 2, 10})) {
+    if (migration_needed(current_version, Version{1, 2, 10})) {
       run_1_2_10_migrations(pg_connection_string, dry_run);
       current_version = Version{1, 2, 10};
+    }
+    if (rerun_last_migration || migration_needed(current_version, Version{1, 2, 11})) {
+      run_1_2_11_migrations(pg_connection_string, dry_run);
+      current_version = Version{1, 2, 11};
     }
 
 

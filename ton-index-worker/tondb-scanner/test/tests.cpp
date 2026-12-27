@@ -19,6 +19,10 @@
 #include "convert-utils.h"
 #include "InterfaceDetectors.hpp"
 #include "IndexData.h"
+#include "smc-interfaces/Multisig.h"
+#include "smc-interfaces/Tokens.h"
+#include "smc-interfaces/Telemint.h"
+#include "crypto/block/mc-config.h"
 
 
 TEST(TonDbScanner, parses_legacy_and_gv19_shard_blocks) {
@@ -213,6 +217,165 @@ TEST(TonDbScanner, JettonWalletDetector_parse_burn) {
 // }
 
 
+
+TEST(TonDbScanner, multisig_order_validates_integer_bounds) {
+  vm::init_op_cp0();
+  auto empty = vm::CellBuilder().finalize();
+  auto make_config = [&]() {
+    vm::Dictionary config_dict{32};
+    CHECK(config_dict.set_ref(td::BitArray<32>::zero(), empty));
+    auto mc_aux = vm::CellBuilder().store_zeroes(16 + 65 + 66 + 1 + 1).finalize();
+    auto mc_extra = vm::CellBuilder().store_long(0xcc26, 16).store_long(0, 1)
+        .store_zeroes(256).store_ref(config_dict.get_root_cell()).store_ref(mc_aux)
+        .store_long(0, 5).finalize();
+    auto state_aux = vm::CellBuilder().store_zeroes(128 + 5 + 5 + 1 + 1).finalize();
+    auto root = vm::CellBuilder().store_long(0x9023afe2, 32).store_long(-3, 32)
+        .store_long(0, 8).store_long(-1, 32).store_zeroes(64 + 64)
+        .store_long(1700000000, 32).store_zeroes(64 + 32)
+        .store_ref(empty).store_long(0, 1).store_ref(empty).store_ref(state_aux)
+        .store_long(1, 1).store_ref(mc_extra).finalize();
+    ton::BlockIdExt id{ton::masterchainId, ton::shardIdAll, 0, td::Bits256::zero(), td::Bits256::zero()};
+    return std::shared_ptr<block::ConfigInfo>(block::ConfigInfo::extract_config(root, id, 0).move_as_ok());
+  };
+  auto make_addr_cell = [](std::optional<block::StdAddress> addr = {}) {
+    if (!addr) {
+      return vm::CellBuilder().store_long(0, 2).finalize();
+    }
+    return vm::CellBuilder().store_long(4, 3).store_long(addr->workchain, 8)
+        .store_bits(addr->addr.bits(), 256).finalize();
+  };
+  auto make_dispatcher = [](const std::vector<std::pair<unsigned, td::Ref<vm::Cell>>>& bodies) {
+    vm::Dictionary methods{19};
+    for (const auto& [method, body] : bodies) {
+      CHECK(methods.set(td::BitArray<19>(method), vm::load_cell_slice_ref(body)));
+    }
+    return vm::CellBuilder().store_long(0xff00, 16).store_long(0xf4a413, 24)
+        .store_ref(methods.get_root_cell()).store_long(0xf4bc, 16).store_long(0xf20b, 16).finalize();
+  };
+  auto make_shard = [&](const block::StdAddress& addr, const td::Ref<vm::Cell>& code) {
+    vm::CellBuilder account;
+    account.store_long(1, 1).store_long(4, 3).store_long(addr.workchain, 8).store_bits(addr.addr.bits(), 256);
+    account.store_zeroes(3 + 3 + 3 + 32 + 1);
+    account.store_zeroes(64 + 5).store_long(1, 1).store_long(0, 2);
+    CHECK(account.store_maybe_ref(code));
+    CHECK(account.store_maybe_ref(empty));
+    auto shard_account = vm::CellBuilder().store_ref(account.store_long(0, 1).finalize())
+        .store_zeroes(256 + 64).finalize();
+    vm::AugmentedDictionary accounts{256, block::tlb::aug_ShardAccounts};
+    CHECK(accounts.set(addr.addr, vm::load_cell_slice_ref(shard_account)));
+    auto aux = vm::CellBuilder().store_zeroes(128 + 5 + 5 + 1 + 1).finalize();
+    return vm::CellBuilder().store_long(0x9023afe2, 32).store_long(-3, 32)
+        .store_long(0, 8).store_long(addr.workchain, 32).store_zeroes(64 + 64)
+        .store_long(1700000000, 32).store_zeroes(64 + 32)
+        .store_ref(empty).store_long(0, 1).store_ref(accounts.get_wrapped_dict_root())
+        .store_ref(aux).store_long(0, 1).finalize();
+  };
+  auto emit_op = [](vm::CellBuilder& b, uint16_t op) {
+    if (op <= 0xff) b.store_long(op, 8); else b.store_long(op, 16);
+  };
+
+  auto config = make_config();
+  auto address = block::StdAddress(0, td::Bits256::zero());
+  vm::Dictionary signers{8};
+  CHECK(signers.set(td::BitArray<8>::zero(), vm::load_cell_slice_ref(make_addr_cell(address))));
+  auto signers_cell = signers.get_root_cell();
+  auto self_order_addr = vm::CellBuilder().store_long(0x30, 8).store_long(0x89, 8)
+      .store_ref(make_addr_cell(address)).finalize();
+
+  auto run_order = [&](uint16_t seqno_op, uint16_t threshold_op, uint16_t mask_op,
+                       uint16_t approvals_op, uint16_t exp_op) -> td::Result<MultisigOrder::Result> {
+    vm::CellBuilder body;
+    body.store_long(0x89, 8).store_ref(make_addr_cell(address));
+    emit_op(body, seqno_op);
+    emit_op(body, threshold_op);
+    body.store_long(0x70, 8);
+    body.store_long(0x88, 8).store_ref(signers_cell);
+    emit_op(body, mask_op);
+    emit_op(body, approvals_op);
+    emit_op(body, exp_op);
+    body.store_long(0x88, 8).store_ref(empty);
+    auto code = make_dispatcher({{123832, body.finalize()}, {111399, self_order_addr}});
+    td::Result<MultisigOrder::Result> out;
+    td::actor::Scheduler sched({1});
+    sched.run_in_context([&] {
+      td::actor::create_actor<MultisigOrder>("order", address, code, empty,
+          AllShardStates{make_shard(address, code)}, config,
+          td::PromiseCreator::lambda([&](td::Result<MultisigOrder::Result> r) {
+            out = std::move(r);
+            td::actor::SchedulerContext::get().stop();
+          })).release();
+    });
+    sched.run();
+    return out;
+  };
+
+  auto max_ok = run_order(0x70, 0x71, 0x70, 0x70, 0x843e).move_as_ok();
+  ASSERT_EQ(max_ok.expiration_date->to_dec_string(), "9223372036854775807");
+  ASSERT_TRUE(run_order(0x70, 0x71, 0x70, 0x70, 0x833e).is_error());
+  ASSERT_TRUE(run_order(0x70, 0x71, 0x70, 0x70, 0x7f).is_error());
+  ASSERT_TRUE(run_order(0x70, 0x71, 0x70, 0x70, 0x83ff).is_error());
+  ASSERT_TRUE(run_order(0x7f, 0x71, 0x70, 0x70, 0x71).is_error());
+  ASSERT_TRUE(run_order(0x70, 0x831f, 0x70, 0x70, 0x71).is_error());
+
+  // MultisigContract preserves next_order_seqno = -1 and rejects NaN.
+  auto run_multisig = [&](uint16_t seqno_op) -> td::Result<MultisigContract::Result> {
+    vm::CellBuilder body;
+    emit_op(body, seqno_op);
+    body.store_long(0x71, 8).store_long(0x6d6d, 16);
+    auto code = make_dispatcher({{107307, body.finalize()}});
+    td::Result<MultisigContract::Result> out;
+    td::actor::Scheduler sched({1});
+    sched.run_in_context([&] {
+      td::actor::create_actor<MultisigContract>("msig", address, code, empty, AllShardStates{}, config,
+          td::PromiseCreator::lambda([&](td::Result<MultisigContract::Result> r) {
+            out = std::move(r);
+            td::actor::SchedulerContext::get().stop();
+          })).release();
+    });
+    sched.run();
+    return out;
+  };
+  ASSERT_EQ(run_multisig(0x7f).move_as_ok().next_order_seqno->to_dec_string(), "-1");
+  ASSERT_TRUE(run_multisig(0x83ff).is_error());
+
+  // NftCollection preserves TEP-62 -1 sentinel and rejects NaN.
+  auto run_collection = [&](uint16_t idx_op) -> td::Result<NftCollectionDetectorR::Result> {
+    vm::CellBuilder body;
+    emit_op(body, idx_op);
+    body.store_long(0x88, 8).store_ref(vm::CellBuilder().store_long(0x01, 8).finalize());
+    body.store_long(0x89, 8).store_ref(make_addr_cell());
+    auto code = make_dispatcher({{102491, body.finalize()}});
+    td::Result<NftCollectionDetectorR::Result> out;
+    td::actor::Scheduler sched({1});
+    sched.run_in_context([&] {
+      td::actor::create_actor<NftCollectionDetectorR>("col", address, code, empty, AllShardStates{}, config,
+          td::PromiseCreator::lambda([&](td::Result<NftCollectionDetectorR::Result> r) {
+            out = std::move(r);
+            td::actor::SchedulerContext::get().stop();
+          })).release();
+    });
+    sched.run();
+    return out;
+  };
+  ASSERT_EQ(run_collection(0x7f).move_as_ok().next_item_index->to_dec_string(), "-1");
+  ASSERT_TRUE(run_collection(0x83ff).is_error());
+
+  // Telemint rejects invalid UTF-8 token_name.
+  auto bad_utf8 = vm::CellBuilder().store_long(0x89, 8)
+      .store_ref(vm::CellBuilder().store_long(0xff, 8).finalize()).finalize();
+  auto tm_code = make_dispatcher({{69506, bad_utf8}});
+  td::Result<TelemintContract::Result> tm_out;
+  td::actor::Scheduler sched({1});
+  sched.run_in_context([&] {
+    td::actor::create_actor<TelemintContract>("tm", address, tm_code, empty, AllShardStates{}, config,
+        td::PromiseCreator::lambda([&](td::Result<TelemintContract::Result> r) {
+          tm_out = std::move(r);
+          td::actor::SchedulerContext::get().stop();
+        })).release();
+  });
+  sched.run();
+  ASSERT_TRUE(tm_out.is_error());
+}
 
 int main(int argc, char **argv) {
   td::set_default_failure_signal_handler().ensure();

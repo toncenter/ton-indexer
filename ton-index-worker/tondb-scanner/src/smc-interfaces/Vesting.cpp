@@ -46,6 +46,11 @@ void VestingContract::start_up()
   data.unlock_period = stack[2].as_int()->to_long();
   data.cliff_duration = stack[3].as_int()->to_long();
   data.vesting_total_amount = stack[4].as_int();
+  if (!data.vesting_total_amount->is_valid() || data.vesting_total_amount->sgn() < 0) {
+    promise_.set_error(td::Status::Error("Invalid vesting_total_amount"));
+    stop();
+    return;
+  }
 
   auto vesting_sender_address = convert::to_std_address(stack[5].as_slice());
   if (vesting_sender_address.is_error()) {
