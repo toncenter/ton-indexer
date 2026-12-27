@@ -63,10 +63,18 @@ void MultisigContract::start_up() {
     return;
   }
 
+  auto next_order_seqno = stack[0].as_int();
+  auto threshold = stack[1].as_int();
+  if (!next_order_seqno->is_valid() || !threshold->unsigned_fits_bits(32)) {
+    promise_.set_error(td::Status::Error("Invalid multisig integer field"));
+    stop();
+    return;
+  }
+
   Result data;
   data.address = address_;
-  data.next_order_seqno = stack[0].as_int();
-  data.threshold = stack[1].as_int()->to_long();
+  data.next_order_seqno = std::move(next_order_seqno);
+  data.threshold = static_cast<uint32_t>(threshold->to_long());
 
   if (stack[2].is_cell()) {
     auto signers = parse_address_dict(stack[2].as_cell());
@@ -121,12 +129,28 @@ td::Result<MultisigOrder::Result> MultisigOrder::detect(
     return multisig_addr.move_as_error_prefix("multisig address parsing failed: ");
   }
   data.multisig_address = multisig_addr.move_as_ok();
-  data.order_seqno = stack[1].as_int();
-  data.threshold = stack[2].as_int()->to_long();
-  data.sent_for_execution = stack[3].as_int()->to_long();
-  data.approvals_mask = stack[5].as_int();
-  data.approvals_num = stack[6].as_int()->to_long();
-  data.expiration_date = stack[7].as_int();
+  auto order_seqno = stack[1].as_int();
+  auto threshold = stack[2].as_int();
+  auto sent_for_execution = stack[3].as_int();
+  auto approvals_mask = stack[5].as_int();
+  auto approvals_num = stack[6].as_int();
+  auto expiration_date = stack[7].as_int();
+  // expiration_date is stored in Postgres bigint and Go uint64; reject negative, NaN, or >= 2^63.
+  if (!order_seqno->is_valid() || order_seqno->sgn() < 0 ||
+      !threshold->unsigned_fits_bits(32) ||
+      !sent_for_execution->is_valid() ||
+      !approvals_mask->is_valid() || approvals_mask->sgn() < 0 ||
+      !approvals_num->unsigned_fits_bits(32) ||
+      !expiration_date->unsigned_fits_bits(63)) {
+    return td::Status::Error("Invalid multisig order integer field");
+  }
+
+  data.order_seqno = std::move(order_seqno);
+  data.threshold = static_cast<uint32_t>(threshold->to_long());
+  data.sent_for_execution = sent_for_execution->sgn() != 0;
+  data.approvals_mask = std::move(approvals_mask);
+  data.approvals_num = static_cast<uint32_t>(approvals_num->to_long());
+  data.expiration_date = std::move(expiration_date);
   data.order = stack[8].as_cell();
 
   TRY_RESULT_ASSIGN(data.signers, parse_address_dict(stack[4].as_cell()));

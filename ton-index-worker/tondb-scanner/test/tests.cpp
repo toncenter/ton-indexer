@@ -16,6 +16,8 @@
 #include "ActionDetector.h"
 #include "IndexData.h"
 #include "smc-interfaces/execute-smc.h"
+#include "smc-interfaces/Multisig.h"
+#include "smc-interfaces/Telemint.h"
 #include "smc-fixture.h"
 #include "parse_contract_methods.h"
 
@@ -162,6 +164,199 @@ TEST(TonDbScanner, fixed_price_sale_without_marketplace_and_royalty_addresses) {
                                                     empty, config).move_as_ok();
     ASSERT_TRUE(!sale_v4.marketplace_address && !sale_v4.marketplace_fee_address && !sale_v4.royalty_address);
     ASSERT_TRUE(sale_v4.nft_owner_address == address);
+}
+
+TEST(TonDbScanner, multisig_order_validates_integer_bounds) {
+    vm::init_op_cp0();
+    auto config = test_smc_config(1700000000);
+    auto address = block::StdAddress(0, td::Bits256::zero());
+    auto empty = vm::CellBuilder().finalize();
+    vm::Dictionary signers{8};
+    CHECK(signers.set(td::BitArray<8>::zero(), vm::load_cell_slice_ref(test_address_cell(address))));
+    auto signers_cell = signers.get_root_cell();
+
+    // get_order_address(seqno) -> DROP; PUSHREFSLICE self (self-referential order).
+    auto self_order_addr = vm::CellBuilder().store_long(0x30, 8).store_long(0x89, 8)
+        .store_ref(test_address_cell(address)).finalize();
+
+    auto make_order_code = [&](uint16_t seqno_op, uint16_t threshold_op, uint16_t mask_op,
+                               uint16_t approvals_op, uint16_t exp_op) {
+        auto emit_op = [](vm::CellBuilder& b, uint16_t op) {
+            if (op <= 0xff) {
+                b.store_long(op, 8);
+            } else {
+                b.store_long(op, 16);
+            }
+        };
+        vm::CellBuilder body;
+        body.store_long(0x89, 8).store_ref(test_address_cell(address));  // multisig_address
+        emit_op(body, seqno_op);                                         // order_seqno
+        emit_op(body, threshold_op);                                     // threshold
+        body.store_long(0x70, 8);                                        // sent_for_execution = 0
+        body.store_long(0x88, 8).store_ref(signers_cell);                // signers
+        emit_op(body, mask_op);                                          // approvals_mask
+        emit_op(body, approvals_op);                                     // approvals_num
+        emit_op(body, exp_op);                                           // expiration_date
+        body.store_long(0x88, 8).store_ref(empty);                       // order
+        return test_methods_dispatcher({{123832, body.finalize()}, {111399, self_order_addr}});
+    };
+
+    auto run_order = [&](const td::Ref<vm::Cell>& code) {
+        return MultisigOrder::detect(address, code, empty, {test_shard_with_account(address, code)}, config);
+    };
+
+    // Boundary 2^63 - 1 fits Postgres bigint and Go uint64.
+    auto max_ok = run_order(make_order_code(0x70, 0x71, 0x70, 0x70, 0x843e)).move_as_ok();
+    ASSERT_EQ(max_ok.expiration_date->to_dec_string(), "9223372036854775807");
+
+    // 2^63, -1, and NaN must be rejected.
+    ASSERT_TRUE(run_order(make_order_code(0x70, 0x71, 0x70, 0x70, 0x833e)).is_error());
+    ASSERT_TRUE(run_order(make_order_code(0x70, 0x71, 0x70, 0x70, 0x7f)).is_error());
+    ASSERT_TRUE(run_order(make_order_code(0x70, 0x71, 0x70, 0x70, 0x83ff)).is_error());
+
+    // Out-of-range or NaN in other integer fields must also be rejected.
+    ASSERT_TRUE(run_order(make_order_code(0x7f, 0x71, 0x70, 0x70, 0x71)).is_error());
+    ASSERT_TRUE(run_order(make_order_code(0x83ff, 0x71, 0x70, 0x70, 0x71)).is_error());
+    ASSERT_TRUE(run_order(make_order_code(0x70, 0x831f, 0x70, 0x70, 0x71)).is_error());
+    ASSERT_TRUE(run_order(make_order_code(0x70, 0x71, 0x7f, 0x70, 0x71)).is_error());
+    ASSERT_TRUE(run_order(make_order_code(0x70, 0x71, 0x70, 0x831f, 0x71)).is_error());
+}
+
+TEST(TonDbScanner, detectors_reject_nan_and_preserve_sentinels) {
+    vm::init_op_cp0();
+    auto config = test_smc_config(1700000000);
+    auto address = block::StdAddress(0, td::Bits256::zero());
+    auto empty = vm::CellBuilder().finalize();
+
+    auto run_multisig = [&](uint16_t seqno_op, uint16_t threshold_op) -> td::Result<MultisigContract::Result> {
+        vm::CellBuilder body;
+        if (seqno_op <= 0xff) body.store_long(seqno_op, 8); else body.store_long(seqno_op, 16);
+        if (threshold_op <= 0xff) body.store_long(threshold_op, 8); else body.store_long(threshold_op, 16);
+        body.store_long(0x6d6d, 16);  // signers = null, proposers = null
+        auto code = test_method_dispatcher(107307, body.finalize());
+        td::Result<MultisigContract::Result> out;
+        td::actor::Scheduler sched({td::actor::Scheduler::NodeInfo{1, 1}});
+        sched.run_in_context([&] {
+            td::actor::create_actor<MultisigContract>("msig", address, code, empty, AllShardStates{}, config,
+                td::PromiseCreator::lambda([&](td::Result<MultisigContract::Result> r) {
+                    out = std::move(r);
+                    td::actor::SchedulerContext::get().stop();
+                })).release();
+        });
+        sched.run();
+        return out;
+    };
+
+    // Multisig v2 uses next_order_seqno = -1 when allow_arbitrary_order_seqno is set.
+    auto msig_arb = run_multisig(0x7f, 0x71).move_as_ok();
+    ASSERT_EQ(msig_arb.next_order_seqno->to_dec_string(), "-1");
+    ASSERT_TRUE(run_multisig(0x83ff, 0x71).is_error());
+    ASSERT_TRUE(run_multisig(0x70, 0x831f).is_error());
+
+    auto run_collection = [&](uint16_t next_idx_op) -> td::Result<NftCollectionDetectorR::Result> {
+        vm::CellBuilder body;
+        if (next_idx_op <= 0xff) body.store_long(next_idx_op, 8); else body.store_long(next_idx_op, 16);
+        body.store_long(0x88, 8).store_ref(vm::CellBuilder().store_long(0x01, 8).finalize());
+        body.store_long(0x89, 8).store_ref(test_address_cell());
+        auto code = test_method_dispatcher(102491, body.finalize());
+        td::Result<NftCollectionDetectorR::Result> out;
+        td::actor::Scheduler sched({td::actor::Scheduler::NodeInfo{1, 1}});
+        sched.run_in_context([&] {
+            td::actor::create_actor<NftCollectionDetectorR>("col", address, code, empty, AllShardStates{}, config,
+                td::PromiseCreator::lambda([&](td::Result<NftCollectionDetectorR::Result> r) {
+                    out = std::move(r);
+                    td::actor::SchedulerContext::get().stop();
+                })).release();
+        });
+        sched.run();
+        return out;
+    };
+
+    // TEP-62 uses next_item_index = -1 for non-sequential collections (e.g. TON DNS).
+    auto col_nonseq = run_collection(0x7f).move_as_ok();
+    ASSERT_EQ(col_nonseq.next_item_index->to_dec_string(), "-1");
+    ASSERT_TRUE(run_collection(0x83ff).is_error());
+
+    auto run_jetton_master = [&](uint16_t supply_op) -> td::Result<JettonMasterDetectorR::Result> {
+        vm::CellBuilder body;
+        if (supply_op <= 0xff) body.store_long(supply_op, 8); else body.store_long(supply_op, 16);
+        body.store_long(0x71, 8);                                                              // mintable
+        body.store_long(0x89, 8).store_ref(test_address_cell());                               // admin
+        body.store_long(0x88, 8).store_ref(vm::CellBuilder().store_long(0x01, 8).finalize());  // content
+        body.store_long(0x88, 8).store_ref(empty);                                             // wallet_code
+        auto code = test_method_dispatcher(106029, body.finalize());
+        td::Result<JettonMasterDetectorR::Result> out;
+        td::actor::Scheduler sched({td::actor::Scheduler::NodeInfo{1, 1}});
+        sched.run_in_context([&] {
+            td::actor::create_actor<JettonMasterDetectorR>("jm", address, code, empty, AllShardStates{}, config,
+                td::PromiseCreator::lambda([&](td::Result<JettonMasterDetectorR::Result> r) {
+                    out = std::move(r);
+                    td::actor::SchedulerContext::get().stop();
+                })).release();
+        });
+        sched.run();
+        return out;
+    };
+    ASSERT_TRUE(run_jetton_master(0x83ff).is_error());
+    ASSERT_TRUE(run_jetton_master(0x7f).is_error());
+
+    // GetGems fixprice sale rejects NaN price.
+    vm::CellBuilder nan_sale;
+    nan_sale.store_long(0x82, 8).store_long(2, 5).store_long(0x46495850, 35).store_long(0x7071, 16);
+    nan_sale.store_long(0x8b02, 16);
+    nan_sale.store_long(0x89, 8).store_ref(test_address_cell(address));
+    nan_sale.store_long(0x89, 8).store_ref(test_address_cell(address));
+    nan_sale.store_long(0x83ff, 16).store_long(0x8b0271, 24).store_long(0x8b0272, 24);
+    ASSERT_TRUE(GetGemsNftFixPriceSale::detect(address, test_method_dispatcher(72748, nan_sale.finalize()),
+                                               empty, config).is_error());
+
+    // DNS auction_end_time / last_fill_up_time must reject 2^63 (to_long() wraps to INT64_MIN).
+    auto dns_root = NftItemDetectorR::get_dot_ton_dns_root_addr();
+    auto dns_root_code = test_method_dispatcher(92067,
+        vm::CellBuilder().store_long(0x30, 8).store_long(0x89, 8).store_ref(test_address_cell(address)).finalize());
+    auto run_dns = [&](uint16_t time_op) -> NftItemDetectorR::Result {
+        vm::CellBuilder nft_body;
+        nft_body.store_long(0x7f70, 16)
+            .store_long(0x89, 8).store_ref(test_address_cell(dns_root))
+            .store_long(0x89, 8).store_ref(test_address_cell(address))
+            .store_long(0x88, 8).store_ref(empty);
+        auto domain_body = vm::CellBuilder().store_long(0x89, 8)
+            .store_ref(vm::CellBuilder().store_bytes("test").finalize()).finalize();
+        auto dnsresolve_body = vm::CellBuilder().store_long(0x3030, 16).store_long(0x786d, 16).finalize();
+        vm::CellBuilder auction_body;
+        auction_body.store_long(0x89, 8).store_ref(test_address_cell(address))
+            .store_long(0x71, 8).store_long(time_op, 16);
+        auto fillup_body = vm::CellBuilder().store_long(time_op, 16).finalize();
+        auto item_code = test_methods_dispatcher({
+            {102351, nft_body.finalize()},
+            {119378, domain_body},
+            {123660, dnsresolve_body},
+            {80697, auction_body.finalize()},
+            {91481, fillup_body},
+        });
+        td::Result<NftItemDetectorR::Result> out;
+        td::actor::Scheduler sched({td::actor::Scheduler::NodeInfo{1, 1}});
+        sched.run_in_context([&] {
+            td::actor::create_actor<NftItemDetectorR>("dns", address, item_code, empty,
+                AllShardStates{test_shard_with_account(dns_root, dns_root_code)}, config,
+                td::PromiseCreator::lambda([&](td::Result<NftItemDetectorR::Result> r) {
+                    out = std::move(r);
+                    td::actor::SchedulerContext::get().stop();
+                })).release();
+        });
+        sched.run();
+        return out.move_as_ok();
+    };
+    auto dns_overflow = run_dns(0x833e);  // 2^63
+    ASSERT_TRUE(dns_overflow.dns_entry.has_value());
+    ASSERT_TRUE(!dns_overflow.dns_entry->auction_end_time.has_value());
+    ASSERT_TRUE(!dns_overflow.dns_entry->last_fill_up_time.has_value());
+    auto dns_valid = run_dns(0x8427);  // 2^40 - 1
+    ASSERT_TRUE(dns_valid.dns_entry.has_value());
+    ASSERT_TRUE(dns_valid.dns_entry->auction_end_time.has_value());
+    ASSERT_EQ(*dns_valid.dns_entry->auction_end_time, (uint64_t{1} << 40) - 1);
+    ASSERT_TRUE(dns_valid.dns_entry->last_fill_up_time.has_value());
+    ASSERT_EQ(*dns_valid.dns_entry->last_fill_up_time, (uint64_t{1} << 40) - 1);
 }
 
 TEST(convert, to_raw_address) {

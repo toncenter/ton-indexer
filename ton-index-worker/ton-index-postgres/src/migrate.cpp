@@ -970,10 +970,10 @@ create table if not exists vesting_contracts
 (
     id                     bigserial not null,
     address                tonaddr   not null primary key,
-    vesting_start_time     integer,
-    vesting_total_duration integer,
-    unlock_period          integer,
-    cliff_duration         integer,
+    vesting_start_time     bigint,
+    vesting_total_duration bigint,
+    unlock_period          bigint,
+    cliff_duration         bigint,
     vesting_total_amount   numeric,
     vesting_sender_address tonaddr,
     owner_address          tonaddr,
@@ -997,9 +997,9 @@ create table if not exists telemint_nft_items
     token_name          varchar,
     bidder_address      tonaddr,
     bid                 numeric,
-    bid_ts              integer,
+    bid_ts              bigint,
     min_bid             numeric,
-    end_time            integer,
+    end_time            bigint,
     beneficiary_address tonaddr,
     initial_min_bid     numeric,
     max_bid             numeric,
@@ -1778,6 +1778,34 @@ create index if not exists pq_key_publications_wallet_lt_idx on pq_key_publicati
   LOG(INFO) << "Migration to version 1.3.5 completed successfully.";
 }
 
+void run_1_3_6_migrations(const std::string& connection_string, bool dry_run) {
+  // Widen unsigned 32-bit contract timestamps/durations so values >= 2^31 do not overflow Postgres integer.
+  const auto query = std::string(R"SQL(
+alter table if exists vesting_contracts
+    alter column vesting_start_time type bigint,
+    alter column vesting_total_duration type bigint,
+    alter column unlock_period type bigint,
+    alter column cliff_duration type bigint;
+alter table if exists telemint_nft_items
+    alter column bid_ts type bigint,
+    alter column end_time type bigint;
+)SQL") + set_version_query({1, 3, 6});
+  if (dry_run) {
+    std::cout << query << std::endl;
+    return;
+  }
+  try {
+    pqxx::connection c(connection_string);
+    pqxx::work txn(c);
+    txn.exec(query).no_rows();
+    txn.commit();
+  } catch (const std::exception& e) {
+    LOG(ERROR) << "Error while migrating database: " << e.what();
+    std::exit(1);
+  }
+  LOG(INFO) << "Migration to version 1.3.6 completed successfully.";
+}
+
 void create_indexes(std::string connection_string, bool dry_run) {
   try {
     pqxx::connection c(connection_string);
@@ -2018,9 +2046,13 @@ int main(int argc, char *argv[]) {
       run_1_3_4_migrations(pg_connection_string, dry_run);
       current_version = Version{1, 3, 4};
     }
-    if (rerun_last_migration || migration_needed(current_version, Version{1, 3, 5})) {
+    if (migration_needed(current_version, Version{1, 3, 5})) {
       run_1_3_5_migrations(pg_connection_string, dry_run);
       current_version = Version{1, 3, 5};
+    }
+    if (rerun_last_migration || migration_needed(current_version, Version{1, 3, 6})) {
+      run_1_3_6_migrations(pg_connection_string, dry_run);
+      current_version = Version{1, 3, 6};
     }
 
     // finally, we bump a version to the latest
