@@ -15,7 +15,7 @@ matcher dedust_v2_withdraw {
     op DedustV2Withdraw @withdraw as DedustV2Withdraw
       -> op DedustV2WithdrawLiquidity
         -> op DedustV2ExitLiquidity
-          -> { maybe op DedustV2WithdrawalEvent @event as DedustV2WithdrawalEvent
+          -> { maybe log op DedustV2WithdrawalEvent @event as DedustV2WithdrawalEvent
              ; maybe or {
                          op PayoutMessage @ton_1 as PayoutMessage
                          btype jetton_transfer @jt_1

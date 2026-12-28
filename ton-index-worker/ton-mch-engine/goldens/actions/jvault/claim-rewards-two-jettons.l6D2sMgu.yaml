@@ -1,0 +1,252 @@
+# jvault / Claim rewards in two jettons
+# trace: l6D2sMguILGz_4RNtmxMJ2GmxVoeJIEdvB8FoOyYKLk=
+actions:
+  - type: call_contract
+    anchor: call_contract#44bc1fe3@107221491000004
+    id: XHaK5uwTMRIExKOrVMY+qpsNuJK783uooVabu7IBohE=
+    success: true
+    source: 0:92FD7BE2D1A3B2C81F35F332A94BE564879F5F68224EBA01D2D678D825724C02
+    source_secondary: null
+    destination: 0:6311156835D3A5CB6873DC57947006B041175203CBC5CEBA620BE57633B1134D
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 468807228
+    opcode: 0x44bc1fe3
+    tx_hashes:
+      - TQTK2rcZOZ3TfGjM/Qzzw7T7QOL4JtW/HlJrF6zY0uk=
+      - JuIAf6rSpz/1xufQqKUrF26CAjL8SiJ3/0GOUdCybYs=
+    accounts:
+      - 0:6311156835D3A5CB6873DC57947006B041175203CBC5CEBA620BE57633B1134D
+      - 0:92FD7BE2D1A3B2C81F35F332A94BE564879F5F68224EBA01D2D678D825724C02
+    start_lt: 107221491000004
+    end_lt: 107221491000005
+    start_utime: 1790906059
+    end_utime: 1790906059
+    mc_seqno_end: 96361753
+    parent_action_id: pCSJMDgWyN6HmCZPHKRqb8t7VklehANhhqIvcTL2PIA=
+    ancestor_type:
+      - jvault_claim
+  - type: call_contract
+    anchor: call_contract#78d9f109@107221491000002
+    id: 1zaMwFLxvLzOfOHUQlo+PlGm44BGCnmCOO44i35QL7o=
+    success: true
+    source: 0:8CC2EDC314CAFD0907F558775F6E5DCD2889B2CFF4239E30CDD52CFC7FB55CFF
+    source_secondary: null
+    destination: 0:92FD7BE2D1A3B2C81F35F332A94BE564879F5F68224EBA01D2D678D825724C02
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 470000000
+    opcode: 0x78d9f109
+    tx_hashes:
+      - l6D2sMguILGz/4RNtmxMJ2GmxVoeJIEdvB8FoOyYKLk=
+      - TQTK2rcZOZ3TfGjM/Qzzw7T7QOL4JtW/HlJrF6zY0uk=
+    accounts:
+      - 0:8CC2EDC314CAFD0907F558775F6E5DCD2889B2CFF4239E30CDD52CFC7FB55CFF
+      - 0:92FD7BE2D1A3B2C81F35F332A94BE564879F5F68224EBA01D2D678D825724C02
+    start_lt: 107221491000002
+    end_lt: 107221491000003
+    start_utime: 1790906059
+    end_utime: 1790906059
+    mc_seqno_end: 96361753
+    parent_action_id: pCSJMDgWyN6HmCZPHKRqb8t7VklehANhhqIvcTL2PIA=
+    ancestor_type:
+      - jvault_claim
+  - type: call_contract
+    anchor: call_contract#ae9307ce@107221491000008
+    id: cV/X0phQaw7fWL/IhkKJFAzgmc6AANW/Iiv/m9PuuB8=
+    success: true
+    source: 0:6311156835D3A5CB6873DC57947006B041175203CBC5CEBA620BE57633B1134D
+    source_secondary: null
+    destination: 0:92FD7BE2D1A3B2C81F35F332A94BE564879F5F68224EBA01D2D678D825724C02
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 341351624
+    opcode: 0xae9307ce
+    tx_hashes:
+      - JuIAf6rSpz/1xufQqKUrF26CAjL8SiJ3/0GOUdCybYs=
+      - Z8Np9AETBjwRBUZn1O0BHxH9PMq1zCwnIzyiQNFF2pg=
+    accounts:
+      - 0:6311156835D3A5CB6873DC57947006B041175203CBC5CEBA620BE57633B1134D
+      - 0:92FD7BE2D1A3B2C81F35F332A94BE564879F5F68224EBA01D2D678D825724C02
+    start_lt: 107221491000008
+    end_lt: 107221491000009
+    start_utime: 1790906059
+    end_utime: 1790906059
+    mc_seqno_end: 96361753
+    parent_action_id: pCSJMDgWyN6HmCZPHKRqb8t7VklehANhhqIvcTL2PIA=
+    ancestor_type:
+      - jvault_claim
+  - type: call_contract
+    anchor: call_contract#d53276db@107221491000010
+    id: XF4/2AeG9+Fr+6a+MSFMU5ap9qtxptZ87qUqpaXY7qQ=
+    success: true
+    source: 0:92FD7BE2D1A3B2C81F35F332A94BE564879F5F68224EBA01D2D678D825724C02
+    source_secondary: null
+    destination: 0:8CC2EDC314CAFD0907F558775F6E5DCD2889B2CFF4239E30CDD52CFC7FB55CFF
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 340764889
+    opcode: 0xd53276db
+    tx_hashes:
+      - Z8Np9AETBjwRBUZn1O0BHxH9PMq1zCwnIzyiQNFF2pg=
+      - HEhuSItnFw9Cdq4Y94oCUJhDtmLlPAjDeKzKP0gAwHU=
+    accounts:
+      - 0:8CC2EDC314CAFD0907F558775F6E5DCD2889B2CFF4239E30CDD52CFC7FB55CFF
+      - 0:92FD7BE2D1A3B2C81F35F332A94BE564879F5F68224EBA01D2D678D825724C02
+    start_lt: 107221491000010
+    end_lt: 107221491000012
+    start_utime: 1790906059
+    end_utime: 1790906059
+    mc_seqno_end: 96361753
+    parent_action_id: pCSJMDgWyN6HmCZPHKRqb8t7VklehANhhqIvcTL2PIA=
+    ancestor_type:
+      - jvault_claim
+  - type: jetton_transfer
+    matcher: jetton_transfer
+    anchor: jetton_transfer@107221491000006
+    id: uEkb9UnUeJCBV4CNKLGbc5j8NdSomq0t7SXV73iemyo=
+    success: true
+    source: 0:6311156835D3A5CB6873DC57947006B041175203CBC5CEBA620BE57633B1134D
+    source_secondary: 0:1AA560C23CE40441703254AB316304454CB838292EEC549550C3D2009047915C
+    destination: 0:8CC2EDC314CAFD0907F558775F6E5DCD2889B2CFF4239E30CDD52CFC7FB55CFF
+    destination_secondary: 0:13175735104A987690E83D4EEAE698D860452115750983A849D9ABF2E8927E21
+    asset: 0:8246AA420F4F4D0DA46249CB3CBD03C04DB01450AEDB7D448C774903EBBBE0E5
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: 73609098734874
+    value: null
+    opcode: null
+    data:
+      comment: Claim staking rewards
+      comment_encrypted: false
+      forward_amount: 1
+      forward_payload: cellhash:C1A0F6F3BDCEEA31756ABBF389B1C3B2F65461D149D32726D90FDAEAA27B7471
+      query_id: 18037358633141253136
+      response_destination: 0:8CC2EDC314CAFD0907F558775F6E5DCD2889B2CFF4239E30CDD52CFC7FB55CFF
+    tx_hashes:
+      - JuIAf6rSpz/1xufQqKUrF26CAjL8SiJ3/0GOUdCybYs=
+      - 9EmVIt+D1hdVCW/fHxGG3XyO9wpye9XTh9D5ufR/2n8=
+      - CXePqtyGixV5D2CQiAk3mNpNwkpRMpdmpYJd0MEc2Qg=
+      - khDLF8GtOC6GeSBRs/3o+1VQ2OIiSd0yMncaDrnFPdY=
+      - q4LfMzYHartROXfO7QP00DpKtjlwWj9arsoRt9z4mB0=
+    accounts:
+      - 0:13175735104A987690E83D4EEAE698D860452115750983A849D9ABF2E8927E21
+      - 0:1AA560C23CE40441703254AB316304454CB838292EEC549550C3D2009047915C
+      - 0:6311156835D3A5CB6873DC57947006B041175203CBC5CEBA620BE57633B1134D
+      - 0:8CC2EDC314CAFD0907F558775F6E5DCD2889B2CFF4239E30CDD52CFC7FB55CFF
+    start_lt: 107221491000006
+    end_lt: 107221491000013
+    start_utime: 1790906059
+    end_utime: 1790906059
+    mc_seqno_end: 96361753
+    parent_action_id: pCSJMDgWyN6HmCZPHKRqb8t7VklehANhhqIvcTL2PIA=
+    ancestor_type:
+      - jvault_claim
+  - type: jetton_transfer
+    matcher: jetton_transfer
+    anchor: jetton_transfer@107221491000007
+    id: 5Dhj6+nmz0FDMQATnreLL8rYmmkd6PqAxlMlTGsfSDw=
+    success: true
+    source: 0:6311156835D3A5CB6873DC57947006B041175203CBC5CEBA620BE57633B1134D
+    source_secondary: 0:FF87B0DABAF86CFB662E16FA4EA23A390587E42F7E6A0F33EB633D915B3B3DA8
+    destination: 0:8CC2EDC314CAFD0907F558775F6E5DCD2889B2CFF4239E30CDD52CFC7FB55CFF
+    destination_secondary: 0:A97D4184F2854B38054BB24478ED2F6EB5FB7C2946ED3845197C3096E10686D9
+    asset: 0:6ADE9B66F5209BA556AD47532D4B86C799ABF1DA688CA47DA9D74C1BF40299E2
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: 851062207039
+    value: null
+    opcode: null
+    data:
+      comment: Claim staking rewards
+      comment_encrypted: false
+      forward_amount: 1
+      forward_payload: cellhash:C1A0F6F3BDCEEA31756ABBF389B1C3B2F65461D149D32726D90FDAEAA27B7471
+      query_id: 18037358633141253136
+      response_destination: 0:8CC2EDC314CAFD0907F558775F6E5DCD2889B2CFF4239E30CDD52CFC7FB55CFF
+    tx_hashes:
+      - JuIAf6rSpz/1xufQqKUrF26CAjL8SiJ3/0GOUdCybYs=
+      - 22EiEYA607+W3uTkNctfczhRzVhas+GPitYex6a3djk=
+      - CoJk307U1vh21loCzlDuDlklXDbYXmvAfjUFCJVwyc0=
+      - Hi5zUJiGsfPp1A/FMg3As63xZ2tOIwLfX7jpObbIWF0=
+      - KOWFcM3Y26HE+gA9CYisE6RCopnIWrub/N6xcUmJtZM=
+    accounts:
+      - 0:6311156835D3A5CB6873DC57947006B041175203CBC5CEBA620BE57633B1134D
+      - 0:8CC2EDC314CAFD0907F558775F6E5DCD2889B2CFF4239E30CDD52CFC7FB55CFF
+      - 0:A97D4184F2854B38054BB24478ED2F6EB5FB7C2946ED3845197C3096E10686D9
+      - 0:FF87B0DABAF86CFB662E16FA4EA23A390587E42F7E6A0F33EB633D915B3B3DA8
+    start_lt: 107221491000007
+    end_lt: 107221491000015
+    start_utime: 1790906059
+    end_utime: 1790906059
+    mc_seqno_end: 96361753
+    parent_action_id: pCSJMDgWyN6HmCZPHKRqb8t7VklehANhhqIvcTL2PIA=
+    ancestor_type:
+      - jvault_claim
+  - type: jvault_claim
+    matcher: jvault_claim
+    anchor: jvault_claim@107221491000002
+    id: pCSJMDgWyN6HmCZPHKRqb8t7VklehANhhqIvcTL2PIA=
+    success: true
+    source: 0:8CC2EDC314CAFD0907F558775F6E5DCD2889B2CFF4239E30CDD52CFC7FB55CFF
+    source_secondary: 0:92FD7BE2D1A3B2C81F35F332A94BE564879F5F68224EBA01D2D678D825724C02
+    destination: 0:6311156835D3A5CB6873DC57947006B041175203CBC5CEBA620BE57633B1134D
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: null
+    opcode: null
+    data:
+      claimed_rewards:
+        - amount: 73609098734874
+          asset: 0:8246AA420F4F4D0DA46249CB3CBD03C04DB01450AEDB7D448C774903EBBBE0E5
+        - amount: 851062207039
+          asset: 0:6ADE9B66F5209BA556AD47532D4B86C799ABF1DA688CA47DA9D74C1BF40299E2
+    tx_hashes:
+      - l6D2sMguILGz/4RNtmxMJ2GmxVoeJIEdvB8FoOyYKLk=
+      - 22EiEYA607+W3uTkNctfczhRzVhas+GPitYex6a3djk=
+      - 9EmVIt+D1hdVCW/fHxGG3XyO9wpye9XTh9D5ufR/2n8=
+      - CXePqtyGixV5D2CQiAk3mNpNwkpRMpdmpYJd0MEc2Qg=
+      - CoJk307U1vh21loCzlDuDlklXDbYXmvAfjUFCJVwyc0=
+      - HEhuSItnFw9Cdq4Y94oCUJhDtmLlPAjDeKzKP0gAwHU=
+      - Hi5zUJiGsfPp1A/FMg3As63xZ2tOIwLfX7jpObbIWF0=
+      - JuIAf6rSpz/1xufQqKUrF26CAjL8SiJ3/0GOUdCybYs=
+      - KOWFcM3Y26HE+gA9CYisE6RCopnIWrub/N6xcUmJtZM=
+      - TQTK2rcZOZ3TfGjM/Qzzw7T7QOL4JtW/HlJrF6zY0uk=
+      - Z8Np9AETBjwRBUZn1O0BHxH9PMq1zCwnIzyiQNFF2pg=
+      - khDLF8GtOC6GeSBRs/3o+1VQ2OIiSd0yMncaDrnFPdY=
+      - q4LfMzYHartROXfO7QP00DpKtjlwWj9arsoRt9z4mB0=
+    accounts:
+      - 0:13175735104A987690E83D4EEAE698D860452115750983A849D9ABF2E8927E21
+      - 0:1AA560C23CE40441703254AB316304454CB838292EEC549550C3D2009047915C
+      - 0:6311156835D3A5CB6873DC57947006B041175203CBC5CEBA620BE57633B1134D
+      - 0:8CC2EDC314CAFD0907F558775F6E5DCD2889B2CFF4239E30CDD52CFC7FB55CFF
+      - 0:92FD7BE2D1A3B2C81F35F332A94BE564879F5F68224EBA01D2D678D825724C02
+      - 0:A97D4184F2854B38054BB24478ED2F6EB5FB7C2946ED3845197C3096E10686D9
+      - 0:FF87B0DABAF86CFB662E16FA4EA23A390587E42F7E6A0F33EB633D915B3B3DA8
+    start_lt: 107221491000002
+    end_lt: 107221491000015
+    start_utime: 1790906059
+    end_utime: 1790906059
+    mc_seqno_end: 96361753

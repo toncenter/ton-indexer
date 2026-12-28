@@ -6,7 +6,8 @@ opcode ToncoPoolV3Swap    = 0xa7fb58f8
 # A partial fill pays swap output and refunds unused input in either order.
 rule tonco_payout = or {
     op JettonTransfer -> op PTonTransfer
-    btype jetton_transfer -> { maybe op PTonTransfer }
+    btype jetton_transfer where (not .has_internal_transfer) -> { maybe op PTonTransfer }
+    btype jetton_transfer where (.has_internal_transfer)
 }
 
 rule tonco_hop cyclic = (
@@ -14,7 +15,7 @@ rule tonco_hop cyclic = (
       -> op ToncoRouterV3PayTo
       -> {
              maybe or {
-                 btype jetton_transfer -> op PTonTransfer -> op JettonNotify -> $tonco_hop
+                 btype jetton_transfer where (not .has_internal_transfer) -> op PTonTransfer -> op JettonNotify -> $tonco_hop
                  btype jetton_transfer -> $tonco_hop
              }
            ; maybe $tonco_payout
@@ -30,7 +31,7 @@ matcher tonco_swap {
             op ToncoRouterV3PayTo
                 -> {
                        maybe or {
-                           btype jetton_transfer -> op PTonTransfer -> op JettonNotify -> $tonco_hop
+                           btype jetton_transfer where (not .has_internal_transfer) -> op PTonTransfer -> op JettonNotify -> $tonco_hop
                            btype jetton_transfer -> $tonco_hop
                        }
                      ; maybe $tonco_payout

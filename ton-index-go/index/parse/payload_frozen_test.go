@@ -12,7 +12,7 @@ import (
 // fields; registry id or type changes therefore fail against the pinned output.
 const (
 	frozenPayloadPath   = "testdata/payload_frozen_v1.jsonl.gz"
-	frozenPayloadSHA256 = "cae08f1e37218c9d7cc069660c4d33c89a73bd48be6b600dc7e20a63604d1a94"
+	frozenPayloadSHA256 = "841e8ac84299e72cad9ed328da571190a25d8213494ab76975bc5cc9d3abe2cb"
 	frozenPayloadRows   = 1218
 )
 

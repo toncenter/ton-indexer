@@ -4,11 +4,11 @@ import "lib/opcodes.mch"
 
 rule peer_chain = or {
                       op DedustSwapPeer {
-                            -> { maybe op DedustSwapNotification @peer_notification }
+                            -> { maybe log op DedustSwapNotification @peer_notification }
                             -> maybe $peer_chain
                         }
                       op DedustSwapExternal {
-                            -> { maybe op DedustSwapNotification @peer_notification }
+                            -> { maybe log op DedustSwapNotification @peer_notification }
                             -> maybe $peer_chain
                         }
                       op DedustPayoutFromPool -> or {
@@ -30,7 +30,7 @@ matcher dedust_swap {
                      }
                 $peer_chain
             }
-            maybe op DedustSwapNotification @notification
+            maybe log op DedustSwapNotification @notification
         }
         <- or {
                btype jetton_transfer @in_transfer

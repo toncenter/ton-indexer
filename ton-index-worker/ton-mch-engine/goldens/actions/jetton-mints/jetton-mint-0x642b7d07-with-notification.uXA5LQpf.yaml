@@ -41,7 +41,7 @@ actions:
     asset2: null
     asset2_secondary: null
     amount: 4853188593690
-    value: 908814249160002342682739450328523377
+    value: null
     opcode: null
     tx_hashes:
       - uXA5LQpf/4c9NEOK6trJZuBMitcBLNYxK7/2OfzphtI=

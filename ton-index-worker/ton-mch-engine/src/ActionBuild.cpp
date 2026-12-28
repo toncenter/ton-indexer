@@ -440,11 +440,13 @@ void fill_jvault_stake(const Value &d, Action &a) {
                    {"stake_wallet", av_addr(dg(d, "stake_wallet"))}});
 }
 
-void fill_jvault_unstake(const Value &d, Action &a, const char *amount_key) {
+void fill_jvault_unstake(const Value &d, Action &a, const char *amount_key,
+                         const char *value_key = nullptr) {
   a.source = av_addr(dg(d, "sender"));
   a.source_secondary = av_addr(dg(d, "stake_wallet"));
   a.destination = av_addr(dg(d, "staking_pool"));
   a.amount = av_amount(dg(d, amount_key));
+  if (value_key != nullptr) a.value = av_amount(dg(d, value_key));
   a.asset = av_addr(dg(d, "asset"));
   a.asset2 = av_addr(dg(d, "jvault_asset"));
   a.data = mkdict({{"exit_code", dg(d, "exit_code")}});
@@ -518,8 +520,6 @@ void fill_layerzero_send_tokens(const Value &d, Action &a) {
   a.source = av_addr(dg(d, "sender"));
 }
 
-// `uln` and `uln_connection` both carry the ULN CONNECTION's address; the
-// same local is assigned to both.
 void fill_layerzero_commit_packet(const Value &d, Action &a) {
   a.source = av_addr(dg(d, "sender"));
   a.source_secondary = av_addr(dg(d, "endpoint"));
@@ -592,7 +592,6 @@ void fill_coffee_mev_protect_hold_funds(const Value &d, Action &a) {
 }
 
 void fill_coffee_mev_protect_failed_swap(const Value &d, Action &a) {
-  a.destination = av_addr(dg(d, "recipient"));
   a.asset = av_addr(dg(d, "asset"));
 }
 
@@ -671,7 +670,7 @@ void fill_multisig_create_order(const Value &d, Action &a) {
                    {"expiration_date", dg(d, "expiration_date")},
                    {"order_boc", dg(d, "order_boc_str")}});
   Value sg = dg(d, "signers");
-  if (sg.items) { for (const Value &x : *sg.items) push_account(a, x); }
+  if (a.success && sg.items) { for (const Value &x : *sg.items) push_account(a, x); }
 }
 
 void fill_multisig_approve(const Value &d, Action &a) {
@@ -754,8 +753,8 @@ void fill_cocoon_proxy_payout(const Value &d, Action &a) {
 // `amount = 0` is a LITERAL ("no actual transfer"), not a value read off the
 // block.
 void fill_cocoon_proxy_charge(const Value &d, Action &a) {
-  a.source = av_addr(dg(d, "proxy_contract"));
-  a.destination = av_addr(dg(d, "client_contract"));
+  a.source = av_addr(dg(d, "client_contract"));
+  a.destination = av_addr(dg(d, "proxy_contract"));
   a.amount = Value::make_int64(0);
   a.data = mkdict({{"query_id", dg(d, "query_id")},
                    {"new_tokens_used", dg(d, "new_tokens_used")},
@@ -818,7 +817,7 @@ void fill_cocoon_client_amount(const Value &d, Action &a, const char *amount_key
 void fill_tgbtc_mint(const Value &d, Action &a) {
   a.type = fallback_type("tgbtc_mint", d);
   a.source = av_addr(dg(d, "sender"));
-  a.destination = av_addr(dg(d, "recipient"));
+  if (a.type != "tgbtc_mint_fallback") a.destination = av_addr(dg(d, "recipient"));
   a.amount = av_amount(dg(d, "amount"));
   a.asset = av_addr(dg(d, "asset"));
   a.data = mkdict({{"btc_txid", dg(d, "bitcoin_txid")}});
@@ -830,9 +829,8 @@ void fill_tgbtc_mint(const Value &d, Action &a) {
 // same pattern as the mint.
 void fill_tgbtc_burn(const Value &d, Action &a) {
   a.type = fallback_type("tgbtc_burn", d);
-  a.source = av_addr(dg(d, "sender"));
+  if (a.type != "tgbtc_burn_fallback") a.source = av_addr(dg(d, "sender"));
   a.source_secondary = av_addr(dg(d, "jetton_wallet"));
-  a.destination = av_addr(dg(d, "pegout_address"));
   a.amount = av_amount(dg(d, "amount"));
   a.asset = av_addr(dg(d, "asset"));
 }
@@ -845,7 +843,6 @@ void fill_tgbtc_new_key(const Value &d, Action &a) {
   if (a.type != "tgbtc_new_key") f.emplace_back("timestamp", dg(d, "timestamp"));
   a.data = mkdict(std::move(f));
   a.destination = av_addr(dg(d, "coordinator_contract"));
-  a.destination_secondary = av_addr(dg(d, "pegout_address"));
   a.amount = av_amount(dg(d, "amount"));
 }
 
@@ -944,6 +941,7 @@ void fill_subscribe(const Value &d, Action &a) {
   a.destination = av_addr(dg(d, "beneficiary"));
   a.destination_secondary = av_addr(dg(d, "subscription"));
   a.amount = av_amount(dg(d, "amount"));
+  a.value = av_amount(dg(d, "requested_amount"));
 }
 
 void fill_unsubscribe(const Value &d, Action &a) {
@@ -1142,7 +1140,7 @@ void fill_nft_put_on_sale(const Value &d, Action &a) {
 }
 
 // asset_secondary here is the NFT (neither source nor destination), so it
-// needs the extra push.
+// needs the extra push when the update succeeded.
 void fill_sale_update(const Value &d, Action &a) {
   a.source = av_addr(dg(d, "sender"));
   a.destination = av_addr(dg(d, "sale_contract"));
@@ -1151,7 +1149,7 @@ void fill_sale_update(const Value &d, Action &a) {
                    {"full_price", av_amount(dg(d, "new_full_price"))},
                    {"marketplace_fee", av_amount(dg(d, "new_marketplace_fee"))},
                    {"royalty_amount", av_amount(dg(d, "new_royalty_amount"))}});
-  push_account(a, a.asset_secondary);
+  if (a.success) push_account(a, a.asset_secondary);
 }
 
 void fill_nft_escrow(const Value &d, Action &a) {
@@ -1288,7 +1286,7 @@ bool fill_action(Block *b, Action &a) {
   else if (t == "evaa_withdraw") fill_evaa_withdraw(d, a, b->failed);
   else if (t == "evaa_liquidate") fill_evaa_liquidate(d, a);
   else if (t == "jvault_stake") fill_jvault_stake(d, a);
-  else if (t == "jvault_unstake") fill_jvault_unstake(d, a, "unstaked_amount");
+  else if (t == "jvault_unstake") fill_jvault_unstake(d, a, "unstaked_amount", "requested_amount");
   else if (t == "jvault_unstake_request") fill_jvault_unstake(d, a, "requested_amount");
   else if (t == "jvault_claim") fill_jvault_claim(d, a);
   else if (t == "ethena_deposit") fill_ethena_deposit(d, a);
@@ -1361,15 +1359,42 @@ bool fill_action(Block *b, Action &a) {
     fill_nft_escrow(d, a);
   else if (t == "nft_offer_accept") fill_nft_escrow_purchase(d, a);
   // The NFT's history lists every sale action, also a price change that has no NFT transaction.
-  else if (t == "nft_fixed_sale_create" || t == "nft_fixed_sale_update" || t == "nft_fixed_sale_cancel") {
+  // Failed updates and cancels exclude asset_secondary unless the NFT itself transacted.
+  else if (t == "nft_fixed_sale_create") {
     fill_nft_escrow(d, a);
     push_account(a, a.asset_secondary);
+  } else if (t == "nft_fixed_sale_update" || t == "nft_fixed_sale_cancel") {
+    fill_nft_escrow(d, a);
+    if (a.success) push_account(a, a.asset_secondary);
   } else if (t == "nft_fixed_sale_purchase") {
     fill_nft_escrow_purchase(d, a);
     push_account(a, a.asset_secondary);
   }
   else return false;
   return true;
+}
+// Display-only success overrides for failed primitive leaves whose TON credit
+// or zero-value non-bounceable event call skipped execution by design.
+// Kept out of BlockTree so composite matchers observe strict execution failure.
+bool primitive_display_success(const Block *b) {
+  if (!b->failed || b->is_ghost_block || b->event_nodes.size() != 1) return false;
+  const EventNode *node = b->event_nodes.front();
+  if (node == nullptr || node->forced_failed) return false;
+  const Message *msg = node->msg;
+  const Transaction *tx = node->tx;
+  if (msg == nullptr || tx == nullptr || msg->direction != "in" || !msg->source ||
+      !msg->destination || !tx->aborted || !msg->bounce || *msg->bounce) {
+    return false;
+  }
+  if (b->btype == "ton_transfer") {
+    return tx->end_status == "uninit" ||
+           (tx->skipped_reason && *tx->skipped_reason == "no_gas");
+  }
+  if (b->btype == "call_contract") {
+    return msg->value && *msg->value == 0 && b->opcode && *b->opcode != 0 &&
+           !msg->has_extra_currencies && !msg->bounced && !tx->compute_exit_code.has_value();
+  }
+  return false;
 }
 }  // namespace
 
@@ -1393,7 +1418,7 @@ std::string calc_action_id(const Block *b) {
 
 static bool build_action_with_id(Block *b, const std::string &action_id, Action &a) {
   a.type = b->btype;
-  a.success = !b->failed;
+  a.success = !b->failed || primitive_display_success(b);
   a.action_id = action_id;
   std::set<std::string> ths;
   const EventNode *root_tx_node = nullptr;
@@ -1427,7 +1452,8 @@ static bool build_action_with_id(Block *b, const std::string &action_id, Action 
   }
   a.tx_hashes.insert(a.tx_hashes.end(), ths.begin(), ths.end());
   a.start_lt = b->min_lt;
-  a.end_lt = b->event_nodes.empty() ? 0 : maxlt;
+  // Standalone external-out logs have created_lt > tx->lt, so clamp end_lt >= start_lt.
+  a.end_lt = b->event_nodes.empty() ? 0 : std::max(maxlt, a.start_lt);
   a.start_utime = b->event_nodes.empty() ? 0 : minu;
   a.end_utime = b->event_nodes.empty() ? 0 : maxu;
   a.mc_seqno_end = b->event_nodes.empty() ? 0 : seqmax;
@@ -1463,10 +1489,10 @@ static bool build_action_with_id(Block *b, const std::string &action_id, Action 
     throw std::runtime_error("action build produced invalid opcode for " + b->btype);
   }
 
-// Role-less accounts: each event_node's tx account; + source;
-// + source_secondary/destination/destination_secondary unless ghost; + the initiating tx
-// account (non-tick_tock). Dedup, drop nulls. Seeded from whatever the fill
-// already pushed (NFT sale/auction asset_secondary and similar extras).
+// Role-less accounts: each event_node's tx account; + source when succeeded or
+// ghost; + source_secondary/destination/destination_secondary when succeeded and
+// not ghost; + the initiating tx account (non-tick_tock). Dedup, drop nulls.
+// Seeded from whatever the fill already pushed (NFT sale/auction extras).
   std::vector<std::string> accts = std::move(a.accounts);
   a.accounts.clear();
   for (const EventNode *n : b->event_nodes) {
@@ -1475,8 +1501,10 @@ static bool build_action_with_id(Block *b, const std::string &action_id, Action 
   auto push_acc = [&](const Value &v) {
     if (v.t == VType::Str) accts.push_back(v.str);
   };
-  push_acc(a.source);
-  if (!b->is_ghost_block) {
+  if (a.success || b->is_ghost_block) {
+    push_acc(a.source);
+  }
+  if (!b->is_ghost_block && a.success) {
     push_acc(a.source_secondary);
     push_acc(a.destination);
     push_acc(a.destination_secondary);
@@ -1485,8 +1513,21 @@ static bool build_action_with_id(Block *b, const std::string &action_id, Action 
       b->initiating_event_node->tx != nullptr) {
     accts.push_back(b->initiating_event_node->tx->account);
   }
-  // Anyone can list an NFT for any seller, so the seller is in accounts only through a transaction of their own.
-  if (a.type == "nft_fixed_sale_create") a.destination_secondary = av_addr(dg(b->data, "seller"));
+  // Body-only addresses enter accounts only through a transaction of their own.
+  if (a.type == "nft_fixed_sale_create") {
+    a.destination_secondary = av_addr(dg(b->data, "seller"));
+  } else if (a.type == "coffee_mev_protect_failed_swap") {
+    a.destination = av_addr(dg(b->data, "recipient"));
+  } else if (a.type == "tgbtc_mint_fallback") {
+    a.destination = av_addr(dg(b->data, "recipient"));
+  } else if (a.type == "tgbtc_burn") {
+    a.destination = av_addr(dg(b->data, "pegout_address"));
+  } else if (a.type == "tgbtc_burn_fallback") {
+    a.source = av_addr(dg(b->data, "sender"));
+    a.destination = av_addr(dg(b->data, "pegout_address"));
+  } else if (a.type == "tgbtc_new_key" || a.type == "tgbtc_new_key_fallback") {
+    a.destination_secondary = av_addr(dg(b->data, "pegout_address"));
+  }
   std::sort(accts.begin(), accts.end());
   accts.erase(std::unique(accts.begin(), accts.end()), accts.end());
   a.accounts = std::move(accts);

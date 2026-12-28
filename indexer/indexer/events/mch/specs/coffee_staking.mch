@@ -1,4 +1,5 @@
 # Coffee staking matchers cover deposits, position withdrawals, and reward claims.
+import "lib/common.mch"
 
 opcode CoffeeStakingDeposit             = 0xF9471134
 opcode CoffeeStakingPositionWithdraw    = 0xCB03BFAF
@@ -9,7 +10,7 @@ matcher coffee_staking_deposit {
 
     btype jetton_transfer @transfer
       -> op CoffeeStakingDeposit @pool_call
-        -> { maybe op CoffeeStakingDeposit
+        -> { maybe log op CoffeeStakingDeposit
            ; btype nft_mint @nft }
 
     out {
@@ -31,15 +32,16 @@ matcher coffee_staking_withdraw {
       -> op CoffeeStakingPositionWithdraw @withdraw_2 as CoffeeStakingPositionWithdraw2
         -> { op CoffeeStakingPositionWithdraw @withdraw_3 as CoffeeStakingPositionWithdraw3
                -> btype jetton_transfer @transfer
-           ; maybe op CoffeeStakingPositionWithdraw }
+           ; maybe log op CoffeeStakingPositionWithdraw }
 
+    failed when any_failed(transfer)
     out {
-        source:             account(withdraw_2.body.owner)
-        pool:               withdraw_2.msg.source
+        source:             transfer.data.receiver
+        pool:               withdraw_2.msg.destination
         asset:              transfer.data.asset
-        amount:             amount(withdraw_3.body.jetton_amount ?? 0)
+        amount:             transfer.data.amount
         user_jetton_wallet: transfer.data.receiver_wallet
-        pool_jetton_wallet: account(withdraw_3.body.jetton_wallet)
+        pool_jetton_wallet: transfer.data.sender_wallet
         nft_address:        withdraw_1.msg.destination
         nft_index:          withdraw_2.body.nft_id
         points:             withdraw_2.body.points ?? 0
@@ -51,15 +53,16 @@ matcher coffee_staking_claim_rewards {
 
     op CoffeeStakingClaimRewards @claim as CoffeeStakingClaimRewards
       -> { btype jetton_transfer @transfer
-         ; maybe op CoffeeStakingClaimRewards }
+         ; maybe log op CoffeeStakingClaimRewards }
 
+    failed when any_failed(transfer)
     out {
         admin:                   claim.msg.source
-        recipient:               account(claim.body.receiver)
+        recipient:               transfer.data.receiver
         pool:                    claim.msg.destination
         asset:                   transfer.data.asset
-        amount:                  amount(claim.body.jetton_amount ?? 0)
-        pool_jetton_wallet:      account(claim.body.jetton_wallet)
+        amount:                  transfer.data.amount
+        pool_jetton_wallet:      transfer.data.sender_wallet
         recipient_jetton_wallet: transfer.data.receiver_wallet
     }
 }

@@ -3,8 +3,18 @@
 #include <td/actor/actor.h>
 #include <mc-config.h>
 
+#include <string>
+#include <unordered_set>
+
 using AllShardStates = std::vector<td::Ref<vm::Cell>>;
 class AccountLookupContext;
+
+// Official multisig-contract-v2 wallet code hashes (ton-blockchain/multisig-contract-v2, ton-blockchain/abis).
+inline const std::unordered_set<std::string> MULTISIG_WALLET_CODE_HASHES = {
+    "D3D14DA9A627F0EC3533341829762AF92B9540B21BF03665FAC09C2B46EABBAC",
+    "329F7515947BB36F1EA704980286FFBEDFECD41C0CA64C733B3A245B9B28AB49",
+    "4E84760554543D7FC12CC3882646070E8655EBCF324AF77C5C3B3B68E3103997",
+};
 
 
 class MultisigContract: public td::actor::Actor {

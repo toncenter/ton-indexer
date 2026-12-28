@@ -172,6 +172,11 @@ struct BlockArena {
 // unbounded); leaves next_blocks canonical.
 Block *init_block(BlockArena &arena, const EventNode *node);
 
+// Apply a code-hash-verified WalletTg opcode to a fresh call_contract leaf,
+// updating its opcode, data dict, and gasless marker without altering any
+// contract_deploy sibling marker.
+void set_tg_wallet_opcode(BlockArena &arena, Block &call, std::uint32_t opcode);
+
 // TraceContext
 
 // Bundles the chained-lifetime objects (Trace -> EventTree -> BlockArena) so

@@ -123,6 +123,7 @@ std::string emit_matcher(const CompiledMatcher &m, std::size_t idx) {
   set_if(!m.produces.empty(), "produces", str_list(m.produces));
   line("m.anchor_kind = " + std::string(anchor_name(m.anchor_kind)) + ";");
   set_if(!m.anchor_opcodes.empty(), "anchor_opcodes", opcode_set(m.anchor_opcodes));
+  set_if(m.anchor_is_log, "anchor_is_log", "true");
   set_if(!m.anchor_btypes.empty(), "anchor_btypes", str_set(m.anchor_btypes));
   set_if(!m.anchor_pred.empty(), "anchor_pred", cstr(m.anchor_pred));
   for (std::size_t i = 0; i < m.anchor_branches.size(); i++) {
@@ -133,6 +134,9 @@ std::string emit_matcher(const CompiledMatcher &m, std::size_t idx) {
     }
     if (br.is_op) {
       line(b + ".is_op = true;");
+      if (br.is_log) {
+        line(b + ".is_log = true;");
+      }
       line(b + ".opcode = " + std::to_string(br.opcode) + "u;");
     } else {
       line(b + ".btype = " + cstr(br.btype) + ";");
@@ -155,6 +159,7 @@ std::string emit_matcher(const CompiledMatcher &m, std::size_t idx) {
     nl.push_back("    n.kind = " + std::string(kind_name(n.kind)) + ";");
     nset(true, "global_id", std::to_string(n.global_id));
     nset(n.kind == NodeKind::Contract, "opcode", hex32(n.opcode));
+    nset(n.kind == NodeKind::Contract && n.is_log, "is_log", "true");
     nset(!n.btype.empty(), "btype", cstr(n.btype));
     nset(!n.pred_name.empty(), "pred_name", cstr(n.pred_name));
     nset(!n.where_name.empty(), "where_name", cstr(n.where_name));

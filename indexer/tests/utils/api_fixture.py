@@ -631,7 +631,9 @@ def _auction(s: list, code_hash: str) -> dict:
             "mp_fee_factor": stack_number(s[10]), "mp_fee_base": stack_number(s[11]),
             "royalty_fee_addr": stack_address(s[12]), "royalty_fee_factor": stack_number(s[13]),
             "royalty_fee_base": stack_number(s[14]), "max_bid": fixture_int(stack_number(s[15])),
-            "min_bid": fixture_int(stack_number(s[16])), "code_hash": code_hash}
+            "min_bid": fixture_int(stack_number(s[16])), "code_hash": code_hash,
+            "jetton_wallet": stack_address(s[22]) if len(s) >= 24 else None,
+            "jetton_master": stack_address(s[23]) if len(s) >= 24 else None}
 
 
 def _asset(entry: dict, v2: bool) -> dict:

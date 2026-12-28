@@ -12,6 +12,7 @@
 #include "TieredLookupSource.h"
 #include "SchemaTraceLoader.h"
 #include "Walker.h"
+#include "WalletRequest.h"
 #include "btypes_gen.h"
 
 #include "host/HostCommon.h"
@@ -99,6 +100,33 @@ std::vector<Block *> collect_spine(Block *root) {
   return out;
 }
 
+// Recover WalletTg opcodes behind the 512-bit signature only when the
+// destination contract matches an approved WalletTg code hash.
+void apply_tg_wallet_opcodes(const std::vector<Block *> &spine, BlockArena &arena,
+                             const LookupSource &src) {
+  for (Block *b : spine) {
+    if (b->btype != mch::btype::kCallContract || b->parent != nullptr ||
+        b->event_nodes.size() != 1) {
+      continue;
+    }
+    const EventNode *node = b->event_nodes.front();
+    const Message *msg = node->msg;
+    auto recovered = get_tg_wallet_request_opcode(msg);
+    if (!recovered) continue;
+    Value code = src.fetch("code_hash", {Value::make_account_raw(*msg->destination)});
+    bool approved = code.t == VType::Str && is_tg_wallet_code_hash(code.str);
+    if (!approved && code.is_null() && node->tx != nullptr &&
+        node->tx->orig_status != "active" && node->tx->end_status == "active") {
+      if (auto init_hash = init_state_code_hash(msg)) {
+        approved = is_tg_wallet_code_hash(*init_hash);
+      }
+    }
+    if (approved) {
+      set_tg_wallet_opcode(arena, *b, *recovered);
+    }
+  }
+}
+
 // Scrub non-owning Block values before the TraceContext arena dies.
 void scrub_value(Value &v) {
   if (v.t == VType::Block) {
@@ -128,7 +156,7 @@ void scrub_arena_refs(Action &a) {
   }
 }
 
-// Per-trace cap on matcher node visits; bounds pathological superlinear traces to a clean fallback.
+// Per-trace cap on matcher node visits; stops further matching on pathological traces while keeping already-built actions.
 constexpr std::size_t kMaxTraceMatchSteps = 2'000'000;
 
 bool try_build(const CompiledMatcher &m, const BuildFn &fn, Block *block,
@@ -346,12 +374,13 @@ std::vector<ActionRow> serialize_rows(const std::vector<Block *> &blocks,
 
 // Fresh leaf-only classification with no matchers, followed by post-processing
 // and serialization. Any exception produces an empty fallback.
-std::vector<ActionRow> basic_classify_fallback(TraceContext &ctx) {
+std::vector<ActionRow> basic_classify_fallback(TraceContext &ctx, const LookupSource &src) {
   std::vector<ActionRow> out;
   try {
     Block *root = init_block(ctx.arena, ctx.tree.root);
     Block *wrap = wrap_root(ctx.arena, root);
     std::vector<Block *> spine = collect_spine(wrap);
+    apply_tg_wallet_opcodes(spine, ctx.arena, src);
     std::set<Block *> removed;
     run_post_processors(spine, removed);
     // Recursive serialization; basic btypes are all v1_ops, so recursion
@@ -380,13 +409,14 @@ std::vector<ActionRow> ghost_external_rows(TraceContext &ctx, const LookupSource
     }
     Block *b = init_block(ctx.arena, root_node);
     Block *wrapper = wrap_root(ctx.arena, b);
+    apply_tg_wallet_opcodes(collect_spine(wrapper), ctx.arena, src);
     // Same BFS as the main loop (next_blocks read AFTER the build,
     // parent-is-None guard).
     std::deque<Block *> queue{wrapper};
     while (!queue.empty()) {
       Block *cur = queue.front();
       queue.pop_front();
-      if (cur->parent == nullptr) {
+      if (cur->parent == nullptr && cur->is_ghost_block) {
         fallback_jetton_transfer(cur, ctx.arena, src);
       }
       for (Block *n : cur->next_blocks) {
@@ -472,66 +502,75 @@ ClassifyResult classify_trace(TraceContext &ctx, const std::vector<CompiledMatch
 
   Block *wrapper = wrap_root(ctx.arena, ctx.root);
 
-  // Anchor prefilter: opcodes + btypes on the spine. A matcher whose
-  // opcode/btype anchor intersects neither can match nothing, so its
-  // traversal is skipped. Opcodes are static (produced composites carry
-  // none); btypes grow as matchers fire, so produced btypes are folded in
-  // after each matcher. Consumed blocks are never removed, so a skip only
-  // fires when the traversal provably matches nothing.
-  std::unordered_set<std::uint32_t> inv_opcodes;
-  std::unordered_set<std::string> inv_btypes;
-  for (Block *b : collect_spine(wrapper)) {
-    inv_btypes.insert(b->btype);
-    if (b->opcode) inv_opcodes.insert(*b->opcode);
-  }
-  // Opcode, btype, and mixed anchors are prefilterable from the block's own
-  // opcode/btype. Predicate anchors stay full-scan.
-  auto anchor_can_match = [&](const CompiledMatcher &m) -> bool {
-    if (m.anchor_kind == AnchorKind::OpcodeSet || m.anchor_kind == AnchorKind::Mixed) {
-      for (std::uint32_t op : m.anchor_opcodes) {
-        if (inv_opcodes.count(op)) return true;
-      }
-      if (m.anchor_kind == AnchorKind::OpcodeSet) return false;
-    }
-    if (m.anchor_kind == AnchorKind::BType || m.anchor_kind == AnchorKind::Mixed) {
-      for (const std::string &bt : m.anchor_btypes) {
-        if (inv_btypes.count(bt)) return true;
-      }
-      return false;
-    }
-    return true;
-  };
-
   std::vector<CoreAction> pending;
   BodyCache body_cache;
   std::size_t steps_left = kMaxTraceMatchSteps;
   try {
-    for (int idx : setup.included) {
-      const CompiledMatcher &m = matchers[idx];
-      if (!anchor_can_match(m)) {
-        continue;  // No spine op/btype can satisfy this anchor; skip traversal.
+    // Anchor prefilter: opcodes + btypes on the spine. A matcher whose
+    // opcode/btype anchor intersects neither can match nothing, so its
+    // traversal is skipped. Opcodes are static (produced composites carry
+    // none); btypes grow as matchers fire, so produced btypes are folded in
+    // after each matcher. Consumed blocks are never removed, so a skip only
+    // fires when the traversal provably matches nothing.
+    std::unordered_set<std::uint32_t> inv_opcodes;
+    std::unordered_set<std::string> inv_btypes;
+    {
+      std::vector<Block *> initial_spine = collect_spine(wrapper);
+      apply_tg_wallet_opcodes(initial_spine, ctx.arena, src);
+      for (Block *b : initial_spine) {
+        inv_btypes.insert(b->btype);
+        if (b->opcode) inv_opcodes.insert(*b->opcode);
       }
-      auto fn = setup.build_fns.at(m.artifact_index);
-      std::size_t produced_from = pending.size();
-      // FIFO; cur's next_blocks are read after try_build ran on cur. Merges
-      // mutate the tree mid-walk.
-      std::deque<Block *> queue{wrapper};
-      while (!queue.empty()) {
-        Block *cur = queue.front();
-        queue.pop_front();
-        if (cur->parent == nullptr) {
-          try_build(m, fn, cur, ctx.arena, setup.kinds, src, setup.where_fns,
-                    steps_left, body_cache, pending);
+    }
+    // Opcode, btype, and mixed anchors are prefilterable from the block's own
+    // opcode/btype. Predicate anchors stay full-scan.
+    auto anchor_can_match = [&](const CompiledMatcher &m) -> bool {
+      if (m.anchor_kind == AnchorKind::OpcodeSet || m.anchor_kind == AnchorKind::Mixed) {
+        for (std::uint32_t op : m.anchor_opcodes) {
+          if (inv_opcodes.count(op)) return true;
         }
-        for (Block *n : cur->next_blocks) {
-          queue.push_back(n);
+        if (m.anchor_kind == AnchorKind::OpcodeSet) return false;
+      }
+      if (m.anchor_kind == AnchorKind::BType || m.anchor_kind == AnchorKind::Mixed) {
+        for (const std::string &bt : m.anchor_btypes) {
+          if (inv_btypes.count(bt)) return true;
+        }
+        return false;
+      }
+      return true;
+    };
+
+    try {
+      for (int idx : setup.included) {
+        const CompiledMatcher &m = matchers[idx];
+        if (!anchor_can_match(m)) {
+          continue;  // No spine op/btype can satisfy this anchor; skip traversal.
+        }
+        auto fn = setup.build_fns.at(m.artifact_index);
+        std::size_t produced_from = pending.size();
+        // FIFO; cur's next_blocks are read after try_build ran on cur. Merges
+        // mutate the tree mid-walk.
+        std::deque<Block *> queue{wrapper};
+        while (!queue.empty()) {
+          Block *cur = queue.front();
+          queue.pop_front();
+          if (cur->parent == nullptr) {
+            try_build(m, fn, cur, ctx.arena, setup.kinds, src, setup.where_fns,
+                      steps_left, body_cache, pending);
+          }
+          for (Block *n : cur->next_blocks) {
+            queue.push_back(n);
+          }
+        }
+        // Fold this matcher's produced btypes into the inventory so a later
+        // btype-anchored matcher composing on them is not wrongly skipped.
+        for (std::size_t j = produced_from; j < pending.size(); j++) {
+          if (pending[j].produced != nullptr) inv_btypes.insert(pending[j].produced->btype);
         }
       }
-      // Fold this matcher's produced btypes into the inventory so a later
-      // btype-anchored matcher composing on them is not wrongly skipped.
-      for (std::size_t j = produced_from; j < pending.size(); j++) {
-        if (pending[j].produced != nullptr) inv_btypes.insert(pending[j].produced->btype);
-      }
+    } catch (const MatchBudgetExceeded &) {
+      LOG(WARNING) << "trace=" << ctx.trace.trace_id
+                   << " matcher step budget exhausted; keeping partial actions";
     }
 
     std::vector<Block *> spine = collect_spine(wrapper);
@@ -554,7 +593,7 @@ ClassifyResult classify_trace(TraceContext &ctx, const std::vector<CompiledMatch
   if (result.failure) {
     result.actions.clear();
     result.action_rows.clear();
-    result.fallback_rows = basic_classify_fallback(ctx);
+    result.fallback_rows = basic_classify_fallback(ctx, src);
   } else if (result.action_rows.empty() && !ctx.trace.transactions.empty()) {
     // Fall back to ghost external rows before minting the unknown action.
     result.action_rows = ghost_external_rows(ctx, src);

@@ -492,30 +492,6 @@ actions:
     start_utime: 1749148604
     end_utime: 1749148612
     mc_seqno_end: 48539958
-  - type: contract_deploy
-    anchor: contract_deploy#c0ffee33@57977442000002
-    id: KjBS9hOasMRRQk/cSZsCjThbet3uNBa+McdtcLR2LJM=
-    success: true
-    source: 0:57A8CC0F783344B12482EF048831AFC828E95E028F2D443E3560B0F723564F18
-    source_secondary: null
-    destination: null
-    destination_secondary: null
-    asset: null
-    asset_secondary: null
-    asset2: null
-    asset2_secondary: null
-    amount: null
-    value: null
-    opcode: 0xc0ffee33
-    tx_hashes:
-      - iSEohswSof8V+eSw2vyBwX5A9CNeZeemAlNmPYfo9yc=
-    accounts:
-      - 0:57A8CC0F783344B12482EF048831AFC828E95E028F2D443E3560B0F723564F18
-    start_lt: 57977442000002
-    end_lt: 57977442000001
-    start_utime: 1749148612
-    end_utime: 1749148612
-    mc_seqno_end: 48539958
   - type: jetton_transfer
     matcher: jetton_transfer
     anchor: jetton_transfer@57977420000003

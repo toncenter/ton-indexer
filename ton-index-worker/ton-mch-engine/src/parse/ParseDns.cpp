@@ -13,7 +13,7 @@ namespace mch {
 
 namespace {
 
-// Strict UTF-8: invalid bytes fail the whole parse. Intentional.
+// Strict UTF-8 check run on the joined DNSText bytes.
 bool valid_utf8(const std::string &s) {
   size_t i = 0;
   while (i < s.size()) {
@@ -81,9 +81,8 @@ td::Result<Value> account_id_of(Value addr) {
 
 }  // namespace
 
-// DNSText chunk walk (intentional): every chunk's length+text
-// is read from the SAME value slice; the first extra chunk consumes one of
-// ITS refs into a dead variable; a third chunk always fails the parse.
+// DNSText (#1eda) chains uint8 chunk count across continuation refs (TextChunks),
+// validates UTF-8 once over the joined bytes, and sets dns_text to null on invalid UTF-8.
 td::Result<Value> parse_change_dns(const td::Ref<vm::Cell> &body) {
   TRY_RESULT(ctx, open_body(body));
   auto &cs = ctx.cs;
@@ -139,32 +138,32 @@ td::Result<Value> parse_change_dns(const td::Ref<vm::Cell> &body) {
       }
       int chunks = static_cast<int>(vs.fetch_ulong(8));
       std::string dns_text;
-      bool value_slice_is_cell = false;
       while (chunks > 0) {
         if (!vs.have(8)) {
           return td::Status::Error("dns: chunk len underflow");
         }
         int len = static_cast<int>(vs.fetch_ulong(8));
         TRY_RESULT(chunk, fetch_bytes_str(vs, len));
-        if (!valid_utf8(chunk)) {
-          return td::Status::Error("dns: chunk not utf-8");
-        }
         dns_text += chunk;
         chunks--;
         if (chunks > 0) {
-          if (value_slice_is_cell) {
-            // A Cell has no load_ref; this path always fails.
-            return td::Status::Error("dns: load_ref on a cell");
-          }
           if (vs.size_refs() == 0) {
             return td::Status::Error("dns: chunk ref missing");
           }
-          vs.fetch_ref();  // consumed into the dead value_slice variable
-          value_slice_is_cell = true;
+          bool cont_special = false;
+          try {
+            vs = vm::load_cell_slice_special(vs.fetch_ref(), cont_special);
+          } catch (...) {
+            return td::Status::Error("dns: bad chunk cell");
+          }
+          if (cont_special) {
+            return td::Status::Error("dns: special chunk cell");
+          }
         }
       }
       vf.emplace_back("schema", Value::make_str("DNSText"));
-      vf.emplace_back("dns_text", Value::make_str(std::move(dns_text)));
+      vf.emplace_back("dns_text",
+                      valid_utf8(dns_text) ? Value::make_str(std::move(dns_text)) : Value::null());
     } else {
       vf.emplace_back("schema", Value::make_str("Unknown"));
     }

@@ -1,5 +1,5 @@
-# dedust-liquidities / DeDust v2 partial deposit, one side only
-# note: The one sided deposit stays open and classifies as a partial liquidity deposit
+# dedust-liquidities / DeDust v2 deposit, TON leg plus direct-mint jetton leg
+# note: TON leg pairs with a direct-mint jetton leg into one completed liquidity deposit
 # trace: a4iGagV3jl5etlZ77Zxj8krjyQn7Z3Uqzb7YRYIOY_U=
 actions:
   - type: call_contract
@@ -29,58 +29,6 @@ actions:
     end_utime: 1780500376
     mc_seqno_end: 70976778
   - type: call_contract
-    anchor: call_contract#178d4519@81305510000013
-    id: FCKhUDwAtwUbFnXPjGcHl0QInjhZv58Zb3jMlb9kIuI=
-    success: true
-    source: 0:3A3B006AAACE98F796F6078BE5F945AE8E6A41D881AAA2B72D45357B4BC6DB5F
-    source_secondary: null
-    destination: 0:5BF0CDD394489CEE3C423D239A0EF97EF69A5089D22D3245118696AB2B2F9708
-    destination_secondary: null
-    asset: null
-    asset_secondary: null
-    asset2: null
-    asset2_secondary: null
-    amount: null
-    value: 200000000
-    opcode: 0x178d4519
-    tx_hashes:
-      - uCjj7Fgo8vbF2GBdHU+hcEZiS1RQeJhlOQieAJAp1H4=
-      - H5U7BUtLYy0E8G2VJiDdDhT3g8z5n69XxqGyUJScXCo=
-    accounts:
-      - 0:3A3B006AAACE98F796F6078BE5F945AE8E6A41D881AAA2B72D45357B4BC6DB5F
-      - 0:5BF0CDD394489CEE3C423D239A0EF97EF69A5089D22D3245118696AB2B2F9708
-    start_lt: 81305510000013
-    end_lt: 81305510000014
-    start_utime: 1780500376
-    end_utime: 1780500376
-    mc_seqno_end: 70976778
-  - type: call_contract
-    anchor: call_contract#25251ee0@81305510000019
-    id: ngBKh9QNuqttAsQOYpOk+A9a/V4luZ+3G7R5TMmd2OM=
-    success: true
-    source: 0:5B4CD50697F6A56472D56C6A0751038797A8C7FD87C14982514B7C8693BE6795
-    source_secondary: null
-    destination: 0:5BED1D1F1DC8ECC7F0F04EF74A42651FB23CBC20EA32A3DD09AF0C49DB7DC415
-    destination_secondary: null
-    asset: null
-    asset_secondary: null
-    asset2: null
-    asset2_secondary: null
-    amount: null
-    value: 147989596
-    opcode: 0x25251ee0
-    tx_hashes:
-      - 5ufZkcdl05NVTHHrFveLtUlvECQiYWJw8Zhvs60dnew=
-      - ZCVWzFeyKU7gQpwtOA2Buigbume9m4IOZKJMad0baxc=
-    accounts:
-      - 0:5B4CD50697F6A56472D56C6A0751038797A8C7FD87C14982514B7C8693BE6795
-      - 0:5BED1D1F1DC8ECC7F0F04EF74A42651FB23CBC20EA32A3DD09AF0C49DB7DC415
-    start_lt: 81305510000019
-    end_lt: 81305510000020
-    start_utime: 1780500376
-    end_utime: 1780500376
-    mc_seqno_end: 70976778
-  - type: call_contract
     anchor: call_contract#2c76b973@81305510000006
     id: Cf8GI/gB5k1DnL6Wn/p0JBXeMbGBrvhyk/4GlfvFDX8=
     success: true
@@ -103,58 +51,6 @@ actions:
       - 0:5BED1D1F1DC8ECC7F0F04EF74A42651FB23CBC20EA32A3DD09AF0C49DB7DC415
     start_lt: 81305510000006
     end_lt: 81305510000007
-    start_utime: 1780500376
-    end_utime: 1780500376
-    mc_seqno_end: 70976778
-  - type: call_contract
-    anchor: call_contract#7362d09c@81305510000015
-    id: JtpUYvwOHaqQdi2EsF+ob1X0YR8eievdnFUZ1E2o+vM=
-    success: true
-    source: 0:5BF0CDD394489CEE3C423D239A0EF97EF69A5089D22D3245118696AB2B2F9708
-    source_secondary: null
-    destination: 0:5BED1D1F1DC8ECC7F0F04EF74A42651FB23CBC20EA32A3DD09AF0C49DB7DC415
-    destination_secondary: null
-    asset: null
-    asset_secondary: null
-    asset2: null
-    asset2_secondary: null
-    amount: null
-    value: 150000000
-    opcode: 0x7362d09c
-    tx_hashes:
-      - H5U7BUtLYy0E8G2VJiDdDhT3g8z5n69XxqGyUJScXCo=
-      - 9tCNnVXKY2z8efoKUNcqWQ+DWKufle1E+EPP3UW/I2Q=
-    accounts:
-      - 0:5BED1D1F1DC8ECC7F0F04EF74A42651FB23CBC20EA32A3DD09AF0C49DB7DC415
-      - 0:5BF0CDD394489CEE3C423D239A0EF97EF69A5089D22D3245118696AB2B2F9708
-    start_lt: 81305510000015
-    end_lt: 81305510000016
-    start_utime: 1780500376
-    end_utime: 1780500376
-    mc_seqno_end: 70976778
-  - type: call_contract
-    anchor: call_contract#855afcbd@81305510000022
-    id: GQxQ/zaTIhvo7EKyThelFapFrz9wZobSMx9XCgEfg7g=
-    success: true
-    source: 0:5BED1D1F1DC8ECC7F0F04EF74A42651FB23CBC20EA32A3DD09AF0C49DB7DC415
-    source_secondary: null
-    destination: 0:5B2FDDBFE9DE685B49C11BE1C7853BDEA7D9262724F9CCC77B019065056B96C9
-    destination_secondary: null
-    asset: null
-    asset_secondary: null
-    asset2: null
-    asset2_secondary: null
-    amount: null
-    value: 145939793
-    opcode: 0x855afcbd
-    tx_hashes:
-      - ZCVWzFeyKU7gQpwtOA2Buigbume9m4IOZKJMad0baxc=
-      - ZD4GxetGE+9urB+Bdfvd/ZhZraSmfLjyZaIFNn0+DZg=
-    accounts:
-      - 0:5B2FDDBFE9DE685B49C11BE1C7853BDEA7D9262724F9CCC77B019065056B96C9
-      - 0:5BED1D1F1DC8ECC7F0F04EF74A42651FB23CBC20EA32A3DD09AF0C49DB7DC415
-    start_lt: 81305510000022
-    end_lt: 81305510000023
     start_utime: 1780500376
     end_utime: 1780500376
     mc_seqno_end: 70976778
@@ -285,84 +181,6 @@ actions:
       - 0:F3ABC27E45CA445F341DB6A2643AE462C8197194DA833E1529EE7701D4DDF47B
     start_lt: 81305510000008
     end_lt: 81305510000009
-    start_utime: 1780500376
-    end_utime: 1780500376
-    mc_seqno_end: 70976778
-  - type: call_contract
-    anchor: call_contract#d53276db@81305510000016
-    id: WmyQBujZuB15xpnl2wtEd30DWmpGR6k5Yg6lPv+RTSQ=
-    success: true
-    source: 0:5BF0CDD394489CEE3C423D239A0EF97EF69A5089D22D3245118696AB2B2F9708
-    source_secondary: null
-    destination: 0:3A3B006AAACE98F796F6078BE5F945AE8E6A41D881AAA2B72D45357B4BC6DB5F
-    destination_secondary: null
-    asset: null
-    asset_secondary: null
-    asset2: null
-    asset2_secondary: null
-    amount: null
-    value: 48344498
-    opcode: 0xd53276db
-    tx_hashes:
-      - H5U7BUtLYy0E8G2VJiDdDhT3g8z5n69XxqGyUJScXCo=
-      - sb9GYduTNxO8L7rS1uR81cBjfwhRL3sp6+KXdZg6s3I=
-    accounts:
-      - 0:3A3B006AAACE98F796F6078BE5F945AE8E6A41D881AAA2B72D45357B4BC6DB5F
-      - 0:5BF0CDD394489CEE3C423D239A0EF97EF69A5089D22D3245118696AB2B2F9708
-    start_lt: 81305510000016
-    end_lt: 81305510000017
-    start_utime: 1780500376
-    end_utime: 1780500376
-    mc_seqno_end: 70976778
-  - type: call_contract
-    anchor: call_contract#d53276db@81305510000024
-    id: XTdvnCHHjCQqDnnjaoE7UsYeQ+pnKkeLJSG5pwTS+iY=
-    success: true
-    source: 0:5B2FDDBFE9DE685B49C11BE1C7853BDEA7D9262724F9CCC77B019065056B96C9
-    source_secondary: null
-    destination: 0:66FE82C21F86D1A9531DBB06592FAA16ED1519C2E15873F00B4D1F637E2C230C
-    destination_secondary: null
-    asset: null
-    asset_secondary: null
-    asset2: null
-    asset2_secondary: null
-    amount: null
-    value: 145448925
-    opcode: 0xd53276db
-    tx_hashes:
-      - ZD4GxetGE+9urB+Bdfvd/ZhZraSmfLjyZaIFNn0+DZg=
-      - 0YhlRUQbsruETGTi0WuYtDOM0HyWs7iTvCWElR7NVm4=
-    accounts:
-      - 0:5B2FDDBFE9DE685B49C11BE1C7853BDEA7D9262724F9CCC77B019065056B96C9
-      - 0:66FE82C21F86D1A9531DBB06592FAA16ED1519C2E15873F00B4D1F637E2C230C
-    start_lt: 81305510000024
-    end_lt: 81305510000025
-    start_utime: 1780500376
-    end_utime: 1780500376
-    mc_seqno_end: 70976778
-  - type: call_contract
-    anchor: call_contract#dc5ddba1@81305510000017
-    id: ShHS43tPBhp9mJt30e2fenL1AjWImd6X52DlZi37qGA=
-    success: true
-    source: 0:5BED1D1F1DC8ECC7F0F04EF74A42651FB23CBC20EA32A3DD09AF0C49DB7DC415
-    source_secondary: null
-    destination: 0:5B4CD50697F6A56472D56C6A0751038797A8C7FD87C14982514B7C8693BE6795
-    destination_secondary: null
-    asset: null
-    asset_secondary: null
-    asset2: null
-    asset2_secondary: null
-    amount: null
-    value: 148521798
-    opcode: 0xdc5ddba1
-    tx_hashes:
-      - 9tCNnVXKY2z8efoKUNcqWQ+DWKufle1E+EPP3UW/I2Q=
-      - 5ufZkcdl05NVTHHrFveLtUlvECQiYWJw8Zhvs60dnew=
-    accounts:
-      - 0:5B4CD50697F6A56472D56C6A0751038797A8C7FD87C14982514B7C8693BE6795
-      - 0:5BED1D1F1DC8ECC7F0F04EF74A42651FB23CBC20EA32A3DD09AF0C49DB7DC415
-    start_lt: 81305510000017
-    end_lt: 81305510000018
     start_utime: 1780500376
     end_utime: 1780500376
     mc_seqno_end: 70976778
@@ -523,9 +341,9 @@ actions:
     end_utime: 1780500376
     mc_seqno_end: 70976778
   - type: dex_deposit_liquidity
-    matcher: dedust_v2_deposit_partial
-    anchor: dedust_v2_deposit_liquidity_partial@81305510000012
-    id: xT+ZuHgYBP+YljU1S9Ub1rk0qwJmlPcm7FiKtRpuv7U=
+    matcher: dedust_v2_deposit_final
+    anchor: dedust_v2_deposit_liquidity@81305510000012
+    id: v6M5Kigk6IetipXwZsAWmk6Ynies+dhXsj586WKVmFU=
     success: true
     source: 0:3A3B006AAACE98F796F6078BE5F945AE8E6A41D881AAA2B72D45357B4BC6DB5F
     source_secondary: null
@@ -541,18 +359,35 @@ actions:
     data:
       legs:
         - amount: 1500000000000
+          target_amount: 1500000000000
+        - amount: 250000000000000000
+          asset: 0:3A3B006AAACE98F796F6078BE5F945AE8E6A41D881AAA2B72D45357B4BC6DB5F
+          target_amount: 250000000000000000
+          target_asset: 0:3A3B006AAACE98F796F6078BE5F945AE8E6A41D881AAA2B72D45357B4BC6DB5F
       protocol: dedust_v2
+      tokens_minted: 612372435695794
+      vault_excesses: []
     tx_hashes:
       - uCjj7Fgo8vbF2GBdHU+hcEZiS1RQeJhlOQieAJAp1H4=
+      - 0YhlRUQbsruETGTi0WuYtDOM0HyWs7iTvCWElR7NVm4=
+      - 5ufZkcdl05NVTHHrFveLtUlvECQiYWJw8Zhvs60dnew=
+      - 9tCNnVXKY2z8efoKUNcqWQ+DWKufle1E+EPP3UW/I2Q=
+      - H5U7BUtLYy0E8G2VJiDdDhT3g8z5n69XxqGyUJScXCo=
       - NZ2s063uQwxWBUhj9CczePQzD4JMKLV3AYVuOaciBQc=
       - TMcWen4jpJlK9QwCF9AD6e3L5lzQPDMZfHTb1RBW8fg=
+      - ZCVWzFeyKU7gQpwtOA2Buigbume9m4IOZKJMad0baxc=
+      - ZD4GxetGE+9urB+Bdfvd/ZhZraSmfLjyZaIFNn0+DZg=
       - iEjip+mdd5kQVrO+Qgcifl5cKs1MsZ9IGr1rpaTXUD0=
+      - sb9GYduTNxO8L7rS1uR81cBjfwhRL3sp6+KXdZg6s3I=
     accounts:
       - 0:3A3B006AAACE98F796F6078BE5F945AE8E6A41D881AAA2B72D45357B4BC6DB5F
+      - 0:5B2FDDBFE9DE685B49C11BE1C7853BDEA7D9262724F9CCC77B019065056B96C9
       - 0:5B4CD50697F6A56472D56C6A0751038797A8C7FD87C14982514B7C8693BE6795
       - 0:5BED1D1F1DC8ECC7F0F04EF74A42651FB23CBC20EA32A3DD09AF0C49DB7DC415
+      - 0:5BF0CDD394489CEE3C423D239A0EF97EF69A5089D22D3245118696AB2B2F9708
+      - 0:66FE82C21F86D1A9531DBB06592FAA16ED1519C2E15873F00B4D1F637E2C230C
     start_lt: 81305510000012
-    end_lt: 81305510000018
+    end_lt: 81305510000025
     start_utime: 1780500376
     end_utime: 1780500376
     mc_seqno_end: 70976778

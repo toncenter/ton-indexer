@@ -157,6 +157,14 @@ func CollectAddressesFromAction(addr_list *map[models.AccountAddress]bool, raw_a
 	if v := raw_action.DexWithdrawLiquidityDataAsset2Out; v != nil {
 		(*addr_list)[*v] = true
 	}
+	if raw_action.Type == "dex_withdraw_liquidity" {
+		if v := raw_action.DexWithdrawLiquidityDataDexWallet1; v != nil {
+			(*addr_list)[*v] = true
+		}
+		if v := raw_action.DexWithdrawLiquidityDataDexWallet2; v != nil {
+			(*addr_list)[*v] = true
+		}
+	}
 
 	// Multisig fields
 	if v := raw_action.DestinationSecondary; v != nil {
@@ -215,6 +223,11 @@ func CollectAddressesFromAction(addr_list *map[models.AccountAddress]bool, raw_a
 	// Vesting fields
 	for _, v := range raw_action.VestingAddWhitelistAccountsAdded {
 		(*addr_list)[v] = true
+	}
+
+	// Coffee staking fields
+	if v := raw_action.CoffeeStakingWithdrawNftAddress; v != nil {
+		(*addr_list)[*v] = true
 	}
 
 	return success
@@ -577,6 +590,7 @@ func ParseRawAction(raw *models.RawAction) (*models.Action, error) {
 		act.Details = &details
 	case "tick_tock":
 		var details models.ActionDetailsTickTock
+		details.Account = raw.Source
 		act.Details = &details
 	case "stake_deposit":
 		var details models.ActionDetailsStakeDeposit
@@ -610,6 +624,7 @@ func ParseRawAction(raw *models.RawAction) (*models.Action, error) {
 		if details.Provider != nil && *details.Provider == "liquid_staking" {
 			details.TokensBurnt = raw.Amount
 		} else if details.Provider != nil && *details.Provider == "ethena" {
+			details.TokensBurnt = raw.Amount
 			details.TokensMinted = raw.StakingDataTokensMinted
 		}
 		act.Details = &details
@@ -619,6 +634,7 @@ func ParseRawAction(raw *models.RawAction) (*models.Action, error) {
 		details.Beneficiary = raw.Destination
 		details.Subscription = raw.DestinationSecondary
 		details.Amount = raw.Amount
+		details.RequestedAmount = raw.Value
 		act.Details = &details
 	case "unsubscribe":
 		var details models.ActionDetailsUnsubscribe
@@ -750,13 +766,14 @@ func ParseRawAction(raw *models.RawAction) (*models.Action, error) {
 		}
 	case "jvault_unstake":
 		act.Details = models.ActionDetailsJvaultUnstake{
-			Source:       raw.Source,
-			StakeWallet:  raw.SourceSecondary,
-			Pool:         raw.Destination,
-			Amount:       raw.Amount,
-			ExitCode:     (*int64)(raw.Opcode),
-			Asset:        raw.Asset,
-			StakingAsset: raw.Asset2,
+			Source:          raw.Source,
+			StakeWallet:     raw.SourceSecondary,
+			Pool:            raw.Destination,
+			Amount:          raw.Amount,
+			RequestedAmount: raw.Value,
+			ExitCode:        (*int64)(raw.Opcode),
+			Asset:           raw.Asset,
+			StakingAsset:    raw.Asset2,
 		}
 	case "jvault_unstake_request":
 		act.Details = models.ActionDetailsJvaultUnstakeRequest{

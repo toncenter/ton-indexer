@@ -1,5 +1,8 @@
 # Matches JVault stake wallet flows for deposits, withdrawals, reward claims, and withdrawal requests.
 
+import "lib/common.mch"
+import "lib/opcodes.mch"
+
 opcode JVaultReceiveJettons        = 0xD68A4AC1
 opcode JVaultRequestUpdateRewards  = 0xF5C5BAA3
 opcode JVaultUpdateRewards         = 0xAE9307CE
@@ -64,7 +67,8 @@ matcher jvault_unstake {
         sender:            unstake.msg.source
         stake_wallet:      unstake.msg.destination
         staking_pool:      request.msg.destination if not early else assets.staking_pool
-        unstaked_amount:   unstake.body.jettons_to_unstake
+        unstaked_amount:   withdraw.data.amount if not early else unstake.body.jettons_to_unstake
+        requested_amount:  unstake.body.jettons_to_unstake
         unstake_fee_taken: (fee.msg.value ?? 0) if not early else null
         asset:             withdraw.data.asset if not early else assets.asset
         jvault_asset:      assets.jvault_asset
@@ -77,13 +81,20 @@ matcher jvault_claim {
 
     op JVaultClaim @claim as JVaultClaim
       -> op JVaultSendClaimedRewards @send
-           -> { btype jetton_transfer @withdraw ; op JVaultUpdateRewards }
+           -> {
+                  many btype jetton_transfer @withdraw
+                ; many[0..] op JettonTransfer @raw_withdraw
+                ; op JVaultUpdateRewards
+              }
+    # Raw JettonTransfer children under send are unindexed (reject) or failed before completing as jetton_transfer (fail).
+    reject when any(raw_withdraw as t => not any_failed(t))
+    failed when any_failed(claim) or any_failed(send) or any(withdraw as t => t.failed) or any(raw_withdraw as t => any_failed(t))
     out {
         sender:          claim.msg.source
         stake_wallet:    claim.msg.destination
         staking_pool:    send.msg.destination
-        claimed_jettons: map(claim.body.jettons_to_claim as kv => account(first(kv)))
-        claimed_amounts: [ withdraw.data.desired_amount.value ]
+        claimed_jettons: map(withdraw as t => t.data.asset)
+        claimed_amounts: map(withdraw as t => t.data.desired_amount.value if t.data.has_internal_transfer else t.data.amount.value)
     }
 }
 

@@ -85,19 +85,25 @@ matcher dedust_deposit_partial {
     let jw = lookup jetton_wallet(notify.msg.source) if notify != null else null
     reject when notify != null and jw == null
     require r = dedust_deposit_partial_data(consumed)
+    let actual_asset  = ton_asset() if is_ton else (jt.data.asset if jt != null else asset(jw.jetton))
+    let actual_amount = amount(vault.body.amount) if is_ton else (jt.data.amount if jt != null else amount(notify.body.jetton_amount))
+    let actual_wallet = addr_none() if is_ton else (jt.data.sender_wallet if jt != null else (account(internal.msg.source) ?? addr_none()))
+    let target_1      = asset_of(vault.body.asset0) if is_ton else asset_of(payload.asset0)
+    let target_2      = asset_of(vault.body.asset1) if is_ton else asset_of(payload.asset1)
+    let in_slot_2     = actual_asset != target_1 and actual_asset == target_2
     out {
         dex:                  "dedust"
         sender:               (vault.msg.source ?? addr_none()) if is_ton else (jt.data.sender if jt != null else (account(notify.body.from_user) ?? addr_none()))
         deposit_contract:     topup.msg.destination
-        asset_1:              ton_asset() if is_ton else (jt.data.asset if jt != null else asset(jw.jetton))
-        amount_1:             amount(vault.body.amount) if is_ton else (jt.data.amount if jt != null else amount(notify.body.jetton_amount))
-        asset_2:              null
-        amount_2:             null
-        user_jetton_wallet_1: addr_none() if is_ton else (jt.data.sender_wallet if jt != null else (account(internal.msg.source) ?? addr_none()))
-        user_jetton_wallet_2: addr_none()
-        target_asset_1:       asset_of(vault.body.asset0) if is_ton else asset_of(payload.asset0)
+        asset_1:              null if in_slot_2 else actual_asset
+        amount_1:             null if in_slot_2 else actual_amount
+        asset_2:              actual_asset if in_slot_2 else null
+        amount_2:             actual_amount if in_slot_2 else null
+        user_jetton_wallet_1: addr_none() if in_slot_2 else actual_wallet
+        user_jetton_wallet_2: actual_wallet if in_slot_2 else addr_none()
+        target_asset_1:       target_1
         target_amount_1:      amount(vault.body.params.ref.amount0) if is_ton else amount(payload.amount0)
-        target_asset_2:       asset_of(vault.body.asset1) if is_ton else asset_of(payload.asset1)
+        target_asset_2:       target_2
         target_amount_2:      amount(vault.body.params.ref.amount1) if is_ton else amount(payload.amount1)
     }
 }

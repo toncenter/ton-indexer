@@ -771,6 +771,58 @@ def test_t10_mixed_op_and_btype_set_anchor():
     assert nodes[m["root"]]["kind"] == "any"
 
 
+def test_log_op_anchors_and_direction_collision():
+    single, nodes = _emit_one(
+        "opcode A = 0x1\nmatcher m { produces MB\n log op A @x\n out { v: 1 } }\n",
+        A=0x1,
+    )
+    assert single["anchor"] == {"kind": "opcode_set", "values": [1], "log": True}
+    assert nodes[single["root"]]["log"] is True
+
+    all_log, _ = _emit_one(
+        "opcode A = 0x1\nopcode B = 0x2\nmatcher m { produces MB\n log op [A, B] @x\n out { v: 1 } }\n",
+        A=0x1,
+        B=0x2,
+    )
+    assert all_log["anchor"] == {"kind": "opcode_set", "values": [1, 2], "log": True}
+
+    mixed_dir, _ = _emit_one(
+        "opcode A = 0x1\nmatcher m { produces MB\n xor { op A @x ; log op A @x }\n out { v: 1 } }\n",
+        A=0x1,
+    )
+    assert mixed_dir["anchor"] == {
+        "kind": "mixed",
+        "branches": [{"op": 1}, {"op": 1, "log": True}],
+    }
+
+    reg = _registries_with_opcodes(A=0x1)
+    with pytest.raises(CompileError) as exc:
+        compile_text(
+            "opcode A = 0x1\nmatcher m { produces MB\n xor { log op A @x ; log op A @x }\n out { v: 1 } }\n",
+            "test.mch",
+            reg,
+        )
+    assert any(d.code == "W202_EXCLUSIVE_OR_REDUNDANT_HEADS" for d in exc.value.bag.items)
+
+
+def test_bounce_head_compiles():
+    m, nodes = _emit_one(
+        """
+        opcode A = 0x1
+        matcher m { produces MB
+            op A @a -> maybe bounce
+            out { v: 1 }
+        }
+        """,
+        A=0x1,
+    )
+    child = nodes[nodes[m["root"]]["child"]]
+    assert child["kind"] == "or" and child["exclusive"] is True and child["optional"] is True
+    branches = [nodes[b] for b in child["branches"]]
+    assert [b["opcode"] for b in branches] == [0xFFFFFFFF, 0xFFFFFFFE]
+    assert all("where_expr" in b for b in branches)
+
+
 
 @pytest.mark.parametrize(("edge", "field"), [("->", "child"), ("<-", "parent")])
 def test_relation_block_is_legal_replacement_for_edge_after_children_block(

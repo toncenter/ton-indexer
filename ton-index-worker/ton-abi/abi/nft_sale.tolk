@@ -178,6 +178,13 @@ struct (0x6c6c2080) SaleUpdateMessage {
 }
 
 @overflow1023_policy("suppress")
+struct (0xfd135f7b) SaleUpdateV4Message {
+    _query_id: bits64;
+    new_full_price: coins;
+    _jetton_prices: cell?;
+}
+
+@overflow1023_policy("suppress")
 struct (0x8b771735) NftReportStaticData {
     query_id: uint64;
     index: uint256;
@@ -188,7 +195,7 @@ struct (0x474d0002) FixedSaleChangePrice {
     price: coins;
 }
 
-type AllowedMessage = NftOwnershipAssignedPrevOwner | NftTransfer | SaleUpdateMessage | NftReportStaticData | FixedSaleChangePrice
+type AllowedMessage = NftOwnershipAssignedPrevOwner | NftTransfer | SaleUpdateMessage | SaleUpdateV4Message | NftReportStaticData | FixedSaleChangePrice
 
 contract NftSaleMessages {
     incomingMessages: AllowedMessage

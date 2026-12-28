@@ -138,6 +138,7 @@ actions:
       legs:
         - amount: 0
         - amount: 0
+          asset: 0:3A9F12D29C292BF6529683AB1D0623F1537DF191A65CF80F9FBBBAB085169E8F
       protocol: dedust_v2
     tx_hashes:
       - tJchcmap3KKyjSw6GJ2YpZ4OkyN+DwvoD2u/KQh164Q=

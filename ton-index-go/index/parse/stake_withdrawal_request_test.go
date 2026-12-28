@@ -52,6 +52,7 @@ func TestParseRawActionStakeWithdrawalRequest(t *testing.T) {
 			amount:           strPtr("199000000"),
 			tokensMinted:     strPtr("250000000"),
 			wantProvider:     strPtr("ethena"),
+			wantTokensBurnt:  strPtr("199000000"),
 			wantTokensMinted: strPtr("250000000"),
 		},
 		{

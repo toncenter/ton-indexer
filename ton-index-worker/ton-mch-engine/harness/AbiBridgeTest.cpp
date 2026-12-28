@@ -284,6 +284,50 @@ void test_jetton_inline_copybug_regression() {
             fld(parsed.ok(), "comment")->str == "hi!!");
 }
 
+void test_nft_inline_copybug_regression() {
+  auto make_nft = [](std::uint64_t qid, bool cflag, const td::Ref<vm::Cell> &cref,
+                     std::uint64_t fwd, bool either, const td::Ref<vm::Cell> &inline_c) {
+    vm::CellBuilder cb;
+    cb.store_long(0x5fcc3d14, 32).store_long(qid, 64);
+    ton_abi::store_address_any(cb, test_addr()).ensure();
+    ton_abi::store_address_any(cb, test_addr()).ensure();
+    cb.store_long(cflag ? 1 : 0, 1);
+    if (cref.not_null()) cb.store_ref(cref);
+    if (fwd == 0) cb.store_long(0, 4); else cb.store_long(1, 4).store_long(fwd, 8);
+    cb.store_long(either ? 1 : 0, 1);
+    if (inline_c.not_null()) {
+      auto ps = vm::load_cell_slice(inline_c);
+      cb.append_cellslice_bool(ps);
+    }
+    return cb.finalize();
+  };
+
+  auto tail = vm::CellBuilder().store_bytes("!!").finalize();
+  auto payload = vm::CellBuilder().store_long(0, 32).store_bytes("hi").store_ref(tail).finalize();
+  auto custom = vm::CellBuilder().store_long(0xdead, 16).finalize();
+  auto p = parse_message_body("NftTransfer", make_nft(7, true, custom, 0, false, payload));
+  auto gc = boc_field_cell(parsed_field(p, "custom_payload"));
+  auto gf = boc_field_cell(parsed_field(p, "forward_payload"));
+  check("nft_transfer/copybug_inline_keeps_only_remaining_ref",
+        p.is_ok() && gc.is_ok() && gc.ok()->get_hash() == custom->get_hash() &&
+            gf.is_ok() && gf.ok()->get_hash() == payload->get_hash() &&
+            vm::load_cell_slice(gf.ok()).size_refs() == 1 &&
+            vm::load_cell_slice(gf.ok()).prefetch_ref(0)->get_hash() == tail->get_hash());
+
+  // Missing forward_payload or custom_payload ref preserves header.
+  auto rf = parse_message_body("NftTransfer", make_nft(9, false, {}, 100, true, {}));
+  check("nft_transfer/missing_forward_ref_keeps_header",
+        rf.is_ok() && is_int(parsed_field(rf, "query_id"), 9) &&
+            is_int(parsed_field(rf, "forward_amount"), 100) &&
+            parsed_field(rf, "forward_payload") && parsed_field(rf, "forward_payload")->is_null());
+  auto rc = parse_message_body("NftTransfer", make_nft(11, true, {}, 250, false,
+                                                       vm::CellBuilder().store_long(0, 32).store_bytes("ok").finalize()));
+  check("nft_transfer/missing_custom_ref_keeps_header",
+        rc.is_ok() && is_int(parsed_field(rc, "query_id"), 11) && is_int(parsed_field(rc, "forward_amount"), 250) &&
+            parsed_field(rc, "custom_payload") && parsed_field(rc, "custom_payload")->is_null() &&
+            parsed_field(rc, "forward_payload") && !parsed_field(rc, "forward_payload")->is_null());
+}
+
 void test_vesting_add_whitelist_flattening() {
   const AbiAddress addr1 = ton_abi::gen::address_from_string("0:" + std::string(64, '1'));
   const AbiAddress addr2 = ton_abi::gen::address_from_string("0:" + std::string(64, '2'));
@@ -458,6 +502,14 @@ void test_abi_projection() {
   Value wide_hex = minimal_hex(wide);
   check("projection/minimal_hex_wide",
         wide_hex.t == VType::Str && wide_hex.str == "0x100000000000000000001");
+
+  check("projection/hex256_null", hex256(td::RefInt256{}).is_null());
+  Value zero_256 = hex256(td::make_refint(0));
+  check("projection/hex256_zero",
+        zero_256.t == VType::Str && zero_256.str == "0x" + std::string(64, '0'));
+  Value short_256 = hex256(td::make_refint(0x5bfa61));
+  check("projection/hex256_padded",
+        short_256.t == VType::Str && short_256.str == "0x" + std::string(58, '0') + "5bfa61");
 
   const unsigned char raw[] = {0x00, 0xa8};
   vm::CellBuilder cb;
@@ -723,6 +775,79 @@ void test_dedust_v2_claim_reward() {
   }
 }
 
+void test_dns_text_multicell_chunks() {
+  auto build_dns_text = [](const std::vector<std::string> &parts,
+                           bool drop_last_ref = false, bool truncate_last = false) {
+    td::Ref<vm::Cell> next;
+    for (int i = static_cast<int>(parts.size()) - 1; i >= 0; --i) {
+      vm::CellBuilder cb;
+      if (i == 0) cb.store_long(0x1eda, 16).store_long(static_cast<int>(parts.size()), 8);
+      const std::string &p = parts[static_cast<size_t>(i)];
+      cb.store_long(static_cast<int>(p.size()) + (truncate_last && i == static_cast<int>(parts.size()) - 1 ? 1 : 0), 8);
+      if (!p.empty()) cb.store_bytes(p);
+      if (next.not_null() && !(drop_last_ref && i == static_cast<int>(parts.size()) - 2)) cb.store_ref(next);
+      next = cb.finalize();
+    }
+    if (parts.empty()) next = vm::CellBuilder().store_long(0x1eda, 16).store_long(0, 8).finalize();
+    return vm::CellBuilder().store_long(0x4eb1f0f9, 32).store_long(42, 64)
+        .store_zeroes(256).store_ref(std::move(next)).finalize();
+  };
+  auto text_field = [](const td::Result<Value> &r) -> const Value * {
+    const Value *v = parsed_field(r, "value");
+    return v ? v->field("dns_text") : nullptr;
+  };
+  const std::string s123(123, 'A'), p1 = std::string(122, 'A') + "\xE2", p2 = "\x82\xAC";
+  for (const auto &[name, parts, want] :
+       std::vector<std::tuple<const char *, std::vector<std::string>, std::string>>{
+           {"zero_chunks", {}, ""},
+           {"two_chunks", {s123, "bcde"}, s123 + "bcde"},
+           {"three_chunks_with_empty", {"abc", "", "xyz"}, "abcxyz"},
+           {"max_255_chunks", std::vector<std::string>(255, "x"), std::string(255, 'x')},
+           {"split_utf8_euro", {p1, p2}, p1 + p2}}) {
+    auto r = parse_message_body("ChangeDnsRecordMessage", build_dns_text(parts));
+    const Value *t = text_field(r);
+    check(std::string("dns_text/") + name, r.is_ok() && t && t->t == VType::Str && t->str == want);
+  }
+  auto r_bad = parse_message_body("ChangeDnsRecordMessage", build_dns_text({std::string("ok\xFF", 3)}));
+  const Value *v_bad = parsed_field(r_bad, "value");
+  check("dns_text/invalid_utf8_null_text",
+        r_bad.is_ok() && v_bad && v_bad->field("schema") && v_bad->field("schema")->str == "DNSText" &&
+            text_field(r_bad) && text_field(r_bad)->is_null());
+  check("dns_text/truncated_and_missing_ref_error",
+        parse_message_body("ChangeDnsRecordMessage", build_dns_text({"aa", "bb"}, true)).is_error() &&
+            parse_message_body("ChangeDnsRecordMessage", build_dns_text({"aa", "bb"}, false, true)).is_error());
+}
+
+// Signed Cocoon wrappers keep query_id and inner signed payload intact regardless
+// of excess-address hash bits at offset 160 (101/110/111).
+void test_cocoon_signed_message_excess_addr_bits() {
+  auto store_std = [](vm::CellBuilder &cb, const std::array<unsigned char, 32> &h) {
+    cb.store_long(0b100, 3).store_long(0, 8)
+        .store_bytes(td::Slice(reinterpret_cast<const char *>(h.data()), h.size()));
+  };
+  std::array<unsigned char, 32> client_hash{};
+  client_hash.fill(0x22);
+  vm::CellBuilder inner_cb;
+  inner_cb.store_long(0xbb63ff93u, 32).store_long(3340233008295500229ULL, 64).store_long(83379658206ULL, 64);
+  store_std(inner_cb, client_hash);
+  auto inner = inner_cb.finalize();
+  for (unsigned pattern : {5u, 6u, 7u}) {
+    std::array<unsigned char, 32> excess_hash{};
+    excess_hash[6] = static_cast<unsigned char>(pattern);
+    vm::CellBuilder outer_cb;
+    outer_cb.store_long(0xbb63ff93u, 32).store_long(3340233008295500229ULL, 64);
+    store_std(outer_cb, excess_hash);
+    auto ro = parse_message_body("CocoonSignedMessage", outer_cb.store_zeroes(512).store_ref(inner).finalize());
+    const Value *sc = parsed_field(ro, "signed_data_cell");
+    bool ok = ro.is_ok() && is_int(parsed_field(ro, "query_id"), 3340233008295500229LL) &&
+              sc && sc->t == VType::Cell && sc->cell.not_null();
+    auto ri = ok ? parse_message_body("CocoonChargePayload", sc->cell) : td::Status::Error("outer");
+    check("cocoon_signed/bits_" + std::to_string(pattern),
+          ok && ri.is_ok() && is_int(parsed_field(ri, "new_tokens_used"), 83379658206LL) &&
+              is_account_str(parsed_field(ri, "expected_my_address"), "0:" + std::string(64, '2')));
+  }
+}
+
 }  // namespace
 
 int run_abi_bridge_test() {
@@ -730,6 +855,9 @@ int run_abi_bridge_test() {
   test_try_parse_first_jetton_payloads();
   test_jetton_snake_failure_keeps_boc();
   test_jetton_inline_copybug_regression();
+  test_nft_inline_copybug_regression();
+  test_dns_text_multicell_chunks();
+  test_cocoon_signed_message_excess_addr_bits();
   test_vesting_add_whitelist_flattening();
   test_jetton_wallet_data();
   test_hasvalue_union();

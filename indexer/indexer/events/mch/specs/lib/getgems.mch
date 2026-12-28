@@ -22,8 +22,11 @@ export fn getgems_auction_version(h) = (
     null
 )
 
+# Jetton auctions stay excluded until jetton auction settlement is supported.
+export fn is_jetton_auction(auction) = auction != null and (auction.jetton_wallet != null or auction.jetton_master != null)
+
 fn known_getgems_sale(sale) = sale if getgems_sale_version(sale.code_hash) != null else null
-fn known_getgems_auction(auction) = auction if getgems_auction_version(auction.code_hash) != null else null
+fn known_getgems_auction(auction) = auction if getgems_auction_version(auction.code_hash) != null and not is_jetton_auction(auction) else null
 
 export fn getgems_sale(addr) = known_getgems_sale(lookup nft_sale(addr))
 export fn getgems_auction(addr) = known_getgems_auction(lookup nft_auction(addr))

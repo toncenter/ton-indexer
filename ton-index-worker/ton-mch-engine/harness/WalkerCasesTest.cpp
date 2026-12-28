@@ -56,10 +56,55 @@ class ScopedLog final {
   td::LogInterface *saved_;
 };
 
-Block *call(BlockArena &arena, std::uint32_t opcode, std::int64_t lt = 0) {
+const EventNode *default_incoming_node() {
+  static const Message msg = [] {
+    Message m;
+    m.direction = "in";
+    return m;
+  }();
+  static const EventNode node = [] {
+    EventNode n;
+    n.msg = &msg;
+    return n;
+  }();
+  return &node;
+}
+
+const EventNode *default_log_node() {
+  static const Message msg = [] {
+    Message m;
+    m.direction = "out";
+    return m;
+  }();
+  static const EventNode node = [] {
+    EventNode n;
+    n.msg = &msg;
+    return n;
+  }();
+  return &node;
+}
+
+const EventNode *default_bounced_node() {
+  static const Message msg = [] {
+    Message m;
+    m.direction = "in";
+    m.bounced = true;
+    return m;
+  }();
+  static const EventNode node = [] {
+    EventNode n;
+    n.msg = &msg;
+    return n;
+  }();
+  return &node;
+}
+
+Block *call(BlockArena &arena, std::uint32_t opcode, std::int64_t lt = 0,
+            const EventNode *node = default_incoming_node()) {
   Block *block = arena.make(mch::btype::kCallContract);
   block->opcode = opcode;
   block->min_lt = lt;
+  if (node != nullptr) block->event_nodes.push_back(node);
   return block;
 }
 
@@ -355,10 +400,12 @@ bool named_where_predicate_gates_then_binds_capture() {
   Transaction tx;
   tx.orig_status = "uninit";
   tx.end_status = "active";
+  Message msg;
+  msg.direction = "in";
   EventNode node;
   node.tx = &tx;
-  Block *special = call(arena, kFoo);
-  special->event_nodes.push_back(&node);
+  node.msg = &msg;
+  Block *special = call(arena, kFoo, 0, &node);
   auto matched = matcher_match(matcher, special, {});
   return match_skip_reason(matcher).empty() && !matcher_match(matcher, plain, {}) &&
          matched && capture_is(*matched, 0, special);
@@ -574,13 +621,15 @@ bool exclusive_counts_heads_after_where() {
        std::vector<std::pair<bool, bool>>{{false, false}, {false, true}, {true, true}}) {
     BlockArena arena;
     Block *anchor = call(arena, kFoo);
-    Block *child = call(arena, kBar);
     Transaction tx;
     tx.orig_status = left ? "uninit" : "active";
     tx.end_status = "active";
+    Message msg;
+    msg.direction = "in";
     EventNode node;
     node.tx = &tx;
-    child->event_nodes.push_back(&node);
+    node.msg = &msg;
+    Block *child = call(arena, kBar, 0, &node);
     anchor->connect(child);
     WhereTable wheres{{3, [right](const WhereEnv &) {
                          return rt_ok(Value::make_bool(right));
@@ -687,16 +736,58 @@ bool clean_rejection_with_aux(const std::string &reason) {
   CompiledMatcher matcher = opcode_matcher(kFoo, {"x"});
   BlockArena arena;
   Block *anchor = call(arena, kFoo);
-  Block *excess = call(arena, kExcessOpcode);
-  Block *bounce = call(arena, kBounceOpcode);
+  Block *excess = call(arena, kExcessOpcode, 1);
+  Block *bounce = call(arena, kBounceOpcode, 2, default_bounced_node());
   anchor->connect(excess);
   anchor->connect(bounce);
   auto matched = matcher_match(matcher, anchor, {});
-  if (!matched) return false;
+  if (!matched || matched->consumed != std::vector<Block *>({anchor, excess, bounce})) return false;
   BuildOutcome outcome = run_build(
       [reason](BuildEnv &) { return BuildOutcome::rejected(reason); }, anchor, *matched);
   return outcome.is_rejected && all_unparented({anchor, excess, bounce}) &&
          anchor->next_blocks == std::vector<Block *>({excess, bounce});
+}
+
+// Bounce absorption requires msg->bounced for both legacy (0xffffffff) and rich
+// (0xfffffffe) tags; excess absorption stays independent of msg->bounced.
+bool bounce_absorption_checks_bounced_and_rich_tag() {
+  BlockArena arena;
+  Block *anchor = call(arena, kFoo, 1);
+  Block *nested = call(arena, kBar, 2);
+  Block *excess = call(arena, kExcessOpcode, 3);
+  Block *legacy_bounced = call(arena, kBounceOpcode, 4, default_bounced_node());
+  Block *legacy_plain = call(arena, kBounceOpcode, 5);
+  Block *rich_bounced = call(arena, kRichBounceOpcode, 6, default_bounced_node());
+  Block *rich_plain = call(arena, kRichBounceOpcode, 7);
+  Block *rich_no_msg = call(arena, kRichBounceOpcode, 8, nullptr);
+  Block *nested_rich = call(arena, kRichBounceOpcode, 9, default_bounced_node());
+  Block *nested_plain = call(arena, kRichBounceOpcode, 10);
+
+  for (Block *b : {nested, excess, legacy_bounced, legacy_plain, rich_bounced, rich_plain,
+                   rich_no_msg}) {
+    anchor->connect(b);
+  }
+  nested->connect(nested_rich);
+  nested->connect(nested_plain);
+
+  CompiledMatcher m = opcode_matcher(kFoo, {"x"});
+  m.nodes.resize(2);
+  m.nodes[0].child = 1;
+  m.nodes[1].kind = NodeKind::Contract;
+  m.nodes[1].opcode = kBar;
+
+  auto with_bounces = matcher_match(m, anchor, {});
+  if (!with_bounces ||
+      with_bounces->consumed !=
+          std::vector<Block *>({anchor, nested, nested_rich, excess, legacy_bounced,
+                                rich_bounced})) {
+    return false;
+  }
+
+  m.include_bounces = false;
+  auto no_root_bounces = matcher_match(m, anchor, {});
+  return no_root_bounces &&
+         no_root_bounces->consumed == std::vector<Block *>({anchor, nested, nested_rich, excess});
 }
 
 // Build rejection preserves excess and bounce child links without attaching parents.
@@ -730,30 +821,77 @@ bool match_step_budget_throws() {
   }
 }
 
-// Frontier recursive chains past kMaxRecursiveSteps throw MatchDepthExceeded.
-bool recursive_step_limit_throws() {
-  CompiledMatcher matcher = opcode_matcher(kFoo, {"x"});
-  matcher.nodes.resize(3);
-  matcher.nodes[0].child = 1;
-  matcher.nodes[1].kind = NodeKind::Recursive;
-  matcher.nodes[1].strategy = RecStrategy::Frontier;
-  matcher.nodes[1].step = 2;
-  matcher.nodes[2].kind = NodeKind::Contract;
-  matcher.nodes[2].opcode = kFoo;
-  BlockArena arena;
-  Block *anchor = call(arena, kFoo);
-  Block *cur = anchor;
-  for (int i = 0; i < 130; ++i) {
-    Block *next = call(arena, kFoo);
-    cur->connect(next);
-    cur = next;
+// Frontier recursive chains accept exact 128 steps (with or without exit or
+// trailing non-step) and cleanly reject step 129 without throwing or mutating.
+bool recursive_step_limit_rejects_cleanly() {
+  auto make_matcher = [](bool with_exit) {
+    CompiledMatcher matcher = opcode_matcher(kFoo, {"x"});
+    matcher.nodes.resize(with_exit ? 4 : 3);
+    matcher.nodes[0].child = 1;
+    matcher.nodes[1].kind = NodeKind::Recursive;
+    matcher.nodes[1].strategy = RecStrategy::Frontier;
+    matcher.nodes[1].step = 2;
+    matcher.nodes[2].kind = NodeKind::Contract;
+    matcher.nodes[2].opcode = kFoo;
+    if (with_exit) {
+      matcher.nodes[1].exit = 3;
+      matcher.nodes[3].kind = NodeKind::Contract;
+      matcher.nodes[3].opcode = kBar;
+    }
+    return matcher;
+  };
+  auto build_chain = [](BlockArena &arena, int steps, std::optional<std::uint32_t> tail_op) {
+    Block *anchor = call(arena, kFoo, 0);
+    Block *cur = anchor;
+    for (int i = 0; i < steps; ++i) {
+      Block *next = call(arena, kFoo, i + 1);
+      cur->connect(next);
+      cur = next;
+    }
+    if (tail_op) {
+      cur->connect(call(arena, *tail_op, steps + 1));
+    }
+    return anchor;
+  };
+
+  // Exactly 128 steps without exit finishes normally.
+  {
+    BlockArena arena;
+    auto m = make_matcher(false);
+    Block *anchor = build_chain(arena, 128, std::nullopt);
+    auto res = matcher_match(m, anchor, {});
+    if (!res || res->consumed.size() != 129) return false;
   }
-  try {
-    (void)matcher_match(matcher, anchor, {});
-    return false;
-  } catch (const MatchDepthExceeded &) {
-    return true;
+  // Exactly 128 steps followed by an exit matches all 128 steps + exit.
+  {
+    BlockArena arena;
+    auto m = make_matcher(true);
+    Block *anchor = build_chain(arena, 128, kBar);
+    auto res = matcher_match(m, anchor, {});
+    if (!res || res->consumed.size() != 130) return false;
   }
+  // Exactly 128 steps followed by a non-step child finishes normally.
+  {
+    BlockArena arena;
+    auto m = make_matcher(false);
+    Block *anchor = build_chain(arena, 128, kBaz);
+    auto res = matcher_match(m, anchor, {});
+    if (!res || res->consumed.size() != 129) return false;
+  }
+  // 129 steps cleanly returns nullopt (no exception, no partial consumption), and
+  // the same matcher still matches a shorter chain afterwards.
+  {
+    BlockArena arena;
+    auto m = make_matcher(false);
+    Block *too_deep = build_chain(arena, 129, std::nullopt);
+    std::size_t budget = 10000;
+    auto rejected = matcher_match(m, too_deep, {}, &budget);
+    if (rejected.has_value() || budget >= 10000 || too_deep->parent != nullptr) return false;
+    Block *short_ok = build_chain(arena, 3, std::nullopt);
+    auto accepted = matcher_match(m, short_ok, {}, &budget);
+    if (!accepted || accepted->consumed.size() != 4) return false;
+  }
+  return true;
 }
 
 // A child edge takes only the first complete structural match in canonical
@@ -814,6 +952,79 @@ bool peek_parent_consuming_sibling_skips_anchor() {
          matched->consumed == std::vector<Block *>{first, second};
 }
 
+// Op heads require incoming envelopes by default, log op heads require
+// destination-less ext-out logs, and mixed anchors distinguish both on one op.
+bool op_and_log_op_envelope_directions() {
+  BlockArena arena;
+  Message ext_in_msg;
+  ext_in_msg.direction = "in";
+  EventNode ext_in_node;
+  ext_in_node.msg = &ext_in_msg;
+
+  Message int_in_msg;
+  int_in_msg.direction = "in";
+  int_in_msg.source = "0:" + std::string(64, '1');
+  int_in_msg.destination = "0:" + std::string(64, '2');
+  EventNode int_in_node;
+  int_in_node.msg = &int_in_msg;
+
+  Message out_with_dest_msg;
+  out_with_dest_msg.direction = "out";
+  out_with_dest_msg.destination = "0:" + std::string(64, '2');
+  EventNode out_with_dest_node;
+  out_with_dest_node.msg = &out_with_dest_msg;
+
+  Block *ext_in = call(arena, kFoo, 1, &ext_in_node);
+  Block *int_in = call(arena, kFoo, 2, &int_in_node);
+  Block *log_blk = call(arena, kFoo, 3, default_log_node());
+  Block *out_dest = call(arena, kFoo, 4, &out_with_dest_node);
+  Block *no_msg = call(arena, kFoo, 5, nullptr);
+
+  CompiledMatcher incoming = opcode_matcher(kFoo, {"x"});
+  if (!matcher_test_self(incoming, ext_in) || !matcher_match(incoming, ext_in, {})) return false;
+  if (!matcher_test_self(incoming, int_in) || !matcher_match(incoming, int_in, {})) return false;
+  if (matcher_test_self(incoming, log_blk) || matcher_match(incoming, log_blk, {})) return false;
+  if (matcher_test_self(incoming, out_dest) || matcher_test_self(incoming, no_msg)) return false;
+
+  CompiledMatcher log_m = opcode_matcher(kFoo, {"x"});
+  log_m.anchor_is_log = true;
+  log_m.nodes[0].is_log = true;
+  if (!matcher_test_self(log_m, log_blk) || !matcher_match(log_m, log_blk, {})) return false;
+  if (matcher_test_self(log_m, ext_in) || matcher_test_self(log_m, int_in)) return false;
+  if (matcher_test_self(log_m, out_dest) || matcher_test_self(log_m, no_msg)) return false;
+
+  CompiledMatcher mixed;
+  mixed.name = "mixed_dir";
+  mixed.produces = {"mixed_dir"};
+  mixed.anchor_kind = AnchorKind::Mixed;
+  mixed.anchor_opcodes.insert(kFoo);
+  mixed.anchor_branches.resize(2);
+  mixed.anchor_branches[0].is_op = true;
+  mixed.anchor_branches[0].opcode = kFoo;
+  mixed.anchor_branches[0].is_log = false;
+  mixed.anchor_branches[1].is_op = true;
+  mixed.anchor_branches[1].opcode = kFoo;
+  mixed.anchor_branches[1].is_log = true;
+  mixed.nodes.resize(1);
+  mixed.nodes[0].kind = NodeKind::Any;
+  if (!matcher_test_self(mixed, int_in) || !matcher_test_self(mixed, log_blk)) return false;
+  if (matcher_test_self(mixed, out_dest) || matcher_test_self(mixed, no_msg)) return false;
+
+  CompiledMatcher parent_m = opcode_matcher(kBar, {"x", "y"});
+  parent_m.nodes.resize(2);
+  parent_m.nodes[0].child = 1;
+  parent_m.nodes[1].kind = NodeKind::Contract;
+  parent_m.nodes[1].opcode = kFoo;
+  parent_m.nodes[1].is_log = true;
+  parent_m.nodes[1].slot = 1;
+  Block *root = call(arena, kBar, 0);
+  root->connect(int_in);
+  if (matcher_match(parent_m, root, {})) return false;
+  root->connect(log_blk);
+  auto matched = matcher_match(parent_m, root, {});
+  return matched && capture_is(*matched, 1, log_blk);
+}
+
 struct Case {
   const char *name;
   bool (*fn)();
@@ -859,10 +1070,13 @@ int run_walker_cases_test() {
       {"declarative_reject_when_stays_clean_with_aux_children",
        declarative_reject_when_stays_clean_with_aux_children},
       {"match_step_budget_throws", match_step_budget_throws},
-      {"recursive_step_limit_throws", recursive_step_limit_throws},
+      {"recursive_step_limit_rejects_cleanly", recursive_step_limit_rejects_cleanly},
       {"child_edge_takes_first_complete_match", child_edge_takes_first_complete_match},
       {"peek_parent_consuming_sibling_skips_anchor",
        peek_parent_consuming_sibling_skips_anchor},
+      {"op_and_log_op_envelope_directions", op_and_log_op_envelope_directions},
+      {"bounce_absorption_checks_bounced_and_rich_tag",
+       bounce_absorption_checks_bounced_and_rich_tag},
   };
 
   int failures = 0;

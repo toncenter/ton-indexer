@@ -5,12 +5,14 @@ import "lib/common.mch"
 import "lib/getgems.mch"
 
 opcode SaleUpdate          = 0x6C6C2080
+opcode SaleUpdateV4        = 0xFD135F7B
 opcode NftDiscovery        = 0x2FCB26A2
 opcode NftReportStaticData = 0x8B771735
 opcode NftSaleCancel       = 0x3
-opcode NftAuctionCancel    = 0x5616C572
-opcode NftAuctionFinish    = 0x20C9EB18
-opcode NftAuctionStop      = 0xB95616B6
+opcode NftAuctionV3Cancel  = 0x1
+opcode NftAuctionV3Finish  = 0x2
+opcode NftAuctionV4Cancel  = 0xB820E9C2
+opcode NftAuctionV4Finish  = 0xF373ACE5
 opcode TeleitemOutbid      = 0x557CEA20
 
 predicate sale_contract_deploy
@@ -28,7 +30,6 @@ fn finish_auction_result(nft_address, nft_collection, owner, trade_contract) = {
 
 fn sale_result(d, v4r1) = null if d == null else {
     full_price:              d.full_price
-    marketplace_address:     optional_address(d.marketplace_address)
     marketplace_fee_address: optional_address(d.fees.ref.marketplace_fee_address)
     marketplace_fee:         null if v4r1 else d.fees.ref.marketplace_fee
     royalty_address:         optional_address(d.fees.ref.royalty_address)
@@ -71,17 +72,22 @@ matcher nft_update_sale {
     produces nft_update_sale
     include_bounces false
 
-    op SaleUpdate @upd as SaleUpdateMessage
+    op [SaleUpdate, SaleUpdateV4] @upd as SaleUpdateMessage | SaleUpdateV4Message
 
     require sale = getgems_sale(upd.msg.destination)
+    let is_v4 = upd.data.opcode == 0xFD135F7B
+    let version = getgems_sale_version(sale.code_hash)
+    reject when is_v4 and version != 4
+    reject when (not is_v4) and version == 4
+    reject when upd.body == null
     failed when tx_failed(upd)
     out {
         sender:              upd.msg.source ?? addr_none()
         sale_contract:       upd.msg.destination ?? addr_none()
         nft_address:         account(sale.nft_address) ?? addr_none()
         new_full_price:      amount(upd.body.new_full_price)
-        new_marketplace_fee: amount(upd.body.new_mp_fee)
-        new_royalty_amount:  amount(upd.body.new_royalty_amount)
+        new_marketplace_fee: null if is_v4 else amount(upd.body.new_mp_fee)
+        new_royalty_amount:  null if is_v4 else amount(upd.body.new_royalty_amount)
         marketplace_address: mp(sale.marketplace_address)
     }
 }
@@ -114,6 +120,8 @@ matcher nft_put_on_sale {
     let ad = auction_data(init, getgems_auction_version(auction.code_hash))
     reject when sale != null and sd == null
     reject when sale == null and ad == null
+    # Fixprice v4r1 throws 459 on TON buy when full_price is zero; zero means TON disabled.
+    let sale_ton_disabled = sale != null and getgems_sale_version(sale.code_hash) == 4 and sd.full_price == 0
 
     produces switch {
         when sale != null => nft_put_on_sale out {
@@ -124,8 +132,8 @@ matcher nft_put_on_sale {
             listing_address:         account(listing.data.new_owner) ?? addr_none()
             sale_address:            sale_init.msg.destination ?? addr_none()
             query_id:                listing.data.query_id
-            full_price:              amount(sd.full_price)
-            marketplace_address:     mp(sd.marketplace_address)
+            full_price:              null if sale_ton_disabled else amount(sd.full_price)
+            marketplace_address:     mp(sale.marketplace_address)
             marketplace_fee_address: account(sd.marketplace_fee_address) ?? addr_none()
             marketplace_fee:         amount(sd.marketplace_fee)
             royalty_address:         account(sd.royalty_address) ?? addr_none()
@@ -173,29 +181,51 @@ matcher getgems_auction_bid {
         btype ton_transfer @bid
         btype call_contract @bid
     }
+      -> maybe or {
+             peek btype nft_transfer @settled
+             peek btype nft_purchase @settled
+         }
 
     let source = bid.msg.source
     reject when source == null
 
     let auction_addr = bid.msg.destination
     require auction = lookup nft_auction(auction_addr)
+    reject when is_jetton_auction(auction)
 
     let raw_op = bid.msg.opcode
     let body_op = ((raw_op + 4294967296) if raw_op < 0 else raw_op) if raw_op != null else null
-    let comment = bid.data.comment if bid.btype == "ton_transfer" else null
-    let cancel_text = comment in ["cancel", "finish", "stop"]
+    let cancel_text = (
+        msg_body_tail_eq(bid, "cancel", false)
+        or msg_body_tail_eq(bid, "finish", false)
+        or msg_body_tail_eq(bid, "stop", false)
+    )
+    let deploy_tail = msg_body_tail_eq(bid, "deploy", false)
     let version = getgems_auction_version(auction.code_hash)
     let v1_bidder = source != account(auction.nft_owner) and source != account(auction.mp_addr)
     reject when not (
         source != account(auction.nft_addr) and
-        ((version == 1 and v1_bidder) or (version == 2 and not cancel_text) or
-         (version == 3 and not cancel_text and not (body_op in [1, 2, 555])) or
-         (version == 4 and (body_op == null or body_op == 0 or body_op == 0x344EF025 or body_op == 0x9AF07447)))
+        ((version == 1 and v1_bidder) or
+         (version == 2 and not cancel_text and not deploy_tail) or
+         (version == 3 and not cancel_text and not deploy_tail and not (body_op in [1, 2, 3, 555])) or
+         (version == 4 and (body_op == null or body_op == 0 or body_op == 0x344EF025)))
     )
 
     let nft_addr = auction.nft_addr
     # NFT item lookup miss keeps the bid row with null item index and collection.
     let item = lookup nft_item(nft_addr)
+    let settled_nft = (
+        account(settled.data.nft.address) if settled.btype == "nft_transfer"
+        else account(settled.data.nft_address)
+    ) if settled != null else null
+    # An immediate max-bid settlement transfers the NFT to the winning bidder within the same trace.
+    let settled_here = (
+        settled != null and not settled.failed
+        and settled_nft == account(nft_addr)
+        and account(settled.data.prev_owner) == account(auction_addr)
+        and account(settled.data.new_owner) == source
+    )
+    reject when item != null and account(item.owner_address) != account(auction_addr) and not settled_here
 
     failed when bid.failed or (bid.btype == "call_contract" and tx_failed(bid))
     out {
@@ -224,12 +254,13 @@ matcher auction_bid {
     reject when source == null or not (body_op == null or body_op == 0)
 
     let nft_addr = bid.msg.destination
-    # NFT item lookup miss keeps a Fragment bid row with null item index and collection.
     let item = lookup nft_item(nft_addr)
     let dns = is_dns_item(item)
-    let fragment = is_teleitem(nft_addr)
+    let fragment = is_teleitem(nft_addr, item)
     reject when not (dns or fragment)
     reject when lookup nft_auction(nft_addr) != null
+    # Telemint treats an exact 80-bit op 0 "#topup" body with zero refs as a balance top-up, not a bid.
+    reject when fragment and body_op == 0 and msg_body_tail_eq(bid, "#topup", true)
 
     # With no auction running, the .ton item rejects a payment from anyone but the owner with exit 406;
     # that payment stays a transfer.
@@ -280,11 +311,16 @@ matcher auction_outbid {
 matcher nft_cancel_sale {
     produces nft_cancel_sale
 
-    op NftSaleCancel @cancel
+    xor {
+        op NftSaleCancel @cancel
+        btype ton_transfer @cancel
+    }
       -> peek btype nft_transfer @ret
 
+    reject when cancel.btype == "ton_transfer" and (cancel.msg.opcode != 0 or cancel.data.comment != "cancel")
     require sale = getgems_sale(cancel.msg.destination)
     reject when account(ret.data.nft.address) != account(sale.nft_address)
+    reject when cancel.btype == "ton_transfer" and account(ret.data.new_owner) != account(sale.nft_owner_address)
     failed when tx_failed(cancel)
     out {
         nft_address:         ret.data.nft.address
@@ -300,13 +336,19 @@ matcher nft_finish_auction {
 
     xor {
         btype ton_transfer @cancel
-        op NftAuctionStop @cancel
-        op NftAuctionFinish @cancel
+        op NftAuctionV3Finish @cancel
+        op NftAuctionV4Finish @cancel
     }
       -> peek btype nft_purchase @ret
 
-    reject when cancel.btype == "ton_transfer" and not (cancel.data.comment in ["finish", "stop"])
     require auction = getgems_auction(cancel.msg.destination)
+    let version = getgems_auction_version(auction.code_hash)
+    # Auction v4r1 treats text comments as bids, not finish commands.
+    reject when cancel.btype == "ton_transfer" and (version == 4 or not (cancel.data.comment in ["finish", "stop"]))
+    reject when cancel.btype == "call_contract" and (
+        (cancel.data.opcode == 0x2 and version != 3)
+        or (cancel.data.opcode == 0xF373ACE5 and version != 4)
+    )
     reject when account(ret.data.nft_address) != account(auction.nft_addr)
     failed when tx_failed(cancel)
     let finish = finish_auction_result(ret.data.nft_address, ret.data.collection_address, ret.data.new_owner, cancel.msg.destination ?? addr_none())
@@ -324,20 +366,30 @@ matcher nft_cancel_auction {
 
     xor {
         btype ton_transfer @cancel
-        op NftAuctionCancel @cancel
-        op NftAuctionFinish @cancel
-        op NftAuctionStop @cancel
+        op NftAuctionV3Cancel @cancel
+        op NftAuctionV3Finish @cancel
+        op NftAuctionV4Cancel @cancel
+        op NftAuctionV4Finish @cancel
     }
       -> peek btype nft_transfer @ret
 
-    reject when cancel.btype == "ton_transfer" and not (cancel.data.comment in ["cancel", "finish", "stop"])
     require auction = getgems_auction(cancel.msg.destination)
+    let version = getgems_auction_version(auction.code_hash)
+    reject when cancel.btype == "ton_transfer" and (version == 4 or not (cancel.data.comment in ["cancel", "finish", "stop"]))
+    reject when cancel.btype == "call_contract" and (
+        (cancel.data.opcode in [0x1, 0x2] and version != 3)
+        or (cancel.data.opcode in [0xB820E9C2, 0xF373ACE5] and version != 4)
+    )
     reject when account(ret.data.nft.address) != account(auction.nft_addr)
     failed when tx_failed(cancel)
     let finish = finish_auction_result(ret.data.nft.address, ret.data.nft.collection.address, ret.data.new_owner, cancel.msg.destination ?? addr_none())
+    let is_finish = (
+        (cancel.btype == "ton_transfer" and (cancel.data.comment in ["finish", "stop"]))
+        or (cancel.btype == "call_contract" and (cancel.data.opcode in [0x2, 0xF373ACE5]))
+    )
 
     produces switch {
-        when (cancel.btype == "ton_transfer" and (cancel.data.comment in ["finish", "stop"])) or (cancel.btype == "call_contract" and (cancel.data.opcode in [0xB95616B6, 0x20C9EB18])) => nft_finish_auction out {
+        when is_finish => nft_finish_auction out {
             nft_address:         finish.nft_address
             nft_collection:      finish.nft_collection
             owner:               finish.owner

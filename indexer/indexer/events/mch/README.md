@@ -31,7 +31,7 @@ The engine links those tables.
 It never reads `.mch` or JSON at run time, so changing a spec means rebuilding.
 
 At run time the engine builds a block tree from the trace.
-Leaf construction makes one `call_contract`, `ton_transfer` or `tick_tock` block per event node and hangs marker blocks off it: `contract_deploy` when the transaction activated the account, `gasless_request` when a relayer paid for a signed wallet request.
+Leaf construction makes one `call_contract`, `ton_transfer` or `tick_tock` block per event node and hangs marker blocks off it: `contract_deploy` on an inbound message whose transaction activated the account, `gasless_request` when a relayer paid for a signed wallet request.
 Matchers then run in manifest order.
 Each matcher gets a fresh breadth-first traversal, tests its anchor, walks its pattern, and on success runs its build program to produce one typed block that later matchers can consume.
 `ClassifyCore.h::classify_schema_trace` is the single entry a host calls; it returns one trace outcome, the action rows, the matchers that fired, and a rescue row.
@@ -226,10 +226,12 @@ The opcode-set spelling is the readable one:
 
 | Form | Matches |
 |---|---|
-| `op IDENT` | a `call_contract` block with that opcode |
+| `op IDENT` | an incoming `call_contract` block with that opcode |
+| `log op IDENT` | an external-out log (`direction == "out"`, null destination) with that opcode |
 | `btype IDENT` | a block whose btype equals `IDENT` |
 | `pred IDENT` | a block satisfying the named host predicate |
-| `op [A, B]` | a `call_contract` block whose opcode is any member |
+| `op [A, B]` / `log op [A, B]` | an incoming or external-out log `call_contract` block whose opcode is any member |
+| `bounce` | an incoming legacy (`0xffffffff`) or rich (`0xfffffffe`) bounce with `.msg.bounced` (child/nested edges only, not a standalone matcher anchor) |
 | `any` | any block |
 
 A `btype` head must name a leaf btype the engine builds itself (`call_contract`, `contract_deploy`, `gasless_request`, `jetton_transfer`, `root`, `tick_tock`, `ton_transfer`) or a btype some matcher's `produces` names.
@@ -331,7 +333,7 @@ The preferred spelling is the annotation on the capture itself, `@transfer as Nf
 This is where async-data disambiguation belongs, because a lookup cannot run inside `where`.
 
 ```mch
-    reject when nft == null or (nft.code_hash != "i1/8nr/TkGTY1fVuRlnIJrt1k5I/XKSHKL5NYK9vUfk=" and nft.collection_address != "0:B774D95EB20543F186C06B371AB88AD704F7E256130CAF96189368A7D0CB6CCF")
+    reject when not is_dns_item(nft)
 ```
 
 `failed when expr` sets the produced block's `failed` flag rather than abandoning the match.
@@ -343,7 +345,6 @@ A block-level failure flag and an aborted transaction are two different facts, a
 ```mch
 export fn tx_failed(x) = tx_aborted(x) ?? false
 
-# The block failure flag or an aborted transaction; tx_failed alone reads only the abort.
 export fn any_failed(x) = x.failed or tx_failed(x)
 ```
 
@@ -466,10 +467,10 @@ A miss in both tiers is `null`; a tier-2 read that fails logs one WARNING and re
 | `jetton_wallet` | yes | yes | `balance`, `address`, `owner`, `jetton` |
 | `nft_item` | yes | yes | `address`, `init`, `index`, `collection_address`, `owner_address`, `content`, `code_hash` |
 | `nft_sale` | yes | yes | `marketplace_address`, `nft_address`, `full_price`, `nft_owner_address`, `code_hash` |
-| `nft_auction` | yes | yes | `mp_addr`, `nft_addr`, `last_bid`, `nft_owner`, `code_hash` |
+| `nft_auction` | yes | yes | `mp_addr`, `nft_addr`, `last_bid`, `last_member`, `nft_owner`, `code_hash`, `jetton_wallet`, `jetton_master` |
 | `dedust_pool` | yes | yes | `assets`, each `{is_ton, address}` |
 | `nominator_pool` | yes | yes | `address` |
-| `multisig_order` | yes | yes | `signers` |
+| `multisig_order` | yes | yes | `signers`, `multisig_address` |
 | `telemint_item` | yes | yes | `address` |
 | `jvault_assets` | no | yes | the chained stake wallet, pool and lock wallet record |
 | `code_hash` | no | yes | the account's code hash as a padded base64 string |

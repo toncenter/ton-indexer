@@ -259,7 +259,7 @@ actions:
     data:
       dst_eid: 30343
       dst_oapp: "0x170725394aa56136fbd27d0ce31d8a98e0f8ae72a4d2379b5dde83e211a2d5fa"
-      guid: "0x9dc8c0fd5c765d02cf9b213b0f1e39b8617dd76cda4e7497bed59f0e31557cd"
+      guid: "0x09dc8c0fd5c765d02cf9b213b0f1e39b8617dd76cda4e7497bed59f0e31557cd"
       message: "0x000250a601239531b76da161315c6cdf9885e875c5b169c032f013933b2a11f0366c00000012d8f40845"
       nonce: 729
       src_eid: 30101

@@ -37,8 +37,8 @@ matcher coffee_create_pool {
       -> op CoffeeCreatePoolRequest @request as CoffeeCreatePoolRequest
         -> op CoffeeDeploy @deploy
           -> { op JettonInternalTransfer -> maybe op Excess
-             ; op CoffeeDepositLiquiditySuccessfulEvent @success as CoffeeDepositLiquiditySuccessfulEvent
-             ; maybe op CoffeeNotification -> maybe op CoffeeNotificationCallback }
+             ; log op CoffeeDepositLiquiditySuccessfulEvent @success as CoffeeDepositLiquiditySuccessfulEvent
+             ; maybe op CoffeeNotification -> maybe log op CoffeeNotificationCallback }
 
 
     let provided  = creator.data.provided_asset

@@ -166,6 +166,7 @@ actions:
       is_refund: false
       legs:
         - amount: 0
+          asset: 0:65AAC9B5E380EAE928DB3C8E238D9BC0D61A9320FDC2BC7A2F6C87D6FEDF9208
         - amount: 1450955367659
           dex_wallet: 0:1309FE836D986792A1AF59F560E168E02E84B4276191498EFF0C1C78C877A7C5
       protocol: dedust_v2

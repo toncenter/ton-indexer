@@ -141,7 +141,7 @@ schema::MultisigOrderData to_schema(const MultisigOrder::Result &r) {
   v.approvals_num = r.approvals_num;
   v.expiration_date = r.expiration_date;
 // Omit `order`: its child cells cannot outlive the borrowed shard state.
-// The `multisig_order` lookup exposes only `signers`.
+// The `multisig_order` lookup exposes `signers` and `multisig_address`.
   v.signers = r.signers;
   return v;
 }

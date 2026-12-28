@@ -73,6 +73,8 @@ BOC-valued fields render as the cell hash.
 
 Fixture-path code-hash gates read the `code_hashes` map; `code_hashes` added by hand from `VESTING_CONTRACT_CODE_HASH`: 03RZCW7m, 03XZQ1Ck, 1NL0tCMr, IG3rAERJ.
 NftSale/NftAuction `code_hash` added by hand from toncenter v3 account state: EzvOGPJe, F73aJsg-, LQB6Qv2a, M2rUrfJX, Mk9O4OZz, _4VnZDY_, mG5NGg-.
+WalletTg `code_hashes` added by hand: Uc8KYt0t (3 deploying destinations from nested `StateInit` code cells), jFObmtSq (verified via testnet toncenter v3 tx `0H5D3xdC6NdacUiYr8+UxD8GXdXeo5VTWS7fnhO5PrY=` at MC `80864992`).
+DedustPool `assets` added by hand (verified via `get_pool_data` / `StateInit` hash): 846TnKmL (`0:1309FE…`: `[0:65AAC9…, TON]`), tJchcmap (`0:258C66…`: `[TON, 0:3A9F12…]`), a4iGagV3 (`0:5BED1D…`: `[TON, 0:3A3B00…]`).
 
 A fixture note is an optional one-line scenario of at most 100 characters. Only
 synthetic fixtures prefix the note with `synthetic: `; chain and API-built

@@ -2,6 +2,32 @@
 # note: synthetic: A jetton first withdrawal classifies as a STON.fi v2 liquidity withdrawal
 # trace: 2A6gaaOSYPd3T1kNyeZWRIA51Lk36WzWxG8ZKwD-dWo=
 actions:
+  - type: call_contract
+    anchor: call_contract#01f3835d@630
+    id: q4rZHPUXQY6AtAxgN5dQhrP7ZACU0Epz3YqSG/H/7II=
+    success: true
+    source: 0:6666666666666666666666666666666666666666666666666666666666666666
+    source_secondary: null
+    destination: 0:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 1000000000
+    opcode: 0x01f3835d
+    tx_hashes:
+      - vnqYjmBhMPzJa/0JEaG3F4tuxkgxd+RDROnqhWwYusU=
+      - H4zTbGFa3pHGFPYVwLcBBUtohx3MvEZ4jCeKSPmkcg8=
+    accounts:
+      - 0:6666666666666666666666666666666666666666666666666666666666666666
+      - 0:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+    start_lt: 630
+    end_lt: 630
+    start_utime: 1630
+    end_utime: 1630
+    mc_seqno_end: 0
   - type: dex_withdraw_liquidity
     matcher: stonfi_v2_withdraw
     anchor: dex_withdraw_liquidity@200
@@ -27,6 +53,7 @@ actions:
           dex_wallet: 0:FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
           user_jetton_wallet: 0:2222222222222222222222222222222222222222222222222222222222222222
         - amount: 7000000000
+          asset: 0:7777777777777777777777777777777777777777777777777777777777777777
           dex_jetton_wallet: 0:5555555555555555555555555555555555555555555555555555555555555555
           dex_wallet: 0:4444444444444444444444444444444444444444444444444444444444444444
           user_jetton_wallet: 0:6666666666666666666666666666666666666666666666666666666666666666
@@ -34,7 +61,6 @@ actions:
       tokens_burnt: 5000000
     tx_hashes:
       - Ib2z1E8lOmcyvssFbaG1Mt7fXdmi3ExrE5DVyoVSwSo=
-      - H4zTbGFa3pHGFPYVwLcBBUtohx3MvEZ4jCeKSPmkcg8=
       - J4QHUqe/GxMZDlWxUDpvwHOfUjs9f+J5DJzflQ2rWDg=
       - Rv3kQjogY/f4Y0wlfYWoFUtA/t4q761bapKrGYCsf/Y=
       - TMuTL6NauNSLcza59doMbQedh74EhfhmWJ6YCPR27qo=
@@ -56,7 +82,7 @@ actions:
       - 0:EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
       - 0:FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
     start_lt: 200
-    end_lt: 630
+    end_lt: 620
     start_utime: 1200
-    end_utime: 1630
+    end_utime: 1620
     mc_seqno_end: 0

@@ -31,6 +31,13 @@ inline Value minimal_hex(td::uint64 value) {
   return minimal_hex(td::make_refint(value));
 }
 
+inline Value hex256(const td::RefInt256 &value) {
+  if (value.is_null()) {
+    return Value::null();
+  }
+  return Value::make_str("0x" + td::hex_string(value, /*upcase=*/false, /*zero_pad=*/64));
+}
+
 // Hex-encode only the root cell's bits, zero-padding the final partial byte.
 inline Value root_bits_hex(const vm::CellSlice &slice) {
   const unsigned bit_count = slice.size();

@@ -31,6 +31,7 @@ struct CompiledNode {
   NodeKind kind{NodeKind::Any};
   int global_id{-1};  // artifact-global node index (key of the generated where table)
   std::uint32_t opcode{0};   // contract (unsigned 32)
+  bool is_log{false};        // contract: ext-out log instead of incoming message
   std::string btype;         // block_type
   std::string pred_name;     // pred kind (host predicate)
   std::string where_name;    // named `where` predicate (host predicate)
@@ -57,6 +58,7 @@ struct CompiledMatcher {
 
   AnchorKind anchor_kind{AnchorKind::OpcodeSet};
   std::unordered_set<std::uint32_t> anchor_opcodes;
+  bool anchor_is_log{false};  // OpcodeSet anchor: ext-out log instead of incoming
   std::unordered_set<std::string> anchor_btypes;
   std::string anchor_pred;  // Pred-kind anchor's predicate name
 
@@ -66,6 +68,7 @@ struct CompiledMatcher {
   // (and the head/pred pairing) has to survive into the table.
   struct AnchorBranch {
     bool is_op{false};
+    bool is_log{false};
     std::uint32_t opcode{0};
     std::string btype;
     std::string where;  // host predicate name, empty when the branch has none

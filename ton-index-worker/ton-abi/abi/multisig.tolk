@@ -14,7 +14,7 @@ struct (0xf718510f) MultisigNewOrder {
 struct (0x9c73fba2) MultisigInitOrder {
     _query_id: bits64;
     _threshold: bits8;
-    _signers: cell?;
+    _signers: cell;
     _expiration_date: bits48;
     order: cell;
     approve_on_init: bool;

@@ -14,7 +14,7 @@ matcher teleitem_start_auction {
     op TeleitemStartAuction @auction as TeleitemStartAuction -> maybe op TeleitemOk
 
     require nft = lookup nft_item(auction.msg.destination)
-    reject when not is_teleitem(auction.msg.destination)
+    reject when not is_teleitem(auction.msg.destination, nft)
     let item  = auction.msg.destination ?? addr_none()
     let owner = auction.msg.source ?? addr_none()
     failed when tx_failed(auction)
@@ -44,7 +44,7 @@ matcher teleitem_cancel_auction {
     op TeleitemCancelAuction @cancel -> maybe op TeleitemOk
 
     require nft = lookup nft_item(cancel.msg.destination)
-    reject when not is_teleitem(cancel.msg.destination)
+    reject when not is_teleitem(cancel.msg.destination, nft)
     let item = cancel.msg.destination ?? addr_none()
     failed when tx_failed(cancel)
     out {

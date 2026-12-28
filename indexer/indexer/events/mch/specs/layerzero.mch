@@ -39,7 +39,7 @@ matcher layerzero_receive {
                          -> { maybe op LayerZeroEventMsgBody
                             ; maybe btype ton_transfer } } }
 
-    reject when not ((execute.body.packet.path.dst_oapp == addr_hash_hex(execute.msg.destination)) ?? false)
+    reject when execute.body == null or execute.body.packet.path.dst_oapp != addr_hash_hex(execute.msg.destination)
     out {
         sender:  prepare.msg.source
         channel: execute.msg.source
@@ -70,7 +70,7 @@ matcher layerzero_send {
                      -> { maybe op LayerZeroEventMsgBody
                         ; maybe btype ton_transfer } }
 
-    reject when not ((oapp_callback.body.lz_send.packet.path.src_oapp == addr_hash_hex(endpoint_send.msg.source)) ?? false)
+    reject when oapp_callback.body == null or oapp_callback.body.lz_send.packet.path.src_oapp != addr_hash_hex(endpoint_send.msg.source)
     out {
         initiator: endpoint_send.msg.source
         packet_data: {
@@ -125,7 +125,7 @@ matcher layerzero_commit_packet {
     reject when msglib_callback == null
     out {
         sender:            uln_commit.msg.source
-        uln:               uln_connection_commit.msg.destination
+        uln:               uln_commit.msg.destination
         uln_connection:    uln_connection_commit.msg.destination
         endpoint:          endpoint_commit.msg.destination
         channel:           channel_commit.msg.destination

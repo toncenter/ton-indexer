@@ -670,10 +670,10 @@ actions:
           dex_jetton_wallet: 0:871DA9215B14902166F0EA2A16DB56278D528108377F8158C5F4CCFDFDD22E17
         - asset: 0:B113A994B5024A16719F69139328EB759596C38A25F59028B146FECDC3621DFE
           dex_jetton_wallet: 0:ACAD45796724B3F00AD42A4311B20667DA4BE28A43951587A381F73AA9552209
-      lp_fee_base: 15
-      lp_fee_current: 15
+      lp_fee_base: 30
+      lp_fee_current: 30
       pool_active: true
-      protocol_fee: 33268
+      protocol_fee: 1000
       tick_spacing: 60
     tx_hashes:
       - uo7DxNgFAvSgLKNLrfqdTHiXDaApTQ4vt3kQuz/8qSk=
@@ -712,10 +712,10 @@ actions:
           dex_jetton_wallet: 0:912CB3D915C24E910A94F0A6B769EE6D008BF5AD35F4AAD1E0CFF2237AA0374F
         - asset: 0:B113A994B5024A16719F69139328EB759596C38A25F59028B146FECDC3621DFE
           dex_jetton_wallet: 0:ACAD45796724B3F00AD42A4311B20667DA4BE28A43951587A381F73AA9552209
-      lp_fee_base: 15
-      lp_fee_current: 15
+      lp_fee_base: 30
+      lp_fee_current: 30
       pool_active: true
-      protocol_fee: 33268
+      protocol_fee: 1000
       tick_spacing: 60
     tx_hashes:
       - uo7DxNgFAvSgLKNLrfqdTHiXDaApTQ4vt3kQuz/8qSk=
@@ -750,14 +750,14 @@ actions:
     data:
       initial_price_x96: 2159938633973433351177391787024
       legs:
-        - asset: 0:2F956143C461769579BAEF2E32CC2D7BC18283F40D20BB03E432CD603AC33FFC
-          dex_jetton_wallet: 0:3E49B65A5300D3A2D2C1D8232A88B1C0F721D1734EC98C8C980AF48FA41FB124
         - asset: 0:949C4C66760C002800E2FA3D8A3CA4E1C90A9373B53AE7472033483BF14CD95E
           dex_jetton_wallet: 0:871DA9215B14902166F0EA2A16DB56278D528108377F8158C5F4CCFDFDD22E17
-      lp_fee_base: 15
-      lp_fee_current: 15
+        - asset: 0:2F956143C461769579BAEF2E32CC2D7BC18283F40D20BB03E432CD603AC33FFC
+          dex_jetton_wallet: 0:3E49B65A5300D3A2D2C1D8232A88B1C0F721D1734EC98C8C980AF48FA41FB124
+      lp_fee_base: 30
+      lp_fee_current: 30
       pool_active: true
-      protocol_fee: 33268
+      protocol_fee: 1000
       tick_spacing: 60
     tx_hashes:
       - uo7DxNgFAvSgLKNLrfqdTHiXDaApTQ4vt3kQuz/8qSk=
@@ -796,10 +796,10 @@ actions:
           dex_jetton_wallet: 0:6C2562DA5419A2C1F9DBD9DEABD309DA0F9AE0232186E1CE3EE0BEFE335BBC42
         - asset: 0:949C4C66760C002800E2FA3D8A3CA4E1C90A9373B53AE7472033483BF14CD95E
           dex_jetton_wallet: 0:871DA9215B14902166F0EA2A16DB56278D528108377F8158C5F4CCFDFDD22E17
-      lp_fee_base: 15
-      lp_fee_current: 15
+      lp_fee_base: 30
+      lp_fee_current: 30
       pool_active: true
-      protocol_fee: 33268
+      protocol_fee: 1000
       tick_spacing: 60
     tx_hashes:
       - uo7DxNgFAvSgLKNLrfqdTHiXDaApTQ4vt3kQuz/8qSk=
@@ -838,10 +838,10 @@ actions:
           dex_jetton_wallet: 0:09BBE265C7C26E172D08818A5ABA2497C99A6F78BBFAC05AE5EACEB177354115
         - asset: 0:949C4C66760C002800E2FA3D8A3CA4E1C90A9373B53AE7472033483BF14CD95E
           dex_jetton_wallet: 0:871DA9215B14902166F0EA2A16DB56278D528108377F8158C5F4CCFDFDD22E17
-      lp_fee_base: 15
-      lp_fee_current: 15
+      lp_fee_base: 30
+      lp_fee_current: 30
       pool_active: true
-      protocol_fee: 33268
+      protocol_fee: 1000
       tick_spacing: 60
     tx_hashes:
       - uo7DxNgFAvSgLKNLrfqdTHiXDaApTQ4vt3kQuz/8qSk=

@@ -185,19 +185,12 @@ constexpr std::pair<const char *, int> kTelemintItemCodes[] = {
 };
 
 // The item address is the one its collection derives for a telemint item code (empty initial state).
-bool is_telemint_item(const Value &nft) {
-  const Value *addr = nft.field("address");
-  const Value *idx = nft.field("index");
-  const Value *coll = nft.field("collection");
-  const Value *coll_addr = coll != nullptr && !coll->is_null() ? coll->field("address") : nullptr;
-  if (addr == nullptr || idx == nullptr || coll_addr == nullptr) {
-    return false;
-  }
-  td::RefInt256 index = idx->t == VType::Int   ? idx->num
-                        : idx->t == VType::Str ? td::dec_string_to_int256(idx->str)
-                                               : td::RefInt256{};
-  auto r_item = block::StdAddress::parse(td::Slice(addr->str));
-  auto r_coll = block::StdAddress::parse(td::Slice(coll_addr->str));
+bool is_telemint_address(const std::string &item_str, const Value &idx, const std::string &coll_str) {
+  td::RefInt256 index = idx.t == VType::Int   ? idx.num
+                        : idx.t == VType::Str ? td::dec_string_to_int256(idx.str)
+                                              : td::RefInt256{};
+  auto r_item = block::StdAddress::parse(td::Slice(item_str));
+  auto r_coll = block::StdAddress::parse(td::Slice(coll_str));
   if (index.is_null() || r_item.is_error() || r_coll.is_error()) {
     return false;
   }
@@ -224,7 +217,32 @@ bool is_telemint_item(const Value &nft) {
   return false;
 }
 
+bool is_telemint_item(const Value &nft) {
+  const Value *addr = nft.field("address");
+  const Value *idx = nft.field("index");
+  const Value *coll = nft.field("collection");
+  const Value *coll_addr = coll != nullptr && !coll->is_null() ? coll->field("address") : nullptr;
+  if (addr == nullptr || idx == nullptr || coll_addr == nullptr) {
+    return false;
+  }
+  return is_telemint_address(addr->str, *idx, coll_addr->str);
+}
+
 }  // namespace
+
+EvalResult is_telemint_item_host(BuildEnv &, const std::vector<Value> &args) {
+  auto addr_of = [](const Value &v) -> const std::string * {
+    if (v.t == VType::Str && !v.str.empty()) return &v.str;
+    if (v.t == VType::Account && !v.addr_none && !v.str.empty()) return &v.str;
+    return nullptr;
+  };
+  const std::string *item_addr = addr_of(args[0]);
+  const std::string *coll_addr = addr_of(args[2]);
+  if (item_addr == nullptr || coll_addr == nullptr || args[1].is_null()) {
+    return rt_ok(Value::make_bool(false));
+  }
+  return rt_ok(Value::make_bool(is_telemint_address(*item_addr, args[1], *coll_addr)));
+}
 
 // nft_item metadata projection (get_nft_data + Fragment URI split). Null when
 // the item is unknown so `require` rejects.
@@ -330,7 +348,9 @@ void nft_transfer_parent_absorb(Block *produced, const ShaperMatch &) {
     }
   } else if (prev->btype == mch::btype::kCallContract) {
     const Value *src = prev->data.field("source");
-    if (src == nullptr || src->is_null()) {
+    const Value *buy_cmd = produced->data.field("sale_buy_command");
+    bool is_sale_buy = buy_cmd != nullptr && buy_cmd->t == VType::Bool && buy_cmd->boolean;
+    if (src == nullptr || src->is_null() || is_sale_buy) {
       parent = prev;
     }
   }
@@ -340,7 +360,7 @@ void nft_transfer_parent_absorb(Block *produced, const ShaperMatch &) {
   }
 }
 
-// True when the block's event nodes deploy exactly one distinct account.
+// True when the block's inbound event nodes deploy exactly one distinct account.
 // Repeated deployment nodes for the same normalized account still count once.
 // Frozen-to-active transactions qualify here even though they do not create the
 // separate contract_deploy side-effect block.
@@ -350,7 +370,10 @@ bool single_contract_deploy(const Block *b) {
   }
   std::set<std::string> deployed;
   for (const EventNode *n : b->event_nodes) {
-    const Transaction *tx = n != nullptr ? n->tx : nullptr;
+    if (n == nullptr || n->msg == nullptr || n->msg->direction != "in") {
+      continue;
+    }
+    const Transaction *tx = n->tx;
     if (tx == nullptr || tx->orig_status == "active" || tx->end_status != "active") {
       continue;
     }
@@ -377,6 +400,33 @@ EvalResult nft_ownership_accepted(BuildEnv &env, const std::vector<Value> &args)
                                   tx->compute_exit_code == 0));
   }
   return rt_ok(Value::make_bool(false));
+}
+
+// True when the message body root slice has a 32-bit opcode followed by exact ASCII tail bytes.
+EvalResult msg_body_tail_eq(BuildEnv &, const std::vector<Value> &args) {
+  const Block *b = as_block(args[0]);
+  if (b == nullptr || args[1].t != VType::Str || args[2].t != VType::Bool) {
+    return rt_ok(Value::make_bool(false));
+  }
+  auto r_cell = block_body(b);
+  if (r_cell.is_error()) {
+    return rt_ok(Value::make_bool(false));
+  }
+  auto r_cs = ordinary_cell_slice(r_cell.ok());
+  if (r_cs.is_error()) {
+    return rt_ok(Value::make_bool(false));
+  }
+  vm::CellSlice cs = r_cs.move_as_ok();
+  const std::string &want = args[1].str;
+  if (cs.size() != 32 + want.size() * 8 || (args[2].boolean && cs.size_refs() != 0) ||
+      !cs.advance(32)) {
+    return rt_ok(Value::make_bool(false));
+  }
+  std::string actual(want.size(), '\0');
+  if (!cs.fetch_bytes(reinterpret_cast<unsigned char *>(actual.data()), want.size())) {
+    return rt_ok(Value::make_bool(false));
+  }
+  return rt_ok(Value::make_bool(actual == want));
 }
 
 }  // namespace mch

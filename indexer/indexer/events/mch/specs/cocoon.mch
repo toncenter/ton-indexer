@@ -25,20 +25,21 @@ opcode CocoonOwnerClientWithdraw        = 0xDA068E78
 matcher cocoon_worker_payout {
     produces cocoon_worker_payout
 
-    op [CocoonPayoutPayload, CocoonLastPayoutPayload] @start as CocoonLastPayoutPayload | CocoonPayoutPayload
+    op [CocoonPayoutPayload, CocoonLastPayoutPayload] @start as CocoonSignedMessage
       -> op CocoonWorkerProxyRequest @wreq as CocoonWorkerProxyRequest
          -> { op CocoonPayout @payout
             ; maybe op CocoonReturnExcessesBack }
 
-    failed when tx_failed(payout)
+    let payload = parse? start.body.signed_data_cell as CocoonLastPayoutPayload | CocoonPayoutPayload
+    failed when tx_failed(payout) and (payout.msg.bounce ?? false)
     out {
-        proxy_contract:   start.msg.source ?? addr_none()
+        proxy_contract:   wreq.msg.destination ?? addr_none()
         worker_contract:  start.msg.destination ?? addr_none()
-        worker_owner:     account(wreq.body.owner_address) ?? addr_none()
+        worker_owner:     payout.msg.destination ?? addr_none()
         payout_type:      "last" if start.data.opcode == 0xF5F26A36 else "regular"
         query_id:         start.body.query_id
-        new_tokens:       start.body.new_tokens
-        expected_address: ext_addr_str(start.body.expected_my_address)
+        new_tokens:       payload.new_tokens
+        expected_address: ext_addr_str(payload.expected_my_address)
         payout_amount:    amount(payout.msg.value)
         worker_state:     wreq.body.state
         worker_tokens:    wreq.body.tokens
@@ -50,13 +51,13 @@ matcher cocoon_proxy_payout {
 
     op CocoonExtProxyPayoutRequest @req as CocoonExtProxyPayoutRequest
       -> { op CocoonPayout @payout
-         ; op CocoonReturnExcessesBack }
+         ; op CocoonReturnExcessesBack @excess }
 
-    failed when tx_failed(payout)
+    failed when tx_failed(payout) and (payout.msg.bounce ?? false)
     out {
         proxy_contract:     req.msg.destination ?? addr_none()
         proxy_owner:        payout.msg.destination ?? addr_none()
-        excesses_recipient: account(req.body.send_excesses_to) ?? addr_none()
+        excesses_recipient: excess.msg.destination ?? addr_none()
         query_id:           req.body.query_id
     }
 }
@@ -64,17 +65,18 @@ matcher cocoon_proxy_payout {
 matcher cocoon_proxy_charge {
     produces cocoon_proxy_charge
 
-    op CocoonChargePayload @charge as CocoonChargePayload
+    op CocoonChargePayload @charge as CocoonSignedMessage
       -> { op CocoonReturnExcessesBack
          ; op CocoonClientProxyRequest @client_request }
 
+    let payload = parse? charge.body.signed_data_cell as CocoonChargePayload
     failed when tx_failed(charge)
     out {
-        proxy_contract:   charge.msg.destination ?? addr_none()
-        client_contract:  client_request.msg.destination ?? addr_none()
+        proxy_contract:   client_request.msg.destination ?? addr_none()
+        client_contract:  charge.msg.destination ?? addr_none()
         query_id:         charge.body.query_id
-        new_tokens_used:  charge.body.new_tokens_used
-        expected_address: ext_addr_str(charge.body.expected_my_address)
+        new_tokens_used:  payload.new_tokens_used
+        expected_address: ext_addr_str(payload.expected_my_address)
     }
 }
 
@@ -89,7 +91,7 @@ matcher cocoon_client_top_up {
     out {
         client_contract: topup.msg.destination ?? addr_none()
         proxy_contract:  preq.msg.destination ?? addr_none()
-        sender:          account(topup.body.send_excesses_to) ?? addr_none()
+        sender:          topup.msg.source ?? addr_none()
         query_id:        topup.body.query_id
         top_up_amount:   amount(topup.body.top_up_amount)
     }
@@ -130,7 +132,7 @@ matcher cocoon_client_register {
     failed when tx_failed(reg)
     out {
         client_contract: reg.msg.destination ?? addr_none()
-        owner:           account(reg.body.send_excesses_to) ?? addr_none()
+        owner:           reg.msg.source ?? addr_none()
         query_id:        reg.body.query_id
         nonce:           reg.body.nonce
     }
@@ -146,7 +148,7 @@ matcher cocoon_client_change_secret_hash {
     failed when tx_failed(chg)
     out {
         client_contract: chg.msg.destination ?? addr_none()
-        owner:           account(chg.body.send_excesses_to) ?? addr_none()
+        owner:           chg.msg.source ?? addr_none()
         query_id:        chg.body.query_id
         new_secret_hash: chg.body.new_secret_hash
     }
@@ -166,7 +168,7 @@ matcher cocoon_client_request_refund {
     failed when tx_failed(refund)
     out {
         client_contract: refund.msg.destination ?? addr_none()
-        owner:           account(refund.body.send_excesses_to) ?? addr_none()
+        owner:           refund.msg.source ?? addr_none()
         query_id:        refund.body.query_id
         via_wallet:      wallet != null
     }
@@ -175,19 +177,20 @@ matcher cocoon_client_request_refund {
 matcher cocoon_grant_refund {
     produces cocoon_grant_refund
 
-    op CocoonGrantRefundPayload @grant as CocoonGrantRefundPayload
+    op CocoonGrantRefundPayload @grant as CocoonSignedMessage
       -> op CocoonClientProxyRequest @client_request
          -> { op CocoonPayout @payout
             ; op CocoonReturnExcessesBack }
 
-    failed when tx_failed(payout)
+    let payload = parse? grant.body.signed_data_cell as CocoonGrantRefundPayload
+    failed when tx_failed(payout) and (payout.msg.bounce ?? false)
     out {
-        proxy_contract:   grant.msg.destination ?? addr_none()
-        client_contract:  client_request.msg.destination ?? addr_none()
+        proxy_contract:   client_request.msg.destination ?? addr_none()
+        client_contract:  grant.msg.destination ?? addr_none()
         refund_recipient: payout.msg.destination ?? addr_none()
         query_id:         grant.body.query_id
-        new_tokens_used:  grant.body.new_tokens_used
-        expected_address: ext_addr_str(grant.body.expected_my_address)
+        new_tokens_used:  payload.new_tokens_used
+        expected_address: ext_addr_str(payload.expected_my_address)
         payout_amount:    amount(payout.msg.value)
     }
 }
@@ -201,7 +204,7 @@ matcher cocoon_client_increase_stake {
 
     failed when tx_failed(inc)
     out {
-        owner:           account(inc.body.send_excesses_to) ?? addr_none()
+        owner:           inc.msg.source ?? addr_none()
         client_contract: inc.msg.destination ?? addr_none()
         query_id:        inc.body.query_id
         new_stake:       amount(inc.body.new_stake)
@@ -219,7 +222,7 @@ matcher cocoon_client_withdraw {
     let granted = parse? client_request.body.payload as CocoonClientProxyRefundGranted
     failed when tx_failed(wd)
     out {
-        owner:           account(wd.body.send_excesses_to) ?? addr_none()
+        owner:           wd.msg.source ?? addr_none()
         client_contract: wd.msg.destination ?? addr_none()
         query_id:        wd.body.query_id
         withdraw_amount: amount(granted.coins ?? 0)

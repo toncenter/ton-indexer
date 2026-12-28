@@ -395,10 +395,11 @@ EvalResult stonfi_v2_swap_data(BuildEnv &env, const std::vector<Value> &args) {
     if (candidate != nullptr) {
       const Message *msg = block_msg(candidate);
       auto wallet = msg != nullptr ? acc_str(account_from_opt(msg->destination)) : std::nullopt;
-      may_step_back = wallet &&
-                      !env.lookups
-                           ->get("jetton_wallet", std::vector<Value>{Value::make_str(*wallet)})
-                           .is_null();
+      if (wallet) {
+        Value jw = env.lookups->get("jetton_wallet", std::vector<Value>{Value::make_str(*wallet)});
+        auto master = wallet_jetton_master_str(jw);
+        may_step_back = master && is_pton_master(*master);
+      }
     }
     if (!may_step_back) {
       return rt_fault("stonfi_v2: unsupported incoming walkback");
@@ -606,16 +607,19 @@ EvalResult stonfi_v2_swap_data(BuildEnv &env, const std::vector<Value> &args) {
                     " steps=" + std::to_string(steps.size()) + " raw_jetton_transfer_calls=" +
                     std::to_string(jt_calls) + ")");
   }
+  bool out_has_internal = data_truthy(out_transfer, "has_internal_transfer");
   const Block *pton_transfer = nullptr;
-  for (Block *n : out_transfer->next_blocks) {
-    if (is_call_op(n, kPTonTransfer)) {
-      pton_transfer = n;
-      break;
+  // Only a pTON payout (no internal_transfer) unwraps through a child PTonTransfer.
+  if (!out_has_internal) {
+    for (Block *n : out_transfer->next_blocks) {
+      if (is_call_op(n, kPTonTransfer)) {
+        pton_transfer = n;
+        break;
+      }
     }
   }
-  bool out_has_internal = data_truthy(out_transfer, "has_internal_transfer");
   Value out_data;
-  if (pton_transfer == nullptr && out_has_internal) {
+  if (out_has_internal) {
     Value asset_f = data_field(out_transfer, "asset");
     // A TON out-asset rejects. Only the non-pTON jetton path is live here.
     if (!(asset_f.t == VType::Asset) || asset_f.is_ton) {

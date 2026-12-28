@@ -474,7 +474,7 @@ def _parse_atom(s: _ParserState) -> ast_.PatternExpr:
     return _parse_node(s)
 
 
-def _parse_op_head(s: _ParserState, start: Span) -> ast_.OpHead:
+def _parse_op_head(s: _ParserState, start: Span, *, is_log: bool = False) -> ast_.OpHead:
     ref = s.peek()
     if ref.kind not in (TokenKind.IDENT, TokenKind.HEX, TokenKind.DEC):
         s.bag.error("P001_UNEXPECTED_TOKEN", "expected identifier or numeric literal after 'op'", ref.span)
@@ -491,7 +491,7 @@ def _parse_op_head(s: _ParserState, start: Span) -> ast_.OpHead:
                 ref.span,
             )
             raise CompileError(s.bag)
-    return ast_.OpHead(ref=value, span=_join(start, ref.span))
+    return ast_.OpHead(ref=value, span=_join(start, ref.span), is_log=is_log)
 
 
 def _parse_node(s: _ParserState) -> ast_.Node:
@@ -500,20 +500,40 @@ def _parse_node(s: _ParserState) -> ast_.Node:
     head: ast_.NodeHead
     head_start_span = t.span
     members: list[ast_.OpHead] = []
+    implicit_where: ast_.Expr | None = None
+    is_log = False
+    if t.kind is TokenKind.IDENT and t.text == "log" and s.peek(1).kind is TokenKind.KW_OP:
+        is_log = True
+        s.i += 1
+        t = s.peek()
 
     if t.kind is TokenKind.KW_OP:
         s.i += 1
         if s.try_eat(TokenKind.LBRACKET):
             while True:
-                members.append(_parse_op_head(s, s.peek().span))
+                members.append(_parse_op_head(s, s.peek().span, is_log=is_log))
                 if not s.try_eat(TokenKind.COMMA):
                     break
                 if s.at(TokenKind.RBRACKET):
                     break
-            head_start_span = _join(t.span, s.eat(TokenKind.RBRACKET).span)
+            head_start_span = _join(head_start_span, s.eat(TokenKind.RBRACKET).span)
             head = members[0]
         else:
-            head = _parse_op_head(s, t.span)
+            head = _parse_op_head(s, head_start_span, is_log=is_log)
+            if is_log:
+                head_start_span = head.span
+    elif t.kind is TokenKind.IDENT and t.text == "bounce":
+        s.i += 1
+        members = [
+            ast_.OpHead(ref=0xFFFFFFFF, span=t.span),
+            ast_.OpHead(ref=0xFFFFFFFE, span=t.span),
+        ]
+        head = members[0]
+        implicit_where = ast_.FieldAccess(
+            target=ast_.FieldRef(field="msg", span=t.span),
+            field="bounced",
+            span=t.span,
+        )
     elif t.kind is TokenKind.KW_BTYPE:
         s.i += 1
         name_tok = s.eat(TokenKind.IDENT)
@@ -561,6 +581,17 @@ def _parse_node(s: _ParserState) -> ast_.Node:
             pred_tok = s.eat(TokenKind.IDENT)
             where_predicate = pred_tok.text
             head_start_span = _join(head_start_span, pred_tok.span)
+
+    if implicit_where is not None:
+        if where_expr is not None:
+            where_expr = ast_.BinaryOp(
+                op="and",
+                left=implicit_where,
+                right=where_expr,
+                span=_join(implicit_where.span, where_expr.span),
+            )
+        else:
+            where_expr = implicit_where
 
     relations = _parse_relations(s) if s.at(TokenKind.LBRACE) else None
     if relations is not None:

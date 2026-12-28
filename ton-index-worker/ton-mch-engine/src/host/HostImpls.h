@@ -16,6 +16,8 @@ struct ShaperMatch;  // HostRegistry.h
 
 // NFT (HostNft.cpp): metadata projection, telegram soft-parse+payouts, parent-absorb.
 EvalResult nft_transfer_data(BuildEnv &env, const std::vector<Value> &args);
+EvalResult is_telemint_item_host(BuildEnv &env, const std::vector<Value> &args);
+EvalResult msg_body_tail_eq(BuildEnv &env, const std::vector<Value> &args);
 void nft_transfer_parent_absorb(Block *produced, const ShaperMatch &m);
 EvalResult telegram_nft_purchase_data(BuildEnv &env, const std::vector<Value> &args);
 // Exactly one distinct contract deployment across the block's event nodes.

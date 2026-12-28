@@ -17,10 +17,14 @@ matcher tonco_deposit_liquidity {
         -> {
             maybe op ToncoPoolV3MinAndRefund
                 -> { maybe op ToncoRouterV3PayTo
-                        -> { maybe btype jetton_transfer @excess_1
-                                -> { maybe op PTonTransfer }
-                           ; maybe btype jetton_transfer @excess_2
-                                -> { maybe op PTonTransfer } }
+                        -> { maybe or {
+                                 btype jetton_transfer @excess_1 where (not .has_internal_transfer) -> { maybe op PTonTransfer }
+                                 btype jetton_transfer @excess_1 where (.has_internal_transfer)
+                             }
+                           ; maybe or {
+                                 btype jetton_transfer @excess_2 where (not .has_internal_transfer) -> { maybe op PTonTransfer }
+                                 btype jetton_transfer @excess_2 where (.has_internal_transfer)
+                             } }
                    ; btype nft_mint @nft_mint
                    ; maybe op Excess }
         }
@@ -62,20 +66,27 @@ matcher tonco_deploy_pool {
       -> op ToncoPoolV3Init @init as ToncoPoolV3Init
         -> maybe op Excess
 
+    reject when create.body == null or init.body == null
+    let create_m0 = account(create.body.minters.ref.jetton0_minter)
+    let create_m1 = account(create.body.minters.ref.jetton1_minter)
+    let init_m0 = account(init.body.minters.ref.jetton0_minter) if init.body.minters != null else null
+    let init_m1 = account(init.body.minters.ref.jetton1_minter) if init.body.minters != null else null
+    # The router sorts the pool's token pair by address hash before emitting PoolV3Init.
+    let swapped = init_m0 != null and init_m0 == create_m1 and init_m1 == create_m0
     failed when tx_failed(init)
     out {
         deployer:              create.msg.source
         router:                create.msg.destination
         pool:                  init.msg.destination
-        jetton0_router_wallet: account(create.body.jetton_wallet0)
-        jetton1_router_wallet: account(create.body.jetton_wallet1)
-        jetton0_minter:        account(create.body.minters.ref.jetton0_minter)
-        jetton1_minter:        account(create.body.minters.ref.jetton1_minter)
-        tick_spacing:          create.body.tick_spacing
-        initial_price_x96:     create.body.initial_price_x96
-        protocol_fee:          create.body.protocol_fee
-        lp_fee_base:           create.body.lp_fee_base
-        lp_fee_current:        create.body.lp_fee_current
+        jetton0_router_wallet: account(create.body.jetton_wallet1) if swapped else account(create.body.jetton_wallet0)
+        jetton1_router_wallet: account(create.body.jetton_wallet0) if swapped else account(create.body.jetton_wallet1)
+        jetton0_minter:        init_m0 if init_m0 != null else create_m0
+        jetton1_minter:        init_m1 if init_m1 != null else create_m1
+        tick_spacing:          init.body.tick_spacing if init.body.set_spacing else create.body.tick_spacing
+        initial_price_x96:     init.body.initial_price_x96 if init.body.set_price else create.body.initial_price_x96
+        protocol_fee:          init.body.protocol_fee
+        lp_fee_base:           init.body.lp_fee_base
+        lp_fee_current:        init.body.lp_fee_current
         pool_active:           init.body.pool_active
     }
 }
@@ -89,16 +100,26 @@ matcher tonco_withdraw_liquidity {
       -> op ToncoPositionNftV3PositionBurn @position_burn as ToncoPositionNftV3PositionBurn
         -> op ToncoPoolV3Burn @pool_burn as ToncoPoolV3Burn
           -> op ToncoRouterV3PayTo @pay_to as ToncoRouterV3PayTo
-            -> { maybe btype jetton_transfer @payout_1
-                   -> { maybe op PTonTransfer }
-               ; maybe btype jetton_transfer @payout_2
-                   -> { maybe op PTonTransfer } }
+            -> { maybe or {
+                     btype jetton_transfer @payout_1 where (not .has_internal_transfer) -> { maybe op PTonTransfer }
+                     btype jetton_transfer @payout_1 where (.has_internal_transfer)
+                 }
+               ; maybe or {
+                     btype jetton_transfer @payout_2 where (not .has_internal_transfer) -> { maybe op PTonTransfer }
+                     btype jetton_transfer @payout_2 where (.has_internal_transfer)
+                 } }
 
 
     require pos = lookup nft_item(position_burn.msg.destination)
     reject when account(pos.owner_address) != account(position_burn.body.nft_owner)
+    reject when account(pos.collection_address) != start_burn.msg.destination
+    reject when start_burn.msg.source != account(position_burn.body.nft_owner)
     require r = tonco_withdraw_payouts(pay_to, pay_to.body, payout_1, payout_2)
-    failed when pay_to.body.exit_code != 0 and pay_to.body.exit_code != 201
+    failed when (
+        (pay_to.body.exit_code != 0 and pay_to.body.exit_code != 201)
+        or (payout_1 != null and any_failed(payout_1))
+        or (payout_2 != null and any_failed(payout_2))
+    )
     out {
         sender:              account(position_burn.body.nft_owner)
         pool:                start_burn.msg.destination

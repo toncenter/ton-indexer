@@ -1,6 +1,8 @@
 package parse_test
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
@@ -361,5 +363,131 @@ func TestJettonSwapMinOutAmount(t *testing.T) {
 		if !ok || strString(details.MinOutAmount) != "0" {
 			t.Errorf("%s: details = %+v, want min_out_amount 0", dex, action.Details)
 		}
+	}
+}
+
+func TestSubscribeRequestedAmount(t *testing.T) {
+	action, err := parse.ParseRawAction(&models.RawAction{
+		Type:   "subscribe",
+		Amount: strPtr("1966362184"),
+		Value:  strPtr("2000000000"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	details, ok := action.Details.(*models.ActionDetailsSubscribe)
+	if !ok || strString(details.Amount) != "1966362184" || strString(details.RequestedAmount) != "2000000000" {
+		t.Fatalf("details = %+v, want amount 1966362184 and requested_amount 2000000000", action.Details)
+	}
+	b, err := json.Marshal(details)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"requested_amount":"2000000000"`) {
+		t.Fatalf("json = %s, want requested_amount", string(b))
+	}
+
+	legacy, err := parse.ParseRawAction(&models.RawAction{
+		Type:   "subscribe",
+		Amount: strPtr("2000000000"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bLegacy, err := json.Marshal(legacy.Details)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(bLegacy), "requested_amount") {
+		t.Fatalf("legacy json = %s, want requested_amount omitted", string(bLegacy))
+	}
+}
+
+func TestTickTockAccount(t *testing.T) {
+	acct := models.AccountAddress("-1:5555555555555555555555555555555555555555555555555555555555555555")
+	action, err := parse.ParseRawAction(&models.RawAction{
+		Type:   "tick_tock",
+		Source: &acct,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	details, ok := action.Details.(*models.ActionDetailsTickTock)
+	if !ok || details.Account == nil || *details.Account != acct {
+		t.Fatalf("details = %+v, want account %s", action.Details, acct)
+	}
+	b, err := json.Marshal(details)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"account":"-1:5555555555555555555555555555555555555555555555555555555555555555"`) {
+		t.Fatalf("json = %s, want account field", string(b))
+	}
+}
+
+func TestCoffeeStakingWithdrawNftCollected(t *testing.T) {
+	nft := models.AccountAddress("0:BB67010D00000000000000000000000000000000000000000000000000000001")
+	pool := models.AccountAddress("0:8CB6B9CA84AF36630EB11EB2E6FEB24B90C6317982229617669FA0675466753E")
+	raw := &models.RawAction{
+		Type:                            "coffee_staking_withdraw",
+		Destination:                     &pool,
+		CoffeeStakingWithdrawNftAddress: &nft,
+	}
+	collected := map[models.AccountAddress]bool{}
+	parse.CollectAddressesFromAction(&collected, raw)
+	if !collected[nft] || !collected[pool] {
+		t.Fatalf("collected = %v, want both pool and nft_address", collected)
+	}
+}
+
+func TestDexWithdrawLiquidityDexWalletsCollected(t *testing.T) {
+	v1 := models.AccountAddress("0:1218467100000000000000000000000000000000000000000000000000000001")
+	v2 := models.AccountAddress("0:CE73FCC100000000000000000000000000000000000000000000000000000002")
+	raw := &models.RawAction{
+		Type:                               "dex_withdraw_liquidity",
+		DexWithdrawLiquidityDataDexWallet1: &v1,
+		DexWithdrawLiquidityDataDexWallet2: &v2,
+	}
+	collected := map[models.AccountAddress]bool{}
+	parse.CollectAddressesFromAction(&collected, raw)
+	if !collected[v1] || !collected[v2] {
+		t.Fatalf("collected = %v, want both dex_wallet_1 and dex_wallet_2", collected)
+	}
+}
+
+func TestJvaultUnstakeRequestedAmount(t *testing.T) {
+	action, err := parse.ParseRawAction(&models.RawAction{
+		Type:   "jvault_unstake",
+		Amount: strPtr("270658541048"),
+		Value:  strPtr("300731712275"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	details, ok := action.Details.(models.ActionDetailsJvaultUnstake)
+	if !ok || strString(details.Amount) != "270658541048" || strString(details.RequestedAmount) != "300731712275" {
+		t.Fatalf("details = %+v, want amount 270658541048 and requested_amount 300731712275", action.Details)
+	}
+	b, err := json.Marshal(details)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"requested_amount":"300731712275"`) {
+		t.Fatalf("json = %s, want requested_amount", string(b))
+	}
+
+	legacy, err := parse.ParseRawAction(&models.RawAction{
+		Type:   "jvault_unstake",
+		Amount: strPtr("300731712275"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bLegacy, err := json.Marshal(legacy.Details)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(bLegacy), "requested_amount") {
+		t.Fatalf("legacy json = %s, want requested_amount omitted", string(bLegacy))
 	}
 }

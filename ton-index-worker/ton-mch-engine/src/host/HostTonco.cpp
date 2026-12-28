@@ -273,7 +273,9 @@ EvalResult tonco_deposit_liquidity_data(BuildEnv &env, const std::vector<Value> 
   for (int i = 0; i < 2; i++) {
     const Block *b = ex_legs[i];
     if (b == nullptr || b->btype != mch::btype::kJettonTransfer) continue;
-    const Block *pton = first_call(b->next_blocks, kPTonTransfer);
+    const Block *pton = data_truthy(b, "has_internal_transfer")
+                            ? nullptr
+                            : first_call(b->next_blocks, kPTonTransfer);
     Value ex_amount, ex_asset;
     if (pton != nullptr) {
       auto parsed = pton_ton_amount(pton);
@@ -339,9 +341,8 @@ EvalResult tonco_deposit_liquidity_data(BuildEnv &env, const std::vector<Value> 
   return rt_ok(Value::make_obj(std::move(d)));
 }
 
-// Slot↔leg pairing with positional fallback, jetton_wallet classification
-// (TON-proxy masters → TON), and the leg→slot reorder. Decoded PayTo fields and
-// the two optional legs are arguments. Any parse/nav failure is a Null reject.
+// Slot↔leg pairing: match each paid transfer to its pool slot by wallet (or
+// pTON for native TON), then populate any unpaid slot from PayTo's coinsinfo.
 EvalResult tonco_withdraw_payouts(BuildEnv &env, const std::vector<Value> &args) {
   const Block *pay_to = as_block(args[0]);
   const Value &body = args[1];
@@ -364,11 +365,10 @@ EvalResult tonco_withdraw_payouts(BuildEnv &env, const std::vector<Value> &args)
   // The two slots the pool declares, in asset0/asset1 order. A slot whose
   // jetton wallet is the router's wTON wallet is nulled (native TON). A slot
   // with no jetton address rejects.
-  struct Slot { Value amount, wallet, receiver; };
+  struct Slot { Value amount, wallet; };
   Slot slots[2];
   td::RefInt256 slot_amounts[2] = {take_coins(cref, "amount0"), take_coins(cref, "amount1")};
   Value slot_jettons[2] = {take_val(cref, "jetton0"), take_val(cref, "jetton1")};
-  Value slot_receivers[2] = {take_val(&body, "receiver0"), take_val(&body, "receiver1")};
   for (int i = 0; i < 2; i++) {
     auto ws = acc_str(slot_jettons[i]);
     if (!ws) {
@@ -376,49 +376,96 @@ EvalResult tonco_withdraw_payouts(BuildEnv &env, const std::vector<Value> &args)
     }
     slots[i].amount = amount_or_zero(slot_amounts[i]);
     slots[i].wallet = *ws == kRouterWttonWallet ? Value::null() : slot_jettons[i];
-    slots[i].receiver = acc_str(slot_receivers[i]) ? slot_receivers[i] : Value::null();
   }
 
   const Block *legs[2] = {as_block(args[2]), as_block(args[3])};
 
   struct Leg { Value amount, asset, dex_wallet, dex_jetton_wallet, wallet; };
-  Leg out_legs[2];
-  for (int i = 0; i < 2; i++) {
-    if (legs[i] != nullptr) {
-      const Block *pton = first_call(legs[i]->next_blocks, kPTonTransfer);
-      if (pton != nullptr) {
-        auto parsed = pton_ton_amount(pton);
-        td::RefInt256 ta = parsed.is_ok() ? parsed.move_as_ok() : td::RefInt256();
-        out_legs[i].amount = amount_or_zero(ta);
-        out_legs[i].asset = Value::make_asset_ton();
-      } else {
-        out_legs[i].amount = data_field(legs[i], "amount");
-        out_legs[i].asset = data_field(legs[i], "asset");
-      }
-      out_legs[i].dex_wallet = data_field(legs[i], "sender");  // the router
-      out_legs[i].dex_jetton_wallet = data_field(legs[i], "sender_wallet");
-      out_legs[i].wallet = data_field(legs[i], "receiver_wallet");
+  auto build_leg = [](const Block *b, bool &has_pton) -> Leg {
+    Leg leg;
+    bool has_internal = data_truthy(b, "has_internal_transfer");
+    const Block *pton = has_internal ? nullptr : first_call(b->next_blocks, kPTonTransfer);
+    has_pton = (pton != nullptr);
+    if (pton != nullptr) {
+      auto parsed = pton_ton_amount(pton);
+      td::RefInt256 ta = parsed.is_ok() ? parsed.move_as_ok() : td::RefInt256();
+      leg.amount = amount_or_zero(ta);
+      leg.asset = Value::make_asset_ton();
     } else {
-      // No transfer for this slot: take what the router declared and ask the
-      // interface repo whether that wallet is pTON (-> TON) or a jetton. A
-      // lookup miss leaves the asset Null.
-      const Message *pm = block_msg(pay_to);
-      out_legs[i].amount = slots[i].amount;
-      out_legs[i].asset = Value::null();
-      if (auto ws = acc_str(slots[i].wallet)) {
-        out_legs[i].asset = wallet_asset(env, *ws);
-      }
-      out_legs[i].dex_wallet = account_from_opt(pm != nullptr ? pm->source : std::nullopt);
-      out_legs[i].dex_jetton_wallet = slots[i].wallet;
-      out_legs[i].wallet = slots[i].receiver;
+      leg.amount = data_field(b, "amount");
+      leg.asset = data_field(b, "asset");
+    }
+    leg.dex_wallet = data_field(b, "sender");  // the router
+    leg.dex_jetton_wallet = data_field(b, "sender_wallet");
+    leg.wallet = data_field(b, "receiver_wallet");
+    return leg;
+  };
+  auto matches_slot = [](const Leg &leg, const Slot &slot, bool has_pton) -> bool {
+    if (slot.wallet.is_null()) {
+      return has_pton || leg.dex_jetton_wallet.is_null();
+    }
+    return same_account(account_from_opt(acc_str(leg.dex_jetton_wallet)),
+                        account_from_opt(acc_str(slot.wallet)));
+  };
+
+  Leg built[2];
+  bool built_has_pton[2] = {false, false};
+  bool leg_used[2] = {false, false};
+  for (int j = 0; j < 2; j++) {
+    if (legs[j] != nullptr) {
+      built[j] = build_leg(legs[j], built_has_pton[j]);
     }
   }
 
-  // Reorder into the pool's asset0/asset1 order: leg 1 is the one whose dex
-  // jetton wallet is the asset0 wallet. A failed reorder is not observable.
-  if (!same_account(account_from_opt(acc_str(out_legs[0].dex_jetton_wallet)),
-                    account_from_opt(acc_str(slots[0].wallet)))) {
-    std::swap(out_legs[0], out_legs[1]);
+  Leg out_legs[2];
+  bool slot_filled[2] = {false, false};
+  for (int j = 0; j < 2; j++) {
+    if (legs[j] == nullptr) continue;
+    for (int k = 0; k < 2; k++) {
+      if (!slot_filled[k] && matches_slot(built[j], slots[k], built_has_pton[j])) {
+        out_legs[k] = std::move(built[j]);
+        slot_filled[k] = true;
+        leg_used[j] = true;
+        break;
+      }
+    }
+  }
+  for (int j = 0; j < 2; j++) {
+    if (legs[j] == nullptr || leg_used[j]) continue;
+    for (int k = 0; k < 2; k++) {
+      if (!slot_filled[k]) {
+        out_legs[k] = std::move(built[j]);
+        slot_filled[k] = true;
+        leg_used[j] = true;
+        break;
+      }
+    }
+  }
+
+  // Unpaid slot: a successful PayTo must not declare positive payouts without
+  // an actual transfer leg. Zero-amount unpaid slots keep PayTo's router wallet
+  // and leave user_jetton_wallet null.
+  const Value *ec_v = body.field("exit_code");
+  const bool exit_ok = ec_v != nullptr && ec_v->num.not_null() &&
+                       (ec_v->num->to_long() == 0 || ec_v->num->to_long() == 201);
+  const Message *pm = block_msg(pay_to);
+  Value router_addr = account_from_opt(pm != nullptr ? pm->destination : std::nullopt);
+  for (int k = 0; k < 2; k++) {
+    if (slot_filled[k]) continue;
+    if (exit_ok && slot_amounts[k].not_null() && slot_amounts[k]->sgn() > 0) {
+      return host_reject("positive payout slot has no transfer");
+    }
+    out_legs[k].amount = slots[k].amount;
+    if (slots[k].wallet.is_null()) {
+      out_legs[k].asset = Value::make_asset_ton();
+    } else if (auto ws = acc_str(slots[k].wallet)) {
+      out_legs[k].asset = wallet_asset(env, *ws);
+    } else {
+      out_legs[k].asset = Value::null();
+    }
+    out_legs[k].dex_wallet = router_addr;
+    out_legs[k].dex_jetton_wallet = slots[k].wallet;
+    out_legs[k].wallet = Value::null();
   }
 
   Value::Fields d;
@@ -483,7 +530,7 @@ ToncoParts derive_tonco_parts(const std::vector<const Block *> &consumed) {
   auto leads_to_hop = [&](const Block *b) -> bool {
     for (Block *c : b->next_blocks) {
       if (swap_ids.count(c)) return true;
-      if (is_call_op(c, kPTonTransfer)) {
+      if (!data_truthy(b, "has_internal_transfer") && is_call_op(c, kPTonTransfer)) {
         for (Block *cc : c->next_blocks) {
           if (is_call_op(cc, kJettonNotify)) {
             for (Block *g : cc->next_blocks) {
@@ -524,7 +571,8 @@ EvalResult tonco_swap_data(BuildEnv &env, const std::vector<Value> &args) {
   if (prev != nullptr && prev->btype != mch::btype::kJettonTransfer) {
     const Message *m = parts.in_transfer != nullptr ? block_msg(parts.in_transfer) : nullptr;
     auto wallet = m != nullptr ? acc_str(account_from_opt(m->destination)) : std::nullopt;
-    if (!wallet || wallet_asset(env, *wallet).is_null()) {
+    Value wa = wallet ? wallet_asset(env, *wallet) : Value::null();
+    if (!(wa.t == VType::Asset && wa.is_ton)) {
       parts.in_transfer = nullptr;
     }
   }
@@ -661,6 +709,9 @@ EvalResult tonco_swap_data(BuildEnv &env, const std::vector<Value> &args) {
     // call_contract here means the jetton_transfer matcher rejected that leg
     // (missing wallet interface) rather than the trace having an odd shape.
     return host_reject("unsupported out type (out_transfer=" + out_transfer->btype + ")");
+  }
+  if (in_transfer_block->failed || out_transfer->failed) {
+    ok = false;
   }
   Value out_asset = tonco_leg_asset(data_field(out_transfer, "asset"));
   Value out_receiver_jw = data_field(out_transfer, "receiver_wallet");

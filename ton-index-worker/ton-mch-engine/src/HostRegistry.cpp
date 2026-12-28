@@ -18,6 +18,8 @@ const std::map<std::string, HostFnEntry> &host_fns() {
       {"dedust_swap_legs", {dedust_swap_legs, 4}},
       {"dedust_v2_swap_min_out", {dedust_v2_swap_min_out, 1}},
       {"is_pton_master", {is_pton_master, 1}},
+      {"is_telemint_item", {is_telemint_item_host, 3}},
+      {"msg_body_tail_eq", {msg_body_tail_eq, 3}},
       {"tonstakers_pool_addr", {tonstakers_pool_addr, 1}},
       {"nft_transfer_data", {nft_transfer_data, 1}},
       {"telegram_nft_purchase_data", {telegram_nft_purchase_data, 1}},

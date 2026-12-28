@@ -2,6 +2,7 @@
 
 #include "HostRegistry.h"
 #include "btypes_gen.h"
+#include "host/HostCommon.h"
 
 #include <algorithm>
 #include <map>
@@ -18,7 +19,7 @@ constexpr long kExitIdx = -1;  // frame idx marker for the exit attempt
 // mutual recursion (match_node -> child/children/parent/or/recursive edges).
 // 500 trips well before either runtime's native stack fails. No corpus
 // trace is anywhere near this (max depth 2); this only guards pathological
-// inputs, converting an undefined stack overflow into a clean per-trace fail.
+// inputs, rejecting the attempt cleanly via matcher_match().
 constexpr int kMaxMatchDepth = 500;
 // Iterative frontier recursion cap; guards long synthetic chains that do not grow depth_.
 constexpr long kMaxRecursiveSteps = 128;
@@ -44,6 +45,11 @@ std::vector<Block *> canonical(const std::vector<Block *> &v) {
   std::stable_sort(out.begin(), out.end(),
                    [](const Block *a, const Block *b) { return a->min_lt < b->min_lt; });
   return out;
+}
+
+bool op_envelope_matches(const Block *block, bool is_log) {
+  const Message *msg = block_msg(block);
+  return is_log ? is_ext_out_log(msg) : (msg != nullptr && msg->direction == "in");
 }
 
 // Per-attempt walk state. Owns the match recursion; the matcher is
@@ -141,7 +147,7 @@ class MatchState {
     switch (node.kind) {
       case NodeKind::Contract:
         ok = block->btype == mch::btype::kCallContract && block->opcode &&
-             *block->opcode == node.opcode;
+             *block->opcode == node.opcode && op_envelope_matches(block, node.is_log);
         break;
       case NodeKind::BlockType:
         ok = block->btype == node.btype;
@@ -302,9 +308,6 @@ class MatchState {
     std::vector<Block *> frontier{entry};
     long iter_index = 0;
     while (true) {
-      if (iter_index >= kMaxRecursiveSteps) {
-        throw MatchDepthExceeded();
-      }
       bool stepped = false;
       for (Block *cand : frontier) {
         if (node.exit >= 0) {
@@ -320,6 +323,9 @@ class MatchState {
         Mark mk = mark();
         frame_ = Frame{nid, iter_index};
         if (match_node(node.step, cand)) {
+          if (iter_index >= kMaxRecursiveSteps) {
+            throw MatchDepthExceeded();
+          }
           stepped = true;
           std::vector<Block *> step_consumed(consumed_.begin() + mk.nc, consumed_.end());
           frames_.push_back(FrameEntry{true, nid, iter_index, !step_consumed.empty()});
@@ -344,10 +350,17 @@ class MatchState {
 
   void absorb_aux(Block *block, bool include_excess = true, bool include_bounces = true) {
     for (Block *nb : canonical(block->next_blocks)) {
-      if (nb->btype == mch::btype::kCallContract && nb->opcode &&
-          ((*nb->opcode == kExcessOpcode && include_excess) ||
-           (*nb->opcode == kBounceOpcode && include_bounces))) {
+      if (nb->btype != mch::btype::kCallContract || !nb->opcode) continue;
+      const std::uint32_t op = *nb->opcode;
+      if (op == kExcessOpcode && include_excess) {
         consume(nb);
+        continue;
+      }
+      if (include_bounces && (op == kBounceOpcode || op == kRichBounceOpcode)) {
+        const Message *msg = block_msg(nb);
+        if (msg != nullptr && msg->bounced) {
+          consume(nb);
+        }
       }
     }
   }
@@ -442,7 +455,8 @@ bool matcher_test_self(const CompiledMatcher &m, const Block *b) {
   switch (m.anchor_kind) {
     case AnchorKind::OpcodeSet:
       return b->btype == mch::btype::kCallContract && b->opcode &&
-             m.anchor_opcodes.count(*b->opcode) > 0;
+             m.anchor_opcodes.count(*b->opcode) > 0 &&
+             op_envelope_matches(b, m.anchor_is_log);
     case AnchorKind::BType:
       return m.anchor_btypes.count(b->btype) > 0;
     case AnchorKind::Pred: {
@@ -456,7 +470,7 @@ bool matcher_test_self(const CompiledMatcher &m, const Block *b) {
       // falls through to a later branch sharing the head.
       for (const auto &br : m.anchor_branches) {
         bool ok = br.is_op ? (b->btype == mch::btype::kCallContract && b->opcode &&
-                              *b->opcode == br.opcode)
+                              *b->opcode == br.opcode && op_envelope_matches(b, br.is_log))
                            : (b->btype == br.btype);
         if (!ok) {
           continue;
@@ -483,8 +497,13 @@ std::optional<MatchResult> matcher_match(const CompiledMatcher &m, Block *anchor
   }
   MatchState st(m, gen, anchor, steps_left);
   // Root skips unconditional nested aux absorption; its own flags apply after
-  // the structural match succeeds.
-  if (!st.match_node(0, anchor, /*absorb=*/false)) {
+  // the structural match succeeds. Depth limits reject only this attempt while
+  // keeping spent step-budget visits charged; budget exhaustion propagates.
+  try {
+    if (!st.match_node(0, anchor, /*absorb=*/false)) {
+      return std::nullopt;
+    }
+  } catch (const MatchDepthExceeded &) {
     return std::nullopt;
   }
   st.absorb_anchor_aux(anchor);

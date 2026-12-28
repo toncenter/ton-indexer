@@ -20,7 +20,7 @@ matcher tonstakers_delayed_withdrawal {
       <- op TONStakersNftBurn
 
     out {
-        stake_holder: account(notification.body.owner)
+        stake_holder: distributed.msg.destination
         burnt_nft:    notification.msg.source
         pool:         tonstakers_pool_addr(notification)
         tokens_burnt: amount(notification.body.amount)

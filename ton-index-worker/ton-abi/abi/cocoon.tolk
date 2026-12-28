@@ -1,17 +1,25 @@
 tolk 1.5.0
 
+struct CocoonSignedMessage {
+    op: uint32;
+    query_id: uint64;
+    send_excesses_to: address;
+    signature: bits512;
+    signed_data_cell: cell;
+}
+
 @overflow1023_policy("suppress")
 struct (0xa040ad28) CocoonPayoutPayload {
     query_id: uint64;
     new_tokens: uint64;
-    expected_my_address: any_address;
+    expected_my_address: address;
 }
 
 @overflow1023_policy("suppress")
 struct (0xf5f26a36) CocoonLastPayoutPayload {
     query_id: uint64;
     new_tokens: uint64;
-    expected_my_address: any_address;
+    expected_my_address: address;
 }
 
 @overflow1023_policy("suppress")
@@ -47,14 +55,14 @@ struct (0x7610e6eb) CocoonExtProxyPayoutRequest {
 struct (0xbb63ff93) CocoonChargePayload {
     query_id: uint64;
     new_tokens_used: uint64;
-    expected_my_address: any_address;
+    expected_my_address: address;
 }
 
 @overflow1023_policy("suppress")
 struct (0xefd711e1) CocoonGrantRefundPayload {
     query_id: uint64;
     new_tokens_used: uint64;
-    expected_my_address: any_address;
+    expected_my_address: address;
 }
 
 @overflow1023_policy("suppress")
@@ -112,4 +120,5 @@ type AllowedMessage = CocoonPayoutPayload | CocoonLastPayoutPayload | CocoonWork
 
 contract CocoonMessages {
     incomingMessages: AllowedMessage
+    forceAbiExport: CocoonSignedMessage
 }

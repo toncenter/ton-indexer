@@ -113,7 +113,7 @@ opcode ChangeDnsRecord = 0x4eb1f0f9
 matcher change_dns {
     produces change_dns | renew_dns | delete_dns
 
-    op ChangeDnsRecord @dns as ChangeDnsRecordMessage -> maybe op Bounce
+    op ChangeDnsRecord @dns as ChangeDnsRecordMessage -> maybe bounce
 
     let nft = lookup nft_item(dns.msg.destination)
     reject when nft == null
@@ -150,7 +150,7 @@ opcode DnsEditContent = 0x1a0b9d51
 matcher dns_edit_content {
     produces dns_edit_content
 
-    op DnsEditContent @edit as DnsEditContent -> maybe op Bounce
+    op DnsEditContent @edit as DnsEditContent -> maybe bounce
 
     let nft = lookup nft_item(edit.msg.destination)
     reject when not is_dns_item(nft)

@@ -2,6 +2,32 @@
 # trace: WyDZqNoT4YsuauWAnRh5kVXWBsRzkFG5VRTEq96XuEA=
 actions:
   - type: call_contract
+    anchor: call_contract#54240fe5@37392996000016
+    id: Xn6tr44pvXUUw1y4OBhEW5VYCFST0eEb+QlZhNyt56s=
+    success: true
+    source: 0:5F0564FB5F604783DB57031CE1CF668A88D4D4D6DA6DE4DB222B4B920D6FD800
+    source_secondary: null
+    destination: 0:DF1B37206F751EAE3A5D14254FDC29C2B4655A378E6295EF13BB8BB14BFBF672
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 176553500
+    opcode: 0x54240fe5
+    tx_hashes:
+      - Cos1yJAO/cNh5P5pOpes6xSmsUV0MzmVcZhExDA+LaA=
+      - K8ma+cXKZ0PuHpyCnt9kh+pc5otoHPwoX+QFcXHrOKc=
+    accounts:
+      - 0:5F0564FB5F604783DB57031CE1CF668A88D4D4D6DA6DE4DB222B4B920D6FD800
+      - 0:DF1B37206F751EAE3A5D14254FDC29C2B4655A378E6295EF13BB8BB14BFBF672
+    start_lt: 37392996000016
+    end_lt: 37392996000017
+    start_utime: 1683282681
+    end_utime: 1683282681
+    mc_seqno_end: 29302165
+  - type: call_contract
     anchor: call_contract#6b0b787f@37392996000018
     id: y5z89RwNTMcjI+rry1/9goTQXrybfOKP02s2FDAeb2A=
     success: true
@@ -24,6 +50,58 @@ actions:
       - 0:DF1B37206F751EAE3A5D14254FDC29C2B4655A378E6295EF13BB8BB14BFBF672
     start_lt: 37392996000018
     end_lt: 37392996000019
+    start_utime: 1683282681
+    end_utime: 1683282681
+    mc_seqno_end: 29302165
+  - type: call_contract
+    anchor: call_contract#9b3aa3fa@37392996000015
+    id: 4KCsSeWRWVKBkp2msfrXvDob3+scSFQ/IseQxuvAN2I=
+    success: true
+    source: 0:5F0564FB5F604783DB57031CE1CF668A88D4D4D6DA6DE4DB222B4B920D6FD800
+    source_secondary: null
+    destination: 0:DF1B37206F751EAE3A5D14254FDC29C2B4655A378E6295EF13BB8BB14BFBF672
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 153948500
+    opcode: 0x9b3aa3fa
+    tx_hashes:
+      - Cos1yJAO/cNh5P5pOpes6xSmsUV0MzmVcZhExDA+LaA=
+      - DtfN+ZDNVBcjpPllAWMqQsE9r1lm6ESry6zH22IuKzE=
+    accounts:
+      - 0:5F0564FB5F604783DB57031CE1CF668A88D4D4D6DA6DE4DB222B4B920D6FD800
+      - 0:DF1B37206F751EAE3A5D14254FDC29C2B4655A378E6295EF13BB8BB14BFBF672
+    start_lt: 37392996000015
+    end_lt: 37392996000016
+    start_utime: 1683282681
+    end_utime: 1683282681
+    mc_seqno_end: 29302165
+  - type: call_contract
+    anchor: call_contract#f04ec526@37392996000011
+    id: MsIu8+Jx931hXqR8yDvddnTx89crjpB03u4O28Kv1Sg=
+    success: true
+    source: 0:1FE013288AA3DFD14D800E836211AB537A68B0DD45E4B791FDD1A429792282DA
+    source_secondary: null
+    destination: 0:5F0564FB5F604783DB57031CE1CF668A88D4D4D6DA6DE4DB222B4B920D6FD800
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: 386123000
+    opcode: 0xf04ec526
+    tx_hashes:
+      - VMXiddXjIhCC7P/ftJwgMrE1Xc9d38BcYdI5NY++moI=
+      - Cos1yJAO/cNh5P5pOpes6xSmsUV0MzmVcZhExDA+LaA=
+    accounts:
+      - 0:1FE013288AA3DFD14D800E836211AB537A68B0DD45E4B791FDD1A429792282DA
+      - 0:5F0564FB5F604783DB57031CE1CF668A88D4D4D6DA6DE4DB222B4B920D6FD800
+    start_lt: 37392996000011
+    end_lt: 37392996000014
     start_utime: 1683282681
     end_utime: 1683282681
     mc_seqno_end: 29302165
@@ -97,12 +175,12 @@ actions:
     opcode: null
     data:
       legs:
+        - target_amount: 7000000000
         - amount: 51504594962
           asset: 0:65AAC9B5E380EAE928DB3C8E238D9BC0D61A9320FDC2BC7A2F6C87D6FEDF9208
-          target_amount: 7000000000
-          user_jetton_wallet: 0:096C67F8772E2EAE6DB8D64DA49C989D10C94BB3DFF6DD56EA1D2E944531DD4B
-        - target_amount: 51504594962
+          target_amount: 51504594962
           target_asset: 0:65AAC9B5E380EAE928DB3C8E238D9BC0D61A9320FDC2BC7A2F6C87D6FEDF9208
+          user_jetton_wallet: 0:096C67F8772E2EAE6DB8D64DA49C989D10C94BB3DFF6DD56EA1D2E944531DD4B
       protocol: dedust
       tokens_minted: 52689282818
       vault_excesses:
@@ -216,48 +294,39 @@ actions:
     start_utime: 1683282681
     end_utime: 1683282681
     mc_seqno_end: 29302165
-  - type: dex_deposit_liquidity
-    matcher: dedust_deposit_partial
-    anchor: dedust_deposit_liquidity_partial@37392996000005
-    id: aTIm7hJEaeg7fmZUEC+Q5qrZ6jGye0ku4QOpK6QLvXA=
+  - type: jetton_transfer
+    matcher: jetton_transfer
+    anchor: jetton_transfer@37392996000005
+    id: kV1P4Av6RERoSISCZ3X8zwGeMYFYOG1pDPICfOHLmwk=
     success: true
     source: 0:A6658615EBE101A2D39E81A3B2DADBBDFE915F2EEBD2B42459EAE33F7460A792
-    source_secondary: null
-    destination: null
-    destination_secondary: 0:DF1B37206F751EAE3A5D14254FDC29C2B4655A378E6295EF13BB8BB14BFBF672
-    asset: null
+    source_secondary: 0:096C67F8772E2EAE6DB8D64DA49C989D10C94BB3DFF6DD56EA1D2E944531DD4B
+    destination: 0:1FE013288AA3DFD14D800E836211AB537A68B0DD45E4B791FDD1A429792282DA
+    destination_secondary: 0:B52BDBBC11A7DE24298C064D9617EFCDA18153B95522E35D57CEB79B6CE2EA93
+    asset: 0:65AAC9B5E380EAE928DB3C8E238D9BC0D61A9320FDC2BC7A2F6C87D6FEDF9208
     asset_secondary: null
     asset2: null
     asset2_secondary: null
-    amount: null
+    amount: 51504594962
     value: null
     opcode: null
     data:
-      legs:
-        - amount: 51504594962
-          asset: 0:65AAC9B5E380EAE928DB3C8E238D9BC0D61A9320FDC2BC7A2F6C87D6FEDF9208
-          target_amount: 3500000000
-          user_jetton_wallet: 0:096C67F8772E2EAE6DB8D64DA49C989D10C94BB3DFF6DD56EA1D2E944531DD4B
-        - target_amount: 51504594962
-          target_asset: 0:65AAC9B5E380EAE928DB3C8E238D9BC0D61A9320FDC2BC7A2F6C87D6FEDF9208
-      protocol: dedust
+      comment_encrypted: false
+      forward_amount: 400000000
+      forward_payload: cellhash:0894188A06EFFFC7705BC2E925549855BAF16118C7276318A4E3BC0AD3EB815B
+      query_id: 15253731571625013365
     tx_hashes:
       - WyDZqNoT4YsuauWAnRh5kVXWBsRzkFG5VRTEq96XuEA=
-      - Cos1yJAO/cNh5P5pOpes6xSmsUV0MzmVcZhExDA+LaA=
-      - DtfN+ZDNVBcjpPllAWMqQsE9r1lm6ESry6zH22IuKzE=
       - FdcK50hkjhpRf129JKXh9X8BlXBJgwWhcBPzI33HO+w=
-      - K8ma+cXKZ0PuHpyCnt9kh+pc5otoHPwoX+QFcXHrOKc=
       - KheDRBHgUnU1vBmzACqgsxm+OwkYW5Bv4q8Wxcdt2CM=
       - VMXiddXjIhCC7P/ftJwgMrE1Xc9d38BcYdI5NY++moI=
     accounts:
       - 0:096C67F8772E2EAE6DB8D64DA49C989D10C94BB3DFF6DD56EA1D2E944531DD4B
       - 0:1FE013288AA3DFD14D800E836211AB537A68B0DD45E4B791FDD1A429792282DA
-      - 0:5F0564FB5F604783DB57031CE1CF668A88D4D4D6DA6DE4DB222B4B920D6FD800
       - 0:A6658615EBE101A2D39E81A3B2DADBBDFE915F2EEBD2B42459EAE33F7460A792
       - 0:B52BDBBC11A7DE24298C064D9617EFCDA18153B95522E35D57CEB79B6CE2EA93
-      - 0:DF1B37206F751EAE3A5D14254FDC29C2B4655A378E6295EF13BB8BB14BFBF672
     start_lt: 37392996000005
-    end_lt: 37392996000017
+    end_lt: 37392996000010
     start_utime: 1683282681
     end_utime: 1683282681
     mc_seqno_end: 29302165

@@ -62,7 +62,7 @@ struct (0x7362d09c) JettonNotify {
 @overflow1023_policy("suppress")
 struct (0x642b7d07) JettonMint {
     query_id: uint64;
-    to_address: any_address;
+    to_address: address;
     ton_amount: coins;
 }
 

@@ -677,10 +677,11 @@ type ActionDetailsTickTock struct {
 }
 
 type ActionDetailsSubscribe struct {
-	Subscriber   *AccountAddress `json:"subscriber"`
-	Beneficiary  *AccountAddress `json:"beneficiary,omitempty"`
-	Subscription *AccountAddress `json:"subscription"`
-	Amount       *string         `json:"amount"`
+	Subscriber      *AccountAddress `json:"subscriber"`
+	Beneficiary     *AccountAddress `json:"beneficiary,omitempty"`
+	Subscription    *AccountAddress `json:"subscription"`
+	Amount          *string         `json:"amount"`
+	RequestedAmount *string         `json:"requested_amount,omitempty"`
 }
 
 type ActionDetailsUnsubscribe struct {
@@ -954,13 +955,14 @@ type ActionDetailsJvaultStake struct {
 }
 
 type ActionDetailsJvaultUnstake struct {
-	Source       *AccountAddress `json:"source"`
-	StakeWallet  *AccountAddress `json:"stake_wallet"`
-	Pool         *AccountAddress `json:"pool"`
-	Amount       *string         `json:"amount"`
-	ExitCode     *int64          `json:"exit_code"`
-	Asset        *AccountAddress `json:"asset"`
-	StakingAsset *AccountAddress `json:"staking_asset"`
+	Source          *AccountAddress `json:"source"`
+	StakeWallet     *AccountAddress `json:"stake_wallet"`
+	Pool            *AccountAddress `json:"pool"`
+	Amount          *string         `json:"amount"`
+	RequestedAmount *string         `json:"requested_amount,omitempty"`
+	ExitCode        *int64          `json:"exit_code"`
+	Asset           *AccountAddress `json:"asset"`
+	StakingAsset    *AccountAddress `json:"staking_asset"`
 }
 
 type ActionDetailsJvaultUnstakeRequest struct {

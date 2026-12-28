@@ -426,6 +426,19 @@ Value leaf_data(const std::string &btype, const EventNode *node,
   return Value::make_dict(std::move(fs));
 }
 
+void add_gasless_marker(BlockArena &arena, Block &call, const EventNode *node) {
+  for (const Block *child : call.children_blocks) {
+    if (child->btype == mch::btype::kGaslessRequest) return;
+  }
+  Block *gasless = arena.make(mch::btype::kGaslessRequest);
+  gasless->failed = node_failed(node);
+  gasless->data = leaf_data(mch::btype::kGaslessRequest, node, std::nullopt);
+  init_leaf(gasless, node);
+  auto it = std::find_if(call.children_blocks.begin(), call.children_blocks.end(),
+                         [](const Block *c) { return c->btype == mch::btype::kContractDeploy; });
+  call.children_blocks.insert(it, gasless);
+}
+
 Block *make_leaf_block(BlockArena &arena, const EventNode *node) {
   auto op = node->opcode();
   bool is_ton = !op || *op == 0 || *op == kEncryptedTonOpcode;
@@ -435,54 +448,26 @@ Block *make_leaf_block(BlockArena &arena, const EventNode *node) {
   Block *b;
   if (node->is_tick_tock) {
     b = arena.make(mch::btype::kTickTock);
-    b->failed = node_failed(node);
   } else if (is_ton && msg != nullptr && msg->destination && msg->source) {
     b = arena.make(mch::btype::kTonTransfer);
-    // Incoming ton-transfer failed logic.
-    if (node_failed(node)) {
-      if (msg->bounce && *msg->bounce) {
-        b->failed = true;
-      } else if (tx != nullptr && tx->end_status == "uninit") {
-        b->failed = false;
-      } else if (msg->source && tx != nullptr && tx->skipped_reason &&
-                 *tx->skipped_reason == "no_gas") {
-        b->failed = false;  // ignore no-gas errors on incoming ton transfers
-      } else {
-        b->failed = true;
-      }
-    }
   } else {
-    // A tg-wallet request keeps its opcode behind the signature; the stored
-    // one is meaningless for externals and relayed internals alike.
-    // JettonNotify and JettonInternalTransfer relay attacker bytes verbatim.
-    if (!(op && (*op == 0x7362d09c || *op == 0x178d4519))) {
-      if (auto tg = get_tg_wallet_request_opcode(msg)) op = tg;
-    }
     b = arena.make(mch::btype::kCallContract);
     b->opcode = op;
-    b->failed = node_failed(node);
-    // A failed valueless call with a non-zero opcode and no extra currencies
-    // is not marked failed (log/event leaves).
-    bool has_value = msg != nullptr && msg->value && *msg->value != 0;
-    bool opcode_truthy = op && *op != 0;
-    bool has_extra = msg != nullptr && msg->has_extra_currencies;
-    if (b->failed && !node->forced_failed && !has_value && opcode_truthy && !has_extra) {
-      b->failed = false;
-    }
-    // Marker on the relayed request; the wallet's own sends stay separate.
-    if (msg != nullptr && msg->source && op && is_gasless_request_opcode(*op)) {
-      Block *gasless = arena.make(mch::btype::kGaslessRequest);
-      gasless->failed = node_failed(node);
-      gasless->data = leaf_data(mch::btype::kGaslessRequest, node, std::nullopt);
-      init_leaf(gasless, node);
-      b->children_blocks.push_back(gasless);
+    // Wallet v5 relayed request marker uses the stored opcode directly.
+    // WalletTg markers wait for code-hash verification in ClassifyCore.
+    if (msg != nullptr && msg->direction == "in" && msg->source && msg->destination && op &&
+        *op == kWalletV5SignedRequestInternal) {
+      add_gasless_marker(arena, *b, node);
     }
   }
+  // Execution failure on leaves is strict; primitive display exceptions live in ActionBuild.
+  b->failed = !is_ext_out_log(msg) && node_failed(node);
   b->data = leaf_data(b->btype, node, op);
   init_leaf(b, node);
 
-  // ContractDeploy side-effect blocks live in children_blocks.
-  if (!node->is_tick_tock && tx != nullptr && tx->end_status == "active" &&
+  // ContractDeploy side-effect blocks live in children_blocks (only on the incoming message).
+  if (!node->is_tick_tock && msg != nullptr && msg->direction == "in" &&
+      tx != nullptr && tx->end_status == "active" &&
       tx->orig_status != "active" && tx->orig_status != "frozen") {
     Block *deploy = arena.make(mch::btype::kContractDeploy);
     deploy->opcode = node->opcode();  // stored opcode, not the recovered one
@@ -496,6 +481,16 @@ Block *make_leaf_block(BlockArena &arena, const EventNode *node) {
 }
 
 }  // namespace
+
+void set_tg_wallet_opcode(BlockArena &arena, Block &call, std::uint32_t opcode) {
+  if (call.btype != mch::btype::kCallContract || call.event_nodes.size() != 1) return;
+  const EventNode *node = call.event_nodes.front();
+  call.opcode = opcode;
+  call.data = leaf_data(call.btype, node, opcode);
+  if (is_gasless_request_opcode(opcode)) {
+    add_gasless_marker(arena, call, node);
+  }
+}
 
 Block *init_block(BlockArena &arena, const EventNode *node) {
   // Iterative DFS: trace depth is unbounded, recursion is not.

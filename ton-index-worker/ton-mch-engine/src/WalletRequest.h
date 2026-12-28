@@ -4,6 +4,8 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
+#include <string_view>
 
 namespace mch {
 
@@ -22,13 +24,16 @@ inline constexpr std::uint32_t kTgWalletChangePublicKeyExternal = 0xFBBA99C8;
 inline constexpr std::uint32_t kWalletV5SignedRequestInternal = 0x73696E74;
 
 bool is_tg_wallet_request_opcode(std::uint32_t opcode);
+bool is_tg_wallet_code_hash(std::string_view hash);
+std::optional<std::string> init_state_code_hash(const Message *message);
 
 // A signed wallet request that arrived as an internal message: a relayer sent
 // the owner's request and attached the TON that pays for the gas.
 bool is_gasless_request_opcode(std::uint32_t opcode);
 
-// Returns the real tg-wallet request opcode read from behind the signature, or
-// nullopt for a missing, malformed or non-tg-wallet body.
+// Envelope-checked candidate tg-wallet opcode read from behind the 512-bit
+// signature; callers must still verify the destination's code hash before
+// replacing the stored opcode.
 std::optional<std::uint32_t> get_tg_wallet_request_opcode(const Message *message);
 
 }  // namespace mch

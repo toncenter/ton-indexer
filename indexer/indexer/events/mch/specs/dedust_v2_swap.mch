@@ -8,9 +8,9 @@ opcode DedustV2SwapEvent = 0x78e79ba4
 opcode DedustV2Payout    = 0x3216ca09
 rule dv2_hop = or {
                    op DedustV2PayNative @hop
-                     -> { op DedustV2SwapEvent @ev -> maybe $dv2_hop }
+                     -> { log op DedustV2SwapEvent @ev -> maybe $dv2_hop }
                    btype jetton_transfer @hop where (.payload_opcode == 0xcbc33949)
-                     -> { op DedustV2SwapEvent @ev -> maybe $dv2_hop }
+                     -> { log op DedustV2SwapEvent @ev -> maybe $dv2_hop }
                    btype jetton_transfer @exit_leg where (.payload_opcode != 0xcbc33949)
                    op DedustV2Payout @exit_leg
                }
@@ -23,7 +23,7 @@ matcher dedust_v2_swap {
         op DedustV2PayNative @carrier as DedustV2PayNative
         btype jetton_transfer @carrier
     }
-      -> { op DedustV2SwapEvent @ev0 as DedustV2SwapEvent
+      -> { log op DedustV2SwapEvent @ev0 as DedustV2SwapEvent
            or {
                $dv2_hop
                btype jetton_transfer @final_leg where (.payload_opcode != 0xcbc33949)
@@ -94,7 +94,7 @@ matcher dedust_v2_failed_swap {
                op DedustV2Payout @refund_ton as PayoutMessage
                btype jetton_transfer @refund_jt
            }
-           maybe op DedustV2SwapEvent @swapped
+           maybe log op DedustV2SwapEvent @swapped
            maybe op Excess }
 
     reject when swapped != null

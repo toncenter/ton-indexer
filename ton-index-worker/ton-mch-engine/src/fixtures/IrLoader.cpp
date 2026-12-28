@@ -129,6 +129,7 @@ td::Status build_matcher(const Json &rec, const std::vector<const Json *> &pool,
   const std::string ak = anchor != nullptr ? jstr(*anchor, "kind") : "";
   if (ak == "opcode_set") {
     m.anchor_kind = AnchorKind::OpcodeSet;
+    m.anchor_is_log = jbool(*anchor, "log");
     for (const auto &v : jfield(*anchor, "values")->get_array()) {
       m.anchor_opcodes.insert(
           static_cast<std::uint32_t>(std::stoll(v.get_number().str()) & 0xFFFFFFFF));
@@ -149,6 +150,7 @@ td::Status build_matcher(const Json &rec, const std::vector<const Json *> &pool,
         CompiledMatcher::AnchorBranch ab;
         if (const Json *op = jfield(b, "op"); op != nullptr) {
           ab.is_op = true;
+          ab.is_log = jbool(b, "log");
           ab.opcode =
               static_cast<std::uint32_t>(std::stoll(op->get_number().str()) & 0xFFFFFFFF);
           m.anchor_opcodes.insert(ab.opcode);
@@ -203,6 +205,7 @@ td::Status build_matcher(const Json &rec, const std::vector<const Json *> &pool,
     cn.kind = kind;
     if (cn.kind == NodeKind::Contract) {
       cn.opcode = static_cast<std::uint32_t>(jint(nrec, "opcode") & 0xFFFFFFFF);
+      cn.is_log = jbool(nrec, "log");
     }
     cn.btype = jstr(nrec, "btype");
     if (cn.kind == NodeKind::Pred) {
