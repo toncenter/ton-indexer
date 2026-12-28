@@ -144,8 +144,8 @@ type ActionRequest struct {
 }
 
 type BalanceChangesRequest struct {
-	TraceId  *string `query:"trace_id"`
-	ActionId *string `query:"action_id"`
+	TraceId  *HashType `query:"trace_id"`
+	ActionId *HashType `query:"action_id"`
 }
 
 type TracesRequest struct {

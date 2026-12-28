@@ -439,13 +439,13 @@ func (db *DbClient) QueryBalanceChanges(
 		return models.BalanceChangesResult{}, models.IndexError{Code: 400, Message: "trace_id is required"}
 	}
 
-	trace_changes, actions_changes, err := CalculateBalanceChanges(models.HashType(*trace_id), conn)
+	trace_changes, actions_changes, err := CalculateBalanceChanges(*trace_id, conn)
 	if err != nil {
 		return models.BalanceChangesResult{}, models.IndexError{Code: 500, Message: err.Error()}
 	}
 	var targetChanges *BalanceChanges = trace_changes
 	if req.ActionId != nil {
-		if v, ok := actions_changes[models.HashType(*req.ActionId)]; ok {
+		if v, ok := actions_changes[*req.ActionId]; ok {
 			targetChanges = v
 		} else {
 			return models.BalanceChangesResult{}, nil
