@@ -1711,7 +1711,10 @@ struct SchemaTraceBuilder {
       tx.in_msg->value = schema::CurrencyCollection{td::make_refint(50000000), {}};
       tx.in_msg->created_lt = tx.lt - 1;
     }
-    if (in_body.not_null()) { tx.in_msg->body = in_body; tx.in_msg->body_boc = boc_base64(in_body); }
+    if (in_body.not_null()) {
+      tx.in_msg->body = in_body;
+      tx.in_msg->body_boc = vm::std_boc_serialize(in_body).move_as_ok().as_slice().str();
+    }
     txs.push_back(std::move(tx));
     return txs.size() - 1;
   }
@@ -1727,7 +1730,10 @@ struct SchemaTraceBuilder {
     m.value = schema::CurrencyCollection{td::make_refint(val), {}};
     m.bounce = bounce;
     m.created_lt = txs[parent].lt + txs[parent].out_msgs.size() + 1;
-    if (body.not_null()) { m.body = body; m.body_boc = boc_base64(body); }
+    if (body.not_null()) {
+      m.body = body;
+      m.body_boc = vm::std_boc_serialize(body).move_as_ok().as_slice().str();
+    }
     return m;
   }
 
