@@ -83,11 +83,11 @@ struct FixtureNode {
 
 struct FixtureInterface {
   std::string kind, address, index, collection_address, owner_address, code_hash;
-  std::string mp_addr, nft_addr, nft_owner, last_bid;
+  std::string mp_addr, nft_addr, nft_owner, last_bid, last_member;
   std::map<std::string, std::string> content;
   bool init{};
   MSGPACK_DEFINE_MAP(kind, address, index, collection_address, owner_address, code_hash,
-                     mp_addr, nft_addr, nft_owner, last_bid, content, init);
+                     mp_addr, nft_addr, nft_owner, last_bid, last_member, content, init);
 };
 
 struct FixtureAction {
@@ -157,6 +157,7 @@ std::shared_ptr<const mch::TieredLookupSource::InterfaceMap> make_interfaces(
       auction.nft_addr = address(row.nft_addr);
       auction.nft_owner = optional_address(row.nft_owner);
       auction.last_bid = td::string_to_int256(row.last_bid);
+      auction.last_member = optional_address(row.last_member);
       auction.code_hash = bits(row.code_hash);
       result[account].emplace_back(std::move(auction));
     } else {
