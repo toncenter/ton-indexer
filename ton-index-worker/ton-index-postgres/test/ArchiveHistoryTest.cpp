@@ -114,14 +114,16 @@ InsertTaskStruct fixture(std::uint32_t seqno) {
     add_tx(schema::TransactionDescr_merge_install{.compute_ph = vm_phase(82, 0)});
   }
   parsed.blocks_.push_back(std::move(block));
-  const auto stake = seqno == 10 ? coins : td::make_refint(1);
   const auto participant = seqno == 10 ? td::make_refint(2) : coins;
   const std::string pubkey = std::string(62, '0') + "AB";
   const std::string adnl = std::string(62, '0') + "CD";
   parsed.validator_elections_.push_back({100, 90, coins, participant, false, false, seqno,
       {{100, pubkey, participant, UINT32_MAX, wallet, adnl, seqno}}});
-  parsed.validator_cycles_.push_back({100, 100, 200, 1, 1, UINT64_MAX, stake, seqno, 100, 20, 10, 10, 1, 1, 1,
-      coins, coins, coins, UINT32_MAX, {{100, 0, pubkey, adnl, UINT64_MAX, stake, seqno}}});
+  // One announcement per fixture: archive covers MC 5/9/10/11, live covers MC 11/12.
+  if (seqno == 9 || seqno == 12) {
+    parsed.validator_cycles_.push_back({99, 100, 200, 1, 1, UINT64_MAX, coins, seqno, 100, 20, 10, 10, 1, 1, 1,
+        coins, coins, coins, UINT32_MAX, {{100, 0, pubkey, adnl, UINT64_MAX, coins, seqno}}});
+  }
   parsed.validator_complaints_.push_back({100, adnl, pubkey, {}, "te6ccgEBAQEAAgAAAA==",
       UINT32_MAX, UINT32_MAX, wallet, coins, coins, UINT32_MAX, "[]", pubkey, -1, 75.25, true, seqno});
   // Block 5 intentionally has no actions. 9 exercises isolation of a

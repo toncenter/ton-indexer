@@ -1,4 +1,5 @@
 #include "ElectorRoundResults.h"
+#include "StakingEventProcessor.h"
 #include "DataParser.h"
 #include "parse_contract_methods.h"
 #include "smc-fixture.h"
@@ -195,6 +196,48 @@ struct Fixture {
   }
 };
 
+void check_cycle_publication() {
+  auto validators = [](uint32_t since) {
+    auto member = vm::CellBuilder().store_long(0x53, 8).store_long(0x8e81278a, 32)
+        .store_zeroes(256).store_long(9, 64).finalize();
+    vm::Dictionary list{16};
+    CHECK(list.set(td::BitArray<16>::zero(), vm::load_cell_slice_ref(member)));
+    return vm::CellBuilder().store_long(0x12, 8).store_long(since, 32).store_long(since + 100, 32)
+        .store_long(1, 16).store_long(1, 16).store_long(9, 64).store_long(1, 1)
+        .store_ref(list.get_root_cell()).finalize();
+  };
+  using Params = std::vector<std::pair<int32_t, td::Ref<vm::Cell>>>;
+  auto a = validators(NOW), b = validators(NOW + 100);
+  for (bool compact : {false, true}) {
+    auto scan = [&](uint32_t seqno, const Params& before, const Params& after) {
+      auto parsed = std::make_shared<ParsedBlock>();
+      auto& mc = parsed->blocks_.emplace_back();
+      mc.workchain = -1;
+      mc.seqno = seqno;
+      mc.key_block = seqno != 1;
+      td::Ref<vm::Cell> old_root, root;
+      test_smc_config(NOW - 1, {}, before, &old_root);
+      parsed->mc_block_.config_ = test_smc_config(NOW, {}, after, &root);
+      parsed->mc_block_.shard_blocks_diff_.push_back({make_block(old_root, root, compact), root, {}});
+      auto cells = std::make_shared<Cells>();
+      cells->add(old_root);
+      parsed->cell_db_reader_ = cells;
+      StakingEventProcessor(parsed).process_snapshots().ensure();
+      return parsed->validator_cycles_;
+    };
+    // Activation can finish before publication on another archive worker.
+    CHECK(scan(12, {{34, a}, {36, b}}, {{32, a}, {34, b}}).empty());
+    CHECK(scan(11, {{34, a}, {36, b}}, {{34, a}, {36, b}}).empty());
+    auto rows = scan(10, {{34, a}}, {{34, a}, {36, b}});
+    CHECK(rows.size() == 1 && rows[0].utime_since == NOW + 100 && rows[0].source_mc_seqno == 10);
+    CHECK(rows[0].members.size() == 1 && rows[0].members[0].source_mc_seqno == 10);
+    CHECK(!rows[0].election_id && !rows[0].members[0].stake);
+    CHECK(scan(13, {{34, a}}, {{34, b}}).empty());
+    auto initial = scan(1, {{34, a}}, {{34, a}});
+    CHECK(initial.size() == 1 && initial[0].utime_since == NOW);
+  }
+}
+
 void check_collector() {
   using T = block::transaction::Transaction;
   // A first tick changes the state, an ordinary transaction updates rewards and
@@ -315,6 +358,7 @@ void check_amounts() {
 int main() {
   vm::init_vm().ensure();
   check_amounts();
+  check_cycle_publication();
   check_collector();
   std::cout << "Elector round amounts, direct states and verified intermediate replay: OK\n";
 }

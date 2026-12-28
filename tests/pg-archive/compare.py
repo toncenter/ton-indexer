@@ -131,13 +131,20 @@ def compare_live(mch):
     control = (os.environ["LIVE_CONTROL_DB"], os.getenv("LIVE_CONTROL_PORT", COLD[1]))
     bounds = (int(os.environ["A"]), int(os.environ["B"]))
     keys = {"blocks": "mc_block_seqno", "transactions": "mc_block_seqno",
-            "messages": "mc_seqno", "traces": "mc_seqno_end", "dns_auction_events": "mc_seqno"}
+            "messages": "mc_seqno", "traces": "mc_seqno_end", "dns_auction_events": "mc_seqno",
+            "validator_events": "mc_seqno", "validator_round_results": "unfreeze_mc_seqno",
+            "validator_cycles": "source_mc_seqno", "validator_cycle_members": "source_mc_seqno"}
     if mch:
         keys.update(actions="trace_mc_seqno_end", action_accounts="trace_mc_seqno_end")
     for table, column in keys.items():
         sql = f"SELECT to_jsonb(t) FROM {table} t WHERE {column} BETWEEN {bounds[0]} AND {bounds[1]}"
         compare(table, [json.loads(line) for line in query(control, sql)],
                 [json.loads(line) for line in query(COLD, sql)])
+    # A snapshot overwritten beyond B cannot be reconstructed by filtering its source.
+    interval = "SELECT min(seqno), max(seqno) FROM blocks WHERE workchain=-1"
+    if all(query(db, interval) == [f"{bounds[0]}|{bounds[1]}"] for db in (control, COLD)):
+        for table in ("validator_elections", "validator_election_participants", "validator_complaints"):
+            compare(table, read(control, table), read(COLD, table))
 
 
 def main():
@@ -148,6 +155,8 @@ def main():
                   "validator_cycle_members", "validator_complaints", "validator_round_results", "pq_key_publications"):
         left, right = read(REFERENCE, table), read(COLD, table)
         if table.startswith("validator_"):
+            if control := os.environ.get("COLD_CONTROL_DB"):
+                compare("v1.4 " + table, read((control, COLD[1]), table), right)
             for row in left:
                 for field in ("validator_pubkey", "adnl_addr", "complaint_hash", "vset_id", "vset_hash"):
                     if value := row.get(field):

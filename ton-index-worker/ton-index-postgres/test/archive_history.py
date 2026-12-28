@@ -103,9 +103,15 @@ def exercise(binary, env, psql):
         assert sql(f"SELECT query_id,amount,tx_now FROM {table}") == f"{uint64}|{coins}|{stamp}"
     assert sql("SELECT custom_payload = body FROM jetton_burns JOIN messages USING(tx_hash) "
                "JOIN message_contents ON hash=body_hash WHERE direction='in'") == "t"
-    for table, field in (("validator_elections", "total_stake"), ("validator_election_participants", "stake"),
-                         ("validator_cycles", "total_stake"), ("validator_cycle_members", "stake")):
+    for table, field in (("validator_elections", "total_stake"), ("validator_election_participants", "stake")):
         assert sql(f"SELECT source_mc_seqno,{field} FROM {table}") == f"11|{coins}"
+    # MC 9 announces the set. The cycle and its members must commit together.
+    def cycle_rows():
+        return sql("""SELECT c.source_mc_seqno,m.source_mc_seqno,c.total_stake,m.stake,c.xmin=m.xmin
+                      FROM validator_cycles c JOIN validator_cycle_members m USING (utime_since)""")
+    initial = cycle_rows()
+    assert initial == f"9|9|{coins}|{coins}|t"
+    assert sql("SELECT election_id,utime_since FROM validator_cycles") == "99|100"
     assert sql("SELECT source_mc_seqno,description_boc,paid,severity,suggested_fine_part FROM validator_complaints") == (
         f"11|te6ccgEBAQEAAgAAAA==|{coins}|{stamp}|{stamp}")
     assert sql("SELECT total_weight,max_stake_factor FROM validator_cycles") == f"{uint64}|{stamp}"
@@ -134,13 +140,19 @@ def exercise(binary, env, psql):
         UPDATE action_accounts SET trace_mc_seqno_end=5 WHERE action_end_lt=90;
     """)
     previous = classification()
+    # --force repairs missing stakes even when the source MC is unchanged.
+    sql("UPDATE validator_cycles SET total_stake=NULL; UPDATE validator_cycle_members SET stake=NULL")
     subprocess.run([binary, "replay-raw"], env=env, timeout=20, check=True)
     assert classification() == previous
+    assert cycle_rows() == initial
 
+    # Older workers also wrote later snapshots. A failed replay must roll back both repairs.
+    sql("UPDATE validator_cycles SET source_mc_seqno=11; UPDATE validator_cycle_members SET source_mc_seqno=11")
     sql("ALTER TABLE action_accounts ADD CONSTRAINT fail_replay CHECK (action_end_lt <> 91) NOT VALID")
     proc = subprocess.run([binary, "replay"], env=env, cwd=env["PGHOST"], capture_output=True, text=True, timeout=20)
     assert proc.returncode and "Cannot persist actions" in proc.stderr, proc.stderr
     assert classification() == previous
+    assert cycle_rows() == f"11|11|{coins}|{coins}|t"
     sql("ALTER TABLE action_accounts DROP CONSTRAINT fail_replay")
 
     # The first statement on a new writer reads the two type OIDs.
@@ -158,6 +170,7 @@ def exercise(binary, env, psql):
     assert classification() == expected
     asyncio.run(fault(binary, env, "lost-oid", drop_count=3, client_mode="replay"))
     assert classification() == expected
+    assert cycle_rows() == initial
     # A pre-existing root alone cannot confirm a metrics backfill. Losing
     # the COMMIT reply must not cause a second UPSERT or any MCH replacement.
     proc = subprocess.run([binary, "conflict"], env=env, cwd=env["PGHOST"], capture_output=True, text=True, timeout=20)

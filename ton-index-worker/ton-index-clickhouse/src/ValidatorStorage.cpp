@@ -33,8 +33,7 @@ R"SQL(CREATE TABLE IF NOT EXISTS validator_election_participants (
     stake_holder_address String, adnl_addr String, source_mc_seqno UInt32
 ) ENGINE=ReplacingMergeTree(source_mc_seqno)
 ORDER BY (election_id, validator_pubkey, stake_holder_address))SQL",
-// A late NULL/fined observation must not erase the maximum selected stake.
-// Keep the existing key-block observations; fold them by cycle/member when reading.
+// One announcement per cycle. Keep the original sorting keys for existing tables.
 R"SQL(CREATE TABLE IF NOT EXISTS validator_cycles (
     election_id Nullable(UInt32), utime_since UInt32, utime_until UInt32,
     total UInt32, main UInt32, total_weight UInt64, total_stake Nullable(Decimal(38,0)),

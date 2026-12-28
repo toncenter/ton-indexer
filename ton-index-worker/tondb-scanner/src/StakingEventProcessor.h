@@ -378,21 +378,23 @@ private:
 
   struct ValidatorSnapshotTriggers {
     bool has_key_block{false};
+    bool genesis{false};
     bool active_election_dirty{false};
     std::unordered_set<std::uint32_t> complaint_election_ids;
 
     bool needs_cycles() const {
-      return has_key_block || !complaint_election_ids.empty();
+      return genesis || has_key_block || !complaint_election_ids.empty();
     }
 
     bool has_work() const {
-      return has_key_block || active_election_dirty || !complaint_election_ids.empty();
+      return needs_cycles() || active_election_dirty;
     }
   };
 
   ValidatorSnapshotTriggers collect_validator_snapshot_triggers() {
     ValidatorSnapshotTriggers triggers;
     triggers.has_key_block = has_masterchain_key_block();
+    triggers.genesis = current_mc_seqno() == 1;
 
     auto elector_address_r = get_elector_std_address();
     if (elector_address_r.is_error()) {
@@ -942,7 +944,6 @@ private:
     };
 
     std::vector<ParsedCycle> current_cycles;
-    std::unordered_set<uint32_t> seen_utime_since;
     if (triggers.needs_cycles()) {
       for (auto config_id : {34, 36, 32}) {
         auto cycle_r = parse_validator_cycle(config_id, mc_seqno, past_elections_by_vset_hash);
@@ -955,13 +956,18 @@ private:
           continue;
         }
         auto parsed_cycle_value = std::move(cycle.value());
-        if (!seen_utime_since.insert(parsed_cycle_value.cycle.utime_since).second) {
-          continue;
+        // Config 36 can survive unrelated key blocks. Only its publication
+        // owns the cycle. The initial validators predate the first MC block.
+        if (triggers.genesis && (config_id == 34 || config_id == 36)) {
+          block_->validator_cycles_.push_back(parsed_cycle_value.cycle);
+        } else if (config_id == 36 && triggers.has_key_block) {
+          TRY_RESULT(previous, elector::previous_mc_config(*block_));
+          auto old_set = previous->get_config_param(36);
+          if (old_set.is_null() || old_set->get_hash().to_hex() != parsed_cycle_value.vset_hash) {
+            block_->validator_cycles_.push_back(parsed_cycle_value.cycle);
+          }
         }
         auto has_complaints = config_id == 32 || config_id == 34;
-        if (triggers.has_key_block) {
-          block_->validator_cycles_.push_back(parsed_cycle_value.cycle);
-        }
         current_cycles.push_back(ParsedCycle{
             .cycle = std::move(parsed_cycle_value.cycle),
             .vset_hash = std::move(parsed_cycle_value.vset_hash),

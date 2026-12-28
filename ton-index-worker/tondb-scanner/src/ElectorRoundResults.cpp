@@ -42,6 +42,28 @@ td::Result<std::vector<vm::StackEntry>> run_get_method(
   return result.stack->extract_contents();
 }
 
+td::Result<std::unique_ptr<block::ConfigInfo>> previous_mc_config(const ParsedBlock& parsed, int mode) {
+  if (!parsed.cell_db_reader_) return td::Status::Error("Missing CellDB reader for MC pre-state");
+  for (const auto& ds : parsed.mc_block_.shard_blocks_diff_) {
+    if (ds.block_data.is_null() || !ds.block_data->block_id().is_masterchain()) continue;
+    block::gen::Block::Record block;
+    if (!tlb::unpack_cell(ds.block_data->root_cell(), block)) return td::Status::Error("Invalid MC block");
+    // Compact updates encode the traversal of the old state in the first ref.
+    TRY_RESULT(update, vm::AnyMerkleUpdate::unpack_validate_header(block.state_update));
+    TRY_RESULT(root, parsed.cell_db_reader_->load_cell(update.old_hash.as_slice()));
+    if (td::Bits256(root->get_hash().bits()) != update.old_hash || root->get_depth() != update.old_depth) {
+      return td::Status::Error("MC pre-state mismatch");
+    }
+    std::vector<ton::BlockIdExt> prev;
+    ton::BlockIdExt mc;
+    bool split;
+    TRY_STATUS(block::unpack_block_prev_blk_try(ds.block_data->root_cell(), ds.block_data->block_id(), prev, mc, split));
+    if (prev.size() != 1) return td::Status::Error("Expected one previous MC block");
+    return block::ConfigInfo::extract_config(root, prev.front(), mode);
+  }
+  return td::Status::Error("Missing MC block for pre-state configuration");
+}
+
 namespace {
 
 bool proven_absent(const schema::AccountState& state, const std::shared_ptr<block::ConfigInfo>& config,
@@ -118,28 +140,10 @@ class Collector {
 
   td::Status prepare_replay() {
     if (emulator_) return td::Status::OK();
-    // Transactions in MC N execute with the configuration of MC N-1, not the
-    // post-state config used by the ordinary indexer snapshots (notably at key blocks).
-    for (const auto& ds : parsed_.mc_block_.shard_blocks_diff_) {
-      if (ds.block_data.is_null() || !ds.block_data->block_id().is_masterchain()) continue;
-      block::gen::Block::Record block;
-      if (!tlb::unpack_cell(ds.block_data->root_cell(), block)) return td::Status::Error("Invalid MC block");
-      // In a compact update the first ref encodes the traversal of the old state.
-      TRY_RESULT(update, vm::AnyMerkleUpdate::unpack_validate_header(block.state_update));
-      TRY_RESULT(root, load(update.old_hash));
-      if (root->get_depth() != update.old_depth) return td::Status::Error("MC pre-state depth mismatch");
-      std::vector<ton::BlockIdExt> prev;
-      ton::BlockIdExt mc;
-      bool split;
-      TRY_STATUS(block::unpack_block_prev_blk_try(ds.block_data->root_cell(), ds.block_data->block_id(), prev, mc, split));
-      if (prev.size() != 1) return td::Status::Error("Expected one previous MC block");
-      TRY_RESULT(config, block::ConfigInfo::extract_config(root, prev.front(),
-          block::ConfigInfo::needCapabilities | block::ConfigInfo::needLibraries |
-          block::ConfigInfo::needPrevBlocks | block::ConfigInfo::needSpecialSmc));
-      replay_config_ = std::move(config);
-      break;
-    }
-    if (!replay_config_) return td::Status::Error("Missing MC pre-state configuration for Elector replay");
+    // Transactions in MC N execute with the configuration of MC N-1.
+    TRY_RESULT(config, previous_mc_config(parsed_, block::ConfigInfo::needCapabilities | block::ConfigInfo::needLibraries |
+                                                  block::ConfigInfo::needPrevBlocks | block::ConfigInfo::needSpecialSmc));
+    replay_config_ = std::move(config);
     TRY_RESULT(seed_bytes, td::base64_decode(block_.rand_seed));
     if (seed_bytes.size() != 32) return td::Status::Error("Invalid MC random seed");
     td::Bits256 seed;

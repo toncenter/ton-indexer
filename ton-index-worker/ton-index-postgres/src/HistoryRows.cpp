@@ -922,20 +922,42 @@ void insert_validator_events(PostgresTableTarget txn, const std::vector<InsertTa
   stream.finish();
 }
 
+// The scanner emits the election result once, when Config announces the set.
+void insert_validator_cycles(PostgresTableTarget txn, const std::vector<InsertTaskStruct>& tasks, bool force) {
+  PopulateTableStream cycles(txn, "validator_cycles", {
+      "election_id", "utime_since", "utime_until", "total", "main", "total_weight", "total_stake",
+      "source_mc_seqno", "validators_elected_for", "elections_start_before", "elections_end_before",
+      "stake_held_for", "max_validators", "max_main_validators", "min_validators", "min_stake",
+      "max_stake", "min_total_stake", "max_stake_factor"}, 1000);
+  PopulateTableStream members(txn, "validator_cycle_members", {
+      "utime_since", "validator_index", "validator_pubkey", "adnl_addr", "weight", "stake", "source_mc_seqno"}, 1000);
+  if (force) {
+    cycles.setConflictDoUpdate({"utime_since"}, "");
+    members.setConflictDoUpdate({"utime_since", "validator_index"}, "");
+  } else {
+    cycles.setConflictDoNothing();
+    members.setConflictDoNothing();
+  }
+  for (const auto& task : tasks) {
+    for (const auto& c : task.parsed_block_->validator_cycles_) {
+      cycles.insert_row(std::tie(c.election_id, c.utime_since, c.utime_until, c.total, c.main,
+          c.total_weight, c.total_stake, c.source_mc_seqno, c.validators_elected_for, c.elections_start_before,
+          c.elections_end_before, c.stake_held_for, c.max_validators, c.max_main_validators, c.min_validators,
+          c.min_stake, c.max_stake, c.min_total_stake, c.max_stake_factor));
+      for (const auto& m : c.members) {
+        members.insert_row(std::tie(m.utime_since, m.validator_index, m.validator_pubkey, m.adnl_addr,
+                                    m.weight, m.stake, m.source_mc_seqno));
+      }
+    }
+  }
+  cycles.finish();
+  members.finish();
+}
+
 void insert_validator_snapshots(PostgresTableTarget txn, const std::vector<InsertTaskStruct>& tasks) {
   auto should_replace_snapshot = [](uint32_t existing_seqno, uint32_t incoming_seqno) {
     return existing_seqno <= incoming_seqno;
   };
-  // Merge two nullable RefInt256 snapshots by keeping the larger value (nullopt = "no value").
-  // Used for columns that only ever decrease on-chain (member stake, cycle total_stake via elector
-  // punish()/fines), so the maximum ever observed is the original pre-fine value.
-  auto refint_max = [](const std::optional<td::RefInt256>& a,
-                       const std::optional<td::RefInt256>& b) -> std::optional<td::RefInt256> {
-    if (!a.has_value()) return b;
-    if (!b.has_value()) return a;
-    return td::cmp(a.value(), b.value()) >= 0 ? a : b;
-  };
-
   {
     std::initializer_list<std::string_view> columns = {
       "election_id", "elect_close", "min_stake", "total_stake", "failed", "finished", "source_mc_seqno"
@@ -1011,137 +1033,6 @@ void insert_validator_snapshots(PostgresTableTarget txn, const std::vector<Inser
         participant.stake_holder_address,
         participant.adnl_addr,
         participant.source_mc_seqno
-      ));
-    }
-    stream.finish();
-  }
-
-  {
-    std::initializer_list<std::string_view> columns = {
-      "election_id", "utime_since", "utime_until", "total", "main", "total_weight",
-      "total_stake", "source_mc_seqno", "validators_elected_for", "elections_start_before",
-      "elections_end_before", "stake_held_for", "max_validators", "max_main_validators",
-      "min_validators", "min_stake", "max_stake", "min_total_stake", "max_stake_factor"
-    };
-    PopulateTableStream stream(txn, "validator_cycles", columns, 1000, false);
-    // election_id and total_stake are enriched from the elector's past_elections(), which only holds
-    // elections still frozen (until stake_held_for after cycle end). A cycle is re-emitted on every key
-    // block of its life; once its election unfreezes, later emissions carry NULL for these two fields, so a
-    // plain `= EXCLUDED` overwrites the previously-enriched values back to NULL -- which is why only the
-    // last couple of cycles ever kept election_id. Keep both sticky:
-    //   - election_id is immutable -> COALESCE (keep the first non-NULL);
-    //   - total_stake is the elector's best_stake and only decreases via fines -> GREATEST (original,
-    //     NULL-safe), consistent with the members' original true_stake.
-    // source_mc_seqno keeps the latest; other columns come from config (present in every block). The WHERE
-    // fires only when something would actually change, which stays order-independent and skips no-op writes.
-    stream.setConflictDoUpdate(
-        {"utime_since"},
-        "EXCLUDED.source_mc_seqno > validator_cycles.source_mc_seqno"
-        " OR GREATEST(validator_cycles.total_stake, EXCLUDED.total_stake) IS DISTINCT FROM validator_cycles.total_stake"
-        " OR COALESCE(validator_cycles.election_id, EXCLUDED.election_id) IS DISTINCT FROM validator_cycles.election_id",
-        {
-          {"election_id", "COALESCE(validator_cycles.election_id, EXCLUDED.election_id)"},
-          {"total_stake", "GREATEST(validator_cycles.total_stake, EXCLUDED.total_stake)"},
-          {"source_mc_seqno", "GREATEST(validator_cycles.source_mc_seqno, EXCLUDED.source_mc_seqno)"},
-        });
-
-    std::map<uint32_t, schema::ValidatorCycle> latest_cycles;
-    for (const auto& task : tasks) {
-      for (const auto& cycle : task.parsed_block_->validator_cycles_) {
-        auto it = latest_cycles.find(cycle.utime_since);
-        if (it == latest_cycles.end()) {
-          latest_cycles.emplace(cycle.utime_since, cycle);
-        } else {
-          auto original_total_stake = refint_max(it->second.total_stake, cycle.total_stake);
-          auto original_election_id = it->second.election_id.has_value() ? it->second.election_id : cycle.election_id;
-          if (should_replace_snapshot(it->second.source_mc_seqno, cycle.source_mc_seqno)) {
-            it->second = cycle;  // latest snapshot wins for immutable fields + seqno
-          }
-          it->second.total_stake = std::move(original_total_stake);  // total_stake keeps the max
-          it->second.election_id = original_election_id;             // election_id keeps the first non-null
-        }
-      }
-    }
-
-    for (const auto& [_, cycle] : latest_cycles) {
-      stream.insert_row(std::make_tuple(
-        cycle.election_id,
-        cycle.utime_since,
-        cycle.utime_until,
-        cycle.total,
-        cycle.main,
-        cycle.total_weight,
-        cycle.total_stake,
-        cycle.source_mc_seqno,
-        cycle.validators_elected_for,
-        cycle.elections_start_before,
-        cycle.elections_end_before,
-        cycle.stake_held_for,
-        cycle.max_validators,
-        cycle.max_main_validators,
-        cycle.min_validators,
-        cycle.min_stake,
-        cycle.max_stake,
-        cycle.min_total_stake,
-        cycle.max_stake_factor
-      ));
-    }
-    stream.finish();
-  }
-
-  {
-    std::initializer_list<std::string_view> columns = {
-      "utime_since", "validator_index", "validator_pubkey", "adnl_addr", "weight", "stake", "source_mc_seqno"
-    };
-    PopulateTableStream stream(txn, "validator_cycle_members", columns, 1000, false);
-    // validator_cycle_members columns are either immutable within a cycle (pubkey/adnl/weight) or
-    // monotonic, so each column is merged independently, which makes the upsert order-independent for
-    // any snapshot arrival order (including reorgs/catch-up):
-    //   - stake only ever decreases over a cycle's life (elector punish() does `stake -= fine`), so the
-    //     original true_stake is the maximum ever observed -> GREATEST (also NULL-safe: a snapshot that
-    //     fails to read the frozen dict cannot wipe an already-recorded stake);
-    //   - source_mc_seqno tracks freshness -> GREATEST (keep the latest).
-    // The WHERE fires the update only when it would actually change something (seqno advances, or stake
-    // rises / gets filled), skipping no-op rewrites on re-indexing the same block. This does not affect
-    // the converged state: a skipped update is exactly one where both GREATEST()s are already no-ops.
-    stream.setConflictDoUpdate(
-        {"utime_since", "validator_index"},
-        "EXCLUDED.source_mc_seqno > validator_cycle_members.source_mc_seqno"
-        " OR GREATEST(validator_cycle_members.stake, EXCLUDED.stake) IS DISTINCT FROM validator_cycle_members.stake",
-        {
-          {"stake", "GREATEST(validator_cycle_members.stake, EXCLUDED.stake)"},
-          {"source_mc_seqno", "GREATEST(validator_cycle_members.source_mc_seqno, EXCLUDED.source_mc_seqno)"},
-        });
-
-    // Same rule for the in-batch dedup: keep the max stake, latest snapshot for everything else.
-    std::map<std::tuple<uint32_t, uint32_t>, schema::ValidatorCycleMember> latest_members;
-    for (const auto& task : tasks) {
-      for (const auto& cycle : task.parsed_block_->validator_cycles_) {
-        for (const auto& member : cycle.members) {
-          auto key = std::make_tuple(member.utime_since, member.validator_index);
-          auto it = latest_members.find(key);
-          if (it == latest_members.end()) {
-            latest_members.emplace(std::move(key), member);
-          } else {
-            auto original_stake = refint_max(it->second.stake, member.stake);
-            if (should_replace_snapshot(it->second.source_mc_seqno, member.source_mc_seqno)) {
-              it->second = member;  // latest snapshot wins for immutable fields + seqno
-            }
-            it->second.stake = std::move(original_stake);  // stake keeps the max (= original true_stake)
-          }
-        }
-      }
-    }
-
-    for (const auto& [_, member] : latest_members) {
-      stream.insert_row(std::make_tuple(
-        member.utime_since,
-        member.validator_index,
-        member.validator_pubkey,
-        member.adnl_addr,
-        member.weight,
-        member.stake,
-        member.source_mc_seqno
       ));
     }
     stream.finish();
@@ -1247,7 +1138,8 @@ void insert_traces(PostgresTableTarget txn, const HistoryEvents& events, bool wi
 }  // namespace
 
 void populate_history(PostgresTableTarget txn, const std::vector<InsertTaskStruct>& tasks,
-                      const HistoryEvents& events, bool direct_copy, bool gramstat, storage::Bodies bodies) {
+                      const HistoryEvents& events, bool force, bool gramstat, storage::Bodies bodies) {
+  const bool direct_copy = !force;
   insert_blocks(txn, tasks, direct_copy);
   jetton_history::postgres::insert_states(txn, tasks);
   nft_history::postgres::insert_states(txn, tasks);
@@ -1268,12 +1160,13 @@ void populate_history(PostgresTableTarget txn, const std::vector<InsertTaskStruc
   insert_validator_events(txn, tasks, direct_copy);
   insert_traces(txn, events, direct_copy);
   insert_validator_snapshots(txn, tasks);
+  insert_validator_cycles(txn, tasks, force);
 }
 
 PreparedCopyBatch prepare_history(const std::vector<InsertTaskStruct>& tasks, bool force,
                                   storage::Bodies bodies) {
   PreparedCopyBatch batch;
   auto events = prepare_history_events(tasks);
-  populate_history(batch, tasks, *events, !force, false, bodies);
+  populate_history(batch, tasks, *events, force, false, bodies);
   return batch;
 }

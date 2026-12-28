@@ -21,10 +21,10 @@ FROM validator_events FINAL WHERE mc_seqno=200;
 SELECT election_id,total_stake,finished,source_mc_seqno FROM validator_elections FINAL;
 SELECT count(),sum(stake),uniqExact(stake_holder_address),max(source_mc_seqno)
 FROM validator_election_participants FINAL;
-{cycles} ORDER BY utime_since;
+SELECT * FROM ({cycles}) ORDER BY utime_since;
 SELECT utime_since,validator_index,validator.3,stake,source_mc_seqno
 FROM ({members}) ORDER BY utime_since,validator_index;
-SELECT argMax(stake_held_for,source_mc_seqno),max(max_stake)
+SELECT argMin(stake_held_for,source_mc_seqno),max(max_stake)
 FROM validator_cycles FINAL WHERE utime_since=1788220800;
 SELECT isNull(adnl_addr),paid,suggested_fine,voted_validators,weight_remaining,approved_percent,is_passed,source_mc_seqno
 FROM validator_complaints FINAL;
@@ -52,13 +52,13 @@ USE validator_pilot;
         "recover_failed\t1\t1\t-17\t0",
         f"1788000000\t{fined}\ttrue\t300",
         "2\t900719925474099312307\t2\t300",
-        f"1788220800\t1788000000\t{big}\t(1788286336,1,1,{weight})\t300",
+        f"1788220800\t1788000000\t{big}\t(1788286336,1,1,{weight})\t100",
         f"1788286336\t\\N\t\\N\t(1788351872,1,1,{weight})\t300",
         f"1788351872\t\\N\t0\t(1788417408,1,1,{weight})\t300",
-        f"1788220800\t0\t{weight}\t{big}\t300",
+        f"1788220800\t0\t{weight}\t{big}\t100",
         f"1788286336\t0\t{weight}\t\\N\t300",
         f"1788351872\t0\t{weight}\t0\t300",
-        "32769\t1329227995784915872903807060280344575",
+        "32768\t1329227995784915872903807060280344575",
         f"1\t0\t{big}\t[0,1]\t-17\t100\ttrue\t300",
         "44\t[85143,97026]",
         "42",

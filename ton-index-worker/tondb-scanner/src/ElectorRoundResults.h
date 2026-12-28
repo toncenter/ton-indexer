@@ -4,6 +4,9 @@
 
 namespace elector {
 
+// Read the state referenced by this block, independent of worker order.
+td::Result<std::unique_ptr<block::ConfigInfo>> previous_mc_config(const ParsedBlock& parsed, int mode = 0);
+
 // The executor is shared with the existing validator snapshots.
 td::Result<std::vector<vm::StackEntry>> run_get_method(
     const schema::AccountState& state, const std::shared_ptr<block::ConfigInfo>& config,
