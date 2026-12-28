@@ -490,6 +490,46 @@ def test_parenthesized_opcode_set_keeps_marker():
     assert all(isinstance(branch, ast_.Node) for branch in pattern.branches)
 
 
+def test_log_op_head_and_contextual_identifier():
+    node = _parse_matcher_pattern("log op Ev @log")
+    assert isinstance(node, ast_.Node)
+    assert isinstance(node.head, ast_.OpHead)
+    assert node.head.ref == "Ev" and node.head.is_log is True
+    assert node.capture == "log"
+
+    expanded = _parse_matcher_pattern("log op [A, B] @log")
+    assert isinstance(expanded, ast_.Alternative) and expanded.opcode_set is True
+    assert all(isinstance(b.head, ast_.OpHead) and b.head.is_log for b in expanded.branches)
+
+    nested = _parse_matcher_pattern("op R @r -> maybe log op Ev @log")
+    assert isinstance(nested, ast_.Sequence)
+    child = nested.tail[0][1]
+    assert isinstance(child, ast_.Maybe) and isinstance(child.inner, ast_.Node)
+    assert isinstance(child.inner.head, ast_.OpHead) and child.inner.head.is_log is True
+
+    # `log` remains usable as a capture and expression variable, while bare `log` / `log btype` fail.
+    plain = _parse("matcher m { produces M\n op R @log\n out { v: log.msg } }")
+    assert plain.matchers[0].pattern.capture == "log"
+    for bad in ("log @x", "log btype ton_transfer @x"):
+        with pytest.raises(CompileError):
+            _parse_matcher_pattern(bad)
+
+
+def test_bounce_head_desugars_to_bounced_opcode_set():
+    assert _without_spans(_parse("rule r = maybe bounce @b").rules[0].pattern) == _without_spans(
+        _parse("rule r = maybe op [0xffffffff, 0xfffffffe] @b where (.msg.bounced)").rules[0].pattern
+    )
+    composed = _parse("rule r = bounce @b where (.value > 0)").rules[0].pattern
+    expected = _parse(
+        "rule r = op [0xffffffff, 0xfffffffe] @b where (.msg.bounced and .value > 0)"
+    ).rules[0].pattern
+    assert _without_spans(composed) == _without_spans(expected)
+
+    # `bounce` remains usable as a capture identifier.
+    plain = _parse("matcher m { produces M\n op R @bounce\n out { v: bounce.msg } }")
+    assert plain.matchers[0].pattern.capture == "bounce"
+
+
 def _expr(src: str):
     return _build_stmts("let v = " + src)[0].value
 

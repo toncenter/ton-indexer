@@ -62,7 +62,7 @@ def _alternative_is_exclusive(
     """
     if alt.exclusive:
         return True
-    seen_ops: set[int] = set()
+    seen_ops: set[tuple[bool, int]] = set()
     seen_btypes: set[str] = set()
     for b in alt.branches:
         if not isinstance(b, ast_.Node) or b.where_predicate is not None \
@@ -71,9 +71,10 @@ def _alternative_is_exclusive(
         head = b.head
         if isinstance(head, ast_.OpHead):
             op = _resolve_opcode_ref(head.ref, opcodes, registries)
-            if op is None or op in seen_ops:
+            key = (head.is_log, op)
+            if op is None or key in seen_ops:
                 return False
-            seen_ops.add(op)
+            seen_ops.add(key)
         elif isinstance(head, ast_.BTypeHead):
             if head.name in seen_btypes:
                 return False

@@ -20,7 +20,7 @@ matcher tgbtc_mint {
 
     op TgBTCMintHead @head -> $mint_chain
     let mint_head = find(consumed as b => b.btype == "call_contract" and b.data.opcode == 0x3F781D24)
-    let mint_log = find(consumed as b => b.btype == "call_contract" and b.data.opcode == 0x77A80EF3)
+    let mint_log = find(consumed as b => b.btype == "call_contract" and b.data.opcode == 0x77A80EF3 and b.msg.direction == "out" and b.msg.destination == null)
     let mint_jetton = find(consumed as b => b.btype == "jetton_mint")
     require d = tgbtc_mint_data(mint_head, mint_log, mint_jetton)
     out {
@@ -38,7 +38,7 @@ matcher tgbtc_mint {
 rule mint_chain = or {
                       any -> maybe $mint_chain
                       op TgBTCMintTail
-                        -> { op TgBTCMintSuccessLog ; btype jetton_mint }
+                        -> { log op TgBTCMintSuccessLog ; btype jetton_mint }
                   }
 
 matcher tgbtc_burn {
@@ -46,7 +46,7 @@ matcher tgbtc_burn {
 
     btype jetton_burn @burn
       -> op [JettonBurnNotify, TgBTCBurnNotify]
-           -> { op TgBTCBurnLog @log as TgBTCBurnEvent
+           -> { log op TgBTCBurnLog @log as TgBTCBurnEvent
               ; maybe op TgBTCPayout
                   -> { maybe op TgBTCPayoutNotify ; maybe btype ton_transfer } }
 
@@ -69,11 +69,11 @@ matcher tgbtc_new_key {
 
     op TgBTCNewKeyRequest @k {
         -> {
-            op TgBTCNewKeyLog @log as TgBTCNewKeyEvent
+            log op TgBTCNewKeyLog @log as TgBTCNewKeyEvent
             ; maybe op TgBTCPayout
                 -> { maybe op TgBTCPayoutNotify ; maybe btype ton_transfer }
         }
-        <- peek any -> { op TgBTCDkgCompletedLog @dkg as TgBTCDkgCompletedEvent }
+        <- peek any -> { log op TgBTCDkgCompletedLog @dkg as TgBTCDkgCompletedEvent }
     }
 
     require n = log.body
@@ -92,7 +92,7 @@ matcher tgbtc_new_key {
 matcher tgbtc_mint_log_only {
     produces tgbtc_mint
 
-    op TgBTCMintSuccessLog @log as TgBTCMintEvent
+    log op TgBTCMintSuccessLog @log as TgBTCMintEvent
 
     require m = log.body
     out {
@@ -111,7 +111,7 @@ matcher tgbtc_mint_log_only {
 matcher tgbtc_burn_log_only {
     produces tgbtc_burn
 
-    op TgBTCBurnLog @log as TgBTCBurnEvent
+    log op TgBTCBurnLog @log as TgBTCBurnEvent
 
     require b = log.body
     out {
@@ -127,7 +127,7 @@ matcher tgbtc_burn_log_only {
 matcher tgbtc_new_key_log_only {
     produces tgbtc_new_key
 
-    op TgBTCNewKeyLog @log as TgBTCNewKeyEvent
+    log op TgBTCNewKeyLog @log as TgBTCNewKeyEvent
 
     require n = log.body
     out {
@@ -144,7 +144,7 @@ matcher tgbtc_new_key_log_only {
 matcher tgbtc_dkg_log_only {
     produces tgbtc_dkg_log
 
-    op TgBTCDkgCompletedLog @log as TgBTCDkgCompletedEvent
+    log op TgBTCDkgCompletedLog @log as TgBTCDkgCompletedEvent
 
     require g = log.body
     out {

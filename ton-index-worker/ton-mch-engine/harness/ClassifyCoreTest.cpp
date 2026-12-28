@@ -17,6 +17,7 @@
 #include "IrTables.h"
 #include "TraceModel.h"
 #include "fixtures/FixtureLookupSource.h"
+#include "host/HostImpls.h"
 
 #include "td/utils/base64.h"
 #include "td/utils/misc.h"
@@ -1509,10 +1510,15 @@ void test_jetton_mint_notify_before_internal() {
     if (jm->slot_names[i] == "internal") internal_slot = static_cast<int>(i);
   }
   BlockArena arena;
+  Message in_msg;
+  in_msg.direction = "in";
+  EventNode in_node;
+  in_node.msg = &in_msg;
   auto make_op = [&](std::uint32_t op, std::int64_t lt) {
     Block *b = arena.make("call_contract");
     b->opcode = op;
     b->min_lt = lt;
+    b->event_nodes.push_back(&in_node);
     return b;
   };
   Block *mint = make_op(0x642b7d07u, 10);
@@ -1526,6 +1532,394 @@ void test_jetton_mint_notify_before_internal() {
         matched->captures[internal_slot].vals.size() == 1 &&
         matched->captures[internal_slot].vals[0] == internal &&
         matched->consumed.size() == 3);
+}
+
+// An activating NFT item transaction with an ext-out log emits only one nft_mint
+// from the inbound message (contract_deploy deduplication is covered by goldens).
+void test_nft_mint_ignores_ext_out_log() {
+  TraceContext ctx;
+  Transaction *tx =
+      add_transaction(ctx, "nft_mint_log", 100, kNft, kCollection, kNft, 0x11223344u, 1000);
+  tx->orig_status = "nonexist"; tx->end_status = "active";
+  auto log = std::make_unique<Message>();
+  log->msg_hash = "nft_mint_log-extout"; log->tx_hash = tx->hash; log->tx_lt = 100;
+  log->created_lt = 101; log->direction = "out"; log->source = kNft;
+  log->opcode = 0x55667788; log->tx = tx;
+  tx->messages.push_back(std::move(log));
+  add_nft_item(ctx, kNft);
+  finish_trace(ctx, "nft_mint_log");
+  ClassifyResult r = classify_production(ctx);
+  std::size_t mints = 0;
+  const Block *mint = nullptr;
+  for (const ActionRow &row : r.action_rows) {
+    if (row.block->btype == "nft_mint") { ++mints; mint = row.block; }
+  }
+  check("deploy_inbound/nft_mint_ignores_ext_out_log",
+        !r.failure && mints == 1 && field_str(mint, "source", kCollection) &&
+            field_str(mint, "address", kNft) && field_num(mint, "opcode", 0x11223344));
+}
+
+BuildOutcome build_limit_ton(BuildEnv &) {
+  BuildOutcome out = BuildOutcome::accepted(); out.btype = "ton_transfer";
+  out.data = Value::make_dict({{"source", Value::make_account_raw(kBidder)},
+                               {"destination", Value::make_account_raw(kAuction)},
+                               {"value", Value::make_amount(td::make_refint(1000))}});
+  return out;
+}
+
+BuildOutcome build_limit_bid(BuildEnv &) {
+  BuildOutcome out = BuildOutcome::accepted(); out.btype = "auction_bid";
+  out.data = Value::make_dict({{"bidder", Value::make_account_raw(kBidder)},
+                               {"auction", Value::make_account_raw(kAuction)},
+                               {"amount", Value::make_amount(td::make_refint(1000))}});
+  return out;
+}
+
+// MatchDepthExceeded rejects only the offending attempt so later matchers still
+// run; MatchBudgetExceeded stops the matcher loop while preserving earlier rows.
+void test_depth_and_budget_limit_isolation() {
+  auto btype_m = [](const char *name, int idx, const char *in_bt, const char *out_bt) {
+    CompiledMatcher m = test_matcher(name, idx);
+    m.produces = {out_bt}; m.anchor_btypes = {in_bt}; m.nodes[0].btype = in_bt;
+    return m;
+  };
+  for (bool budget : {false, true}) {
+    TraceContext ctx = make_host_test_context(budget ? "budget-limit" : "depth-limit");
+    CompiledMatcher mid = btype_m("mid", 1, "ton_transfer", "ton_transfer");
+    mid.nodes[0].global_id = 42; mid.nodes[0].has_where_expr = true;
+    std::vector<CompiledMatcher> ms{btype_m("first", 0, "call_contract", "ton_transfer"),
+                                    std::move(mid), btype_m("last", 2, "ton_transfer", "auction_bid")};
+    ClassifySetup setup;
+    setup.included = {0, 1, 2};
+    setup.build_fns = {{0, build_limit_ton}, {1, build_limit_ton}, {2, build_limit_bid}};
+    setup.where_fns[42] = [budget](const WhereEnv &) -> EvalResult {
+      if (budget) throw MatchBudgetExceeded();
+      throw MatchDepthExceeded();
+    };
+    FixtureLookupSource lookup(&ctx.trace.interfaces, &ctx.trace.code_hashes);
+    ClassifyResult r = classify_trace(ctx, ms, setup, lookup);
+    check(budget ? "match_limits/budget_limit_preserves_prior_row_no_fallback"
+                 : "match_limits/depth_limit_continues_to_later_matcher",
+          !r.failure && r.fallback_rows.empty() && r.action_rows.size() == 1 &&
+              r.action_rows[0].block->btype == (budget ? "ton_transfer" : "auction_bid"));
+  }
+}
+
+// Crowded DeDust deposit keys (>2 legs) are skipped per key rather than
+// aborting pairing for unrelated deposit contracts in the same trace.
+void test_dedust_mixed_key_deposit_pairing() {
+  const Value ton = Value::make_asset_ton();
+  const Value jetton = Value::make_asset_jetton(kCollection);
+  const Value wallet = Value::make_account_raw(kMarketplace);
+  auto make_block = [](BlockArena &arena, const char *btype, const EventNode *node,
+                       Value::Fields fields) {
+    Block *b = arena.make(btype);
+    b->event_nodes = {node};
+    b->data = Value::make_dict(std::move(fields));
+    return b;
+  };
+  auto make_v1 = [&](BlockArena &arena, const char *btype, const std::string &escrow,
+                     const Value &asset, std::int64_t amount, const Value &user_wallet,
+                     const EventNode *node) {
+    return make_block(arena, btype, node,
+                      {{"deposit_contract", Value::make_account_raw(escrow)},
+                       {"target_asset_1", ton}, {"target_asset_2", jetton}, {"asset_1", asset},
+                       {"amount_1", Value::make_amount(td::make_refint(amount))},
+                       {"user_jetton_wallet_1", user_wallet}, {"asset_2", Value::null()},
+                       {"amount_2", Value::make_amount_none()},
+                       {"user_jetton_wallet_2", Value::null()}});
+  };
+  auto make_v2 = [&](BlockArena &arena, const char *btype, const std::string &escrow,
+                     bool has_a1, bool has_a2, std::int64_t amt1, std::int64_t amt2,
+                     const EventNode *node) {
+    return make_block(
+        arena, btype, node,
+        {{"deposit_contract", Value::make_account_raw(escrow)},
+         {"asset_1", has_a1 ? ton : Value::null()}, {"sender_wallet_1", Value::null()},
+         {"amount_1", amt1 >= 0 ? Value::make_amount(td::make_refint(amt1)) : Value::null()},
+         {"asset_2", has_a2 ? jetton : Value::null()},
+         {"sender_wallet_2", has_a2 ? wallet : Value::null()},
+         {"amount_2", amt2 >= 0 ? Value::make_amount(td::make_refint(amt2)) : Value::null()}});
+  };
+  for (bool two_partials : {true, false}) {
+    const char *tag = two_partials ? "2p1f" : "1p2f";
+    Transaction txs[5];
+    EventNode nodes[5];
+    for (int i = 0; i < 5; ++i) {
+      txs[i].lt = (i + 1) * 10;
+      nodes[i].tx = &txs[i];
+      nodes[i].is_tick_tock = true;
+    }
+    {
+      BlockArena arena;
+      std::set<Block *> removed;
+      constexpr auto *kPart = "dedust_deposit_liquidity_partial";
+      constexpr auto *kFinal = "dedust_deposit_liquidity";
+      Block *a1 = make_v1(arena, kPart, kAuction, ton, 100, Value::null(), &nodes[0]);
+      Block *a2 = make_v1(arena, two_partials ? kPart : kFinal, kAuction, jetton, 200, wallet, &nodes[1]);
+      Block *a3 = make_v1(arena, kFinal, kAuction, jetton, 300, wallet, &nodes[2]);
+      Block *bp = make_v1(arena, kPart, kOwner, ton, 400, Value::null(), &nodes[3]);
+      Block *bf = make_v1(arena, kFinal, kOwner, jetton, 500, wallet, &nodes[4]);
+      std::vector<Block *> blocks{a1, bp, a2, bf, a3};
+      post_process_dedust_liquidity(blocks, removed);
+      check(std::string("dedust_pairing/v1_") + tag,
+            blocks.size() == 4 && removed.size() == 1 && removed.count(bp) == 1 &&
+                bf->event_nodes.size() == 2 && a1->event_nodes.size() == 1 &&
+                a2->event_nodes.size() == 1 && a3->event_nodes.size() == 1 &&
+                !bf->data.field("asset_1")->is_null() && !bf->data.field("asset_2")->is_null());
+    }
+    {
+      BlockArena arena;
+      std::set<Block *> removed;
+      constexpr auto *kPart = "dedust_v2_deposit_liquidity_partial";
+      constexpr auto *kFinal = "dedust_v2_deposit_liquidity";
+      Block *a1 = make_v2(arena, kPart, kAuction, true, false, 10, -1, &nodes[0]);
+      Block *a2 = make_v2(arena, two_partials ? kPart : kFinal, kAuction, false, true, -1, 20, &nodes[1]);
+      Block *a3 = make_v2(arena, kFinal, kAuction, false, true, 10, 30, &nodes[2]);
+      Block *bp = make_v2(arena, kPart, kOwner, false, true, -1, 999, &nodes[3]);
+      Block *bf = make_v2(arena, kFinal, kOwner, true, false, 400, 777, &nodes[4]);
+      std::vector<Block *> blocks{a1, bf, a2, bp, a3};
+      post_process_dedust_v2_liquidity(blocks, removed);
+      check(std::string("dedust_pairing/v2_") + tag,
+            blocks.size() == 4 && removed.size() == 1 && removed.count(bp) == 1 &&
+                bf->event_nodes.size() == 2 && !bf->data.field("asset_2")->is_null() &&
+                field_str(bf, "sender_wallet_2", wallet.str) && field_num(bf, "amount_2", 777));
+    }
+  }
+}
+
+// Non-golden DeDust regressions: reversed v1 target/wallet pairing, unpaired v2
+// pool asset recovery, partial Join guard, equal-fee claim routing, direct mint.
+void test_dedust_deposit_and_claim_regressions() {
+  auto store_coins = [](vm::CellBuilder &cb, std::uint32_t v) {
+    v == 0 ? cb.store_long(0, 4) : cb.store_long(2, 4).store_long(v, 16);
+  };
+  auto store_addr = [](vm::CellBuilder &cb, std::uint8_t b) {
+    cb.store_long(0b100, 3).store_long(0, 8);
+    for (int i = 0; i < 32; ++i) cb.store_long(b, 8);
+  };
+  auto is_asset = [](const Block *b, const char *k, bool ton, const std::string &a = {}) {
+    const Value *v = b != nullptr ? b->data.field(k) : nullptr;
+    return v != nullptr && v->t == VType::Asset && v->is_ton == ton && (ton || v->str == a);
+  };
+  auto add_pool = [](TraceContext &ctx, const std::string &pool) {
+    Value x = Value::make_dict({{"is_ton", Value::make_bool(true)}, {"address", Value::null()}});
+    Value y = Value::make_dict({{"is_ton", Value::make_bool(false)}, {"address", Value::make_str(kCollection)}});
+    ctx.trace.interfaces[pool] = Value::make_dict({{"DedustPool", Value::make_dict({{"assets", Value::make_list({x, y})}})}});
+  };
+  auto add_jw = [](TraceContext &ctx, const std::string &addr, const std::string &owner) {
+    ctx.trace.interfaces[addr] = Value::make_dict({{"JettonWallet", Value::make_dict(
+        {{"address", Value::make_str(addr)}, {"owner", Value::make_str(owner)}, {"jetton", Value::make_str(kCollection)}})}});
+  };
+  auto add_ext_out = [](Transaction *tx, const std::string &id, std::uint32_t op, const td::Ref<vm::Cell> &body) {
+    auto m = std::make_unique<Message>();
+    m->msg_hash = id + "-log"; m->tx_hash = tx->hash; m->tx_lt = tx->lt; m->created_lt = tx->lt + 1;
+    m->direction = "out"; m->source = tx->account; m->opcode = static_cast<std::int32_t>(op);
+    m->content = MsgContent{id + "-log-body", boc_base64(body)}; m->tx = tx;
+    tx->messages.push_back(std::move(m));
+  };
+  auto make_it = [&](std::uint32_t amt, std::uint8_t from, std::uint32_t fwd) {
+    vm::CellBuilder cb; cb.store_long(0x178d4519, 32).store_long(1, 64);
+    store_coins(cb, amt); store_addr(cb, from); store_addr(cb, from);
+    store_coins(cb, fwd); cb.store_zeroes(1);
+    return cb.finalize();
+  };
+  td::Ref<vm::Cell> empty = vm::CellBuilder().finalize();
+  vm::CellBuilder dep_cb; dep_cb.store_long(0xc9a015da, 32);
+  store_coins(dep_cb, 500); store_coins(dep_cb, 900); store_coins(dep_cb, 1); dep_cb.store_long(0, 16);
+  td::Ref<vm::Cell> dep_payload = dep_cb.finalize();
+  vm::CellBuilder join_cb; join_cb.store_long(0x25251ee0, 32).store_long(1, 64).store_ref(empty);
+  store_coins(join_cb, 500); store_coins(join_cb, 900); store_addr(join_cb, 0xCC);
+  td::Ref<vm::Cell> join_body = join_cb.finalize();
+  vm::CellBuilder ev_cb; ev_cb.store_long(0x35df2e12, 32);
+  store_coins(ev_cb, 500); store_coins(ev_cb, 900); store_coins(ev_cb, 700);
+  store_addr(ev_cb, 0xCC); store_addr(ev_cb, 0xCC); ev_cb.store_ref(empty);
+  td::Ref<vm::Cell> ev_body = ev_cb.finalize();
+
+  // Reversed-order v1 pair: jetton partial first, TON final second.
+  {
+    BlockArena arena;
+    Transaction tx0, tx1; tx0.lt = 10; tx1.lt = 20;
+    EventNode n0, n1; n0.tx = &tx0; n1.tx = &tx1; n0.is_tick_tock = n1.is_tick_tock = true;
+    const Value ton = Value::make_asset_ton(), jetton = Value::make_asset_jetton(kCollection);
+    const Value wj = Value::make_account_raw(kMarketplace), none = Value::make_account_none();
+    auto v1_leg = [&](const char *bt, const EventNode *n, Value a1, Value m1, Value w1, Value a2, Value m2, Value w2) {
+      Block *b = arena.make(bt); b->event_nodes = {n};
+      b->data = Value::make_dict({{"deposit_contract", Value::make_account_raw(kOwner)},
+          {"target_asset_1", ton}, {"target_amount_1", Value::make_amount(td::make_refint(100))},
+          {"target_asset_2", jetton}, {"target_amount_2", Value::make_amount(td::make_refint(200))},
+          {"asset_1", a1}, {"amount_1", m1}, {"user_jetton_wallet_1", w1},
+          {"asset_2", a2}, {"amount_2", m2}, {"user_jetton_wallet_2", w2}});
+      return b;
+    };
+    Block *bp = v1_leg("dedust_deposit_liquidity_partial", &n0, Value::null(), Value::null(), none,
+                       jetton, Value::make_amount(td::make_refint(200)), wj);
+    Block *bf = v1_leg("dedust_deposit_liquidity", &n1, ton, Value::make_amount(td::make_refint(100)),
+                       none, Value::null(), Value::null(), wj);
+    std::vector<Block *> blocks{bp, bf};
+    std::set<Block *> removed;
+    post_process_dedust_liquidity(blocks, removed);
+    const Value *w2 = bf->data.field("user_jetton_wallet_2");
+    check("dedust_v1/reversed_pair_targets_and_wallets",
+          blocks.size() == 1 && removed.count(bp) == 1 && is_asset(bf, "asset_1", false, kCollection) &&
+              is_asset(bf, "target_asset_1", false, kCollection) && field_num(bf, "amount_1", 200) &&
+              field_num(bf, "target_amount_1", 200) && field_str(bf, "user_jetton_wallet_1", kMarketplace) &&
+              is_asset(bf, "asset_2", true) && is_asset(bf, "target_asset_2", true) &&
+              field_num(bf, "amount_2", 100) && field_num(bf, "target_amount_2", 100) &&
+              w2 != nullptr && w2->t == VType::Account && w2->addr_none);
+  }
+  // Unpaired v2 final recovers [X, Y] from pool.assets; partial rejects with Join and stays open without it.
+  struct V2Case { const char *name; bool with_pool, with_join; };
+  for (const V2Case &vc : {V2Case{"unpaired_final_pool_assets", true, true},
+                           {"partial_rejected_with_join", false, true},
+                           {"open_partial_without_join", false, false}}) {
+    TraceContext ctx;
+    vm::CellBuilder pay_cb; pay_cb.store_long(0xa5a7cbf8, 32).store_long(1, 64);
+    store_coins(pay_cb, 500); pay_cb.store_ref(dep_payload);
+    vm::CellBuilder cr_cb; cr_cb.store_long(0xdc5ddba1, 32).store_long(1, 64).store_ones(1);
+    store_coins(cr_cb, 500);
+    Transaction *t1 = add_transaction(ctx, "pay", 100, kAuction, kBidder, kAuction, 0xa5a7cbf8u, 500, false, pay_cb.finalize());
+    Transaction *t2 = add_transaction(ctx, "cr", 110, kOwner, kAuction, kOwner, 0xdc5ddba1u, 10, false, cr_cb.finalize());
+    link_child(t1, t2);
+    if (vc.with_join) {
+      Transaction *t3 = add_transaction(ctx, "jn", 120, kAuction, kOwner, kAuction, 0x25251ee0u, 10, false, join_body);
+      link_child(t2, t3); add_ext_out(t3, "ev", 0x35df2e12u, ev_body);
+    }
+    if (vc.with_pool) add_pool(ctx, kAuction);
+    finish_trace(ctx, std::string("dv2_") + vc.name);
+    ClassifyResult r = classify_production(ctx);
+    Block *fin = produced_by(r, "dedust_v2_deposit_final"), *par = produced_by(r, "dedust_v2_deposit_partial");
+    bool ok = !r.failure && (vc.with_pool ? (fin != nullptr && is_asset(fin, "asset_1", true) &&
+                                             is_asset(fin, "asset_2", false, kCollection) &&
+                                             field_num(fin, "amount_1", 500) && field_num(fin, "amount_2", 900) &&
+                                             field_num(fin, "lp_tokens_minted", 700))
+                                          : (vc.with_join ? (fin == nullptr && par == nullptr)
+                                                          : (fin == nullptr && par != nullptr &&
+                                                             is_asset(par, "asset_1", true) &&
+                                                             field_num(par, "amount_1", 500))));
+    check(std::string("dedust_v2/") + vc.name, ok);
+  }
+  // Equal X == Y fee claim routes wallets by asset with pool, and falls back on pool miss.
+  for (bool with_pool : {true, false}) {
+    TraceContext ctx;
+    vm::CellBuilder pf_cb; pf_cb.store_long(0x29ff1bcf, 32).store_long(1, 64);
+    store_coins(pf_cb, 100); store_coins(pf_cb, 100); store_addr(pf_cb, 0xCC);
+    vm::CellBuilder jt_cb; jt_cb.store_long(0x0f8a7ea5, 32).store_long(1, 64);
+    store_coins(jt_cb, 100); store_addr(jt_cb, 0xCC); store_addr(jt_cb, 0xAA);
+    jt_cb.store_zeroes(1); store_coins(jt_cb, 0); jt_cb.store_zeroes(1);
+    vm::CellBuilder po_cb; po_cb.store_long(0x3216ca09, 32).store_long(1, 64);
+    store_coins(po_cb, 100); po_cb.store_long(0, 32).store_zeroes(1);
+    Transaction *t1 = add_transaction(ctx, "cl", 100, kAuction, kBidder, kAuction, 0x5652f1dfu, 10);
+    Transaction *t2 = add_transaction(ctx, "ca", 110, kOwner, kAuction, kOwner, 0x25f19752u, 10);
+    Transaction *t3 = add_transaction(ctx, "pf", 120, kAuction, kOwner, kAuction, 0x29ff1bcfu, 10, false, pf_cb.finalize());
+    Transaction *t4 = add_transaction(ctx, "jt", 130, kNft, kAuction, kNft, 0x0f8a7ea5u, 10, false, jt_cb.finalize());
+    Transaction *t5 = add_transaction(ctx, "it", 140, kMarketplace, kNft, kMarketplace, 0x178d4519u, 10, false, make_it(100, 0xAA, 0));
+    Transaction *t6 = add_transaction(ctx, "po", 150, kBidder, kAuction, kBidder, 0x3216ca09u, 100, false, po_cb.finalize());
+    link_child(t1, t2); link_child(t2, t3); link_child(t3, t4); link_child(t4, t5); link_child(t3, t6);
+    add_jw(ctx, kNft, kAuction); add_jw(ctx, kMarketplace, kBidder);
+    if (with_pool) add_pool(ctx, kAuction);
+    finish_trace(ctx, with_pool ? "dv2_claim_pool" : "dv2_claim_miss");
+    ClassifyResult r = classify_production(ctx);
+    Block *cl = produced_by(r, "dedust_v2_claim_fees");
+    check(with_pool ? "dedust_v2/claim_equal_fees_pool_route" : "dedust_v2/claim_pool_miss_fallback",
+          !r.failure && cl != nullptr &&
+              (with_pool ? (is_asset(cl, "asset_x", true) && cl->data.field("user_wallet_x")->is_null() &&
+                            field_str(cl, "dex_wallet_x", kAuction) && is_asset(cl, "asset_y", false, kCollection) &&
+                            field_str(cl, "user_wallet_y", kMarketplace) && field_str(cl, "dex_jetton_wallet_y", kNft))
+                         : (is_asset(cl, "asset_x", false, kCollection) && is_asset(cl, "asset_y", true))));
+  }
+  // Direct-mint v2 deposit accepts valid master->pool_jw and rejects foreign owner or source.
+  struct MintCase { const char *name; const std::string *owner, *src; bool ok; };
+  for (const MintCase &mc : {MintCase{"valid", &kAuction, &kCollection, true},
+                             {"foreign_owner", &kOwner, &kCollection, false},
+                             {"foreign_source", &kAuction, &kOwner, false}}) {
+    TraceContext ctx;
+    vm::CellBuilder pj_cb; pj_cb.store_long(0xcbc33949, 32).store_ref(dep_payload).store_ref(empty);
+    vm::CellBuilder nt_cb; nt_cb.store_long(0x7362d09c, 32).store_long(1, 64);
+    store_coins(nt_cb, 900); store_addr(nt_cb, 0xFF); nt_cb.store_ones(1).store_ref(pj_cb.finalize());
+    vm::CellBuilder cr_cb; cr_cb.store_long(0xdc5ddba1, 32).store_long(1, 64).store_zeroes(1);
+    store_coins(cr_cb, 900);
+    Transaction *t1 = add_transaction(ctx, "it", 100, kNft, *mc.src, kNft, 0x178d4519u, 20, false, make_it(900, 0xFF, 10));
+    Transaction *t2 = add_transaction(ctx, "nt", 110, kAuction, kNft, kAuction, 0x7362d09cu, 10, false, nt_cb.finalize());
+    Transaction *t3 = add_transaction(ctx, "cr", 120, kOwner, kAuction, kOwner, 0xdc5ddba1u, 10, false, cr_cb.finalize());
+    Transaction *t4 = add_transaction(ctx, "jn", 130, kAuction, kOwner, kAuction, 0x25251ee0u, 10, false, join_body);
+    link_child(t1, t2); link_child(t2, t3); link_child(t3, t4); add_ext_out(t4, "ev", 0x35df2e12u, ev_body);
+    add_pool(ctx, kAuction); add_jw(ctx, kNft, *mc.owner);
+    finish_trace(ctx, std::string("dv2_mint_") + mc.name);
+    ClassifyResult r = classify_production(ctx);
+    Block *fin = produced_by(r, "dedust_v2_deposit_final");
+    check(std::string("dedust_v2/direct_mint_") + mc.name,
+          !r.failure && (mc.ok ? (fin != nullptr && is_asset(fin, "asset_1", true) &&
+                                  is_asset(fin, "asset_2", false, kCollection) &&
+                                  fin->data.field("sender_wallet_2")->is_null())
+                               : fin == nullptr));
+  }
+}
+
+// Aborted non-bounceable no_gas bids fail at the composite level while ton_transfer
+// (top-level or expanded child) succeeds for display; 0-TON call_contract display
+// rules require explicit bounce=false and absent compute_exit_code.
+void test_execution_failure_and_primitive_display_success() {
+  struct NoGasCase { const char *name; std::optional<bool> bounce; bool auction, child, ok; };
+  for (const NoGasCase &c : {
+           NoGasCase{"no_gas_bid", false, true, false, false},
+           {"standalone_bounce_false", false, false, false, true},
+           {"child_ton_transfer_bounce_false", false, false, true, true},
+           {"standalone_bounce_absent", std::nullopt, false, false, false},
+           {"standalone_bounce_true", true, false, false, false},
+       }) {
+    TraceContext ctx;
+    Transaction *tx = add_transaction(ctx, c.name, 100, kAuction, kBidder, kAuction, std::nullopt, 2, true);
+    tx->skipped_reason = "no_gas"; tx->messages[0]->bounce = c.bounce;
+    if (c.auction) add_nft_auction(ctx, kV2);
+    finish_trace(ctx, c.name);
+    Action act;
+    if (c.child) {
+      ctx.root->parent = ctx.arena.make("nft_fixed_sale_purchase");
+      check(std::string("display_success/") + c.name,
+            ctx.root != nullptr && ctx.root->failed &&
+                build_action(ActionRow{ctx.root, calc_action_id(ctx.root), "p", {}}, act) &&
+                act.type == "ton_transfer" && act.success == c.ok && act.parent_action_id == "p");
+      continue;
+    }
+    ClassifyResult r = classify_production(ctx);
+    Block *bid = c.auction ? produced_by(r, "getgems_auction_bid") : nullptr;
+    check(std::string("display_success/") + c.name,
+          !r.failure && ctx.root != nullptr && ctx.root->failed && r.action_rows.size() == 1 &&
+              build_action(r.action_rows[0], act) &&
+              act.type == (c.auction ? "auction_bid" : "ton_transfer") && act.success == c.ok &&
+              (!c.auction || (bid != nullptr && bid->failed && act.value.num.not_null() &&
+                              act.value.num->to_dec_string() == "2")));
+  }
+  struct ZeroCall {
+    const char *name; std::optional<bool> bounce; bool bounced; std::int64_t val;
+    bool extra; std::optional<std::int64_t> exit; bool child, ok;
+  };
+  for (const ZeroCall &c : {
+           ZeroCall{"layerzero_top_level", false, false, 0, false, std::nullopt, false, true},
+           {"layerzero_expanded_child", false, false, 0, false, std::nullopt, true, true},
+           {"bounce_true", true, false, 0, false, std::nullopt, false, false},
+           {"bounce_absent", std::nullopt, false, 0, false, std::nullopt, false, false},
+           {"exit_code_0", false, false, 0, false, 0, false, false},
+           {"exit_code_nonzero", false, false, 0, false, 13, false, false},
+           {"extra_currencies", false, false, 0, true, std::nullopt, false, false},
+           {"bounced", false, true, 0, false, std::nullopt, false, false},
+           {"nonzero_value", false, false, 1, false, std::nullopt, false, false},
+       }) {
+    TraceContext ctx;
+    Transaction *tx = add_transaction(ctx, std::string("zc_") + c.name, 100, kAuction, kBidder,
+                                      kAuction, 0xe33b9873u, c.val, true);
+    tx->compute_exit_code = c.exit; tx->messages[0]->bounce = c.bounce;
+    tx->messages[0]->bounced = c.bounced; tx->messages[0]->has_extra_currencies = c.extra;
+    finish_trace(ctx, std::string("zc_") + c.name);
+    if (c.child) ctx.root->parent = ctx.arena.make("layerzero_send");
+    Action act;
+    check(std::string("display_success/zero_call_") + c.name,
+          ctx.root != nullptr && ctx.root->failed &&
+              build_action(ActionRow{ctx.root, calc_action_id(ctx.root), c.child ? "p" : "", {}}, act) &&
+              act.type == "call_contract" && act.success == c.ok &&
+              act.parent_action_id == (c.child ? "p" : ""));
+  }
 }
 
 // Startup is fatal on a skipped matcher, so the compiled-in table must have none:
@@ -1565,6 +1959,11 @@ int run_classify_core_test() {
   test_dex_long_route_lookup_converges();
   test_create_pq_keys_validation();
   test_jetton_mint_notify_before_internal();
+  test_nft_mint_ignores_ext_out_log();
+  test_depth_and_budget_limit_isolation();
+  test_dedust_mixed_key_deposit_pairing();
+  test_dedust_deposit_and_claim_regressions();
+  test_execution_failure_and_primitive_display_success();
   test_engine_prep_has_no_skips();
   std::printf("CLASSIFY-CORE-TEST %s\n", g_fail == 0 ? "ALL PASS" : "FAILURES");
   return g_fail == 0 ? 0 : 1;

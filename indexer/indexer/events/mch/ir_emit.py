@@ -166,6 +166,8 @@ def _emit_node(n: LNode, nodes: list[dict], memo: dict[int, int]) -> int:
     elif n.kind == "contract":
         rec["kind"] = "contract"
         rec["opcode"] = _unsigned32(n.opcode)
+        if n.is_log:
+            rec["log"] = True
     elif n.kind == "block_type":
         rec["kind"] = "block_type"
         rec["btype"] = n.btype
@@ -216,19 +218,27 @@ def _anchor_record(cm: CompiledMatcher) -> dict:
         return {"kind": "pred", "pred": cm.anchor_pred}
     if cm.anchor_branches is not None:
         out_branches: list[dict] = []
-        for kind, value, where_name in cm.anchor_branches:
+        for kind, value, where_name, is_log in cm.anchor_branches:
             rec = {"op": _unsigned32(value)} if kind == "op" else {"btype": value}
+            if kind == "op" and is_log:
+                rec["log"] = True
             if where_name is not None:
                 rec["where"] = where_name
             out_branches.append(rec)
         return {"kind": "mixed", "branches": out_branches}
     if cm.anchor_opcodes:
-        return {"kind": "opcode_set", "values": [_unsigned32(o) for o in cm.anchor_opcodes]}
+        rec = {"kind": "opcode_set", "values": [_unsigned32(o) for o in cm.anchor_opcodes]}
+        if cm.anchor_is_log:
+            rec["log"] = True
+        return rec
     if cm.anchor_btypes:
         return {"kind": "btype", "values": list(cm.anchor_btypes)}
     root = cm.root
     if root.kind == "contract":
-        return {"kind": "opcode_set", "values": [_unsigned32(root.opcode)]}
+        rec = {"kind": "opcode_set", "values": [_unsigned32(root.opcode)]}
+        if root.is_log:
+            rec["log"] = True
+        return rec
     if root.kind == "block_type":
         return {"kind": "btype", "values": [root.btype]}
     raise ValueError(f"unsupported anchor root kind {root.kind!r}")
@@ -334,7 +344,7 @@ def _emit_paths(paths: list[Path]) -> dict:
     known = LEAF_BTYPES | {p for cm in compiled for p in cm.produces}
     for cm in compiled:
         heads = list(cm.anchor_btypes or ())
-        heads.extend(value for kind, value, _ in cm.anchor_branches or () if kind == "btype")
+        heads.extend(value for kind, value, _, _ in cm.anchor_branches or () if kind == "btype")
         visited: set[int] = set()
         pending = [cm.root]
         while pending:

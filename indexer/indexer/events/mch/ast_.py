@@ -167,6 +167,7 @@ class OpHead(NodeHead):
     """Concrete opcode: either a registered identifier (str) or literal int."""
     ref: Union[str, int]
     span: Span
+    is_log: bool = False
 
 
 @dataclass(frozen=True)

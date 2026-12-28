@@ -226,6 +226,14 @@ td::Status skip_state_init(vm::CellSlice &cs) {
   return td::Status::OK();
 }
 
+td::Result<td::Ref<vm::Cell>> state_init_code_cell(vm::CellSlice &cs) {
+  TRY_STATUS(skip_state_init_prefix(cs));
+  if (!cs.have(1)) return td::Status::Error("state_init: code maybe underflow");
+  if (!cs.fetch_ulong(1)) return td::Status::Error("state_init: no code cell");
+  if (cs.size_refs() == 0) return td::Status::Error("state_init: code ref missing");
+  return cs.fetch_ref();
+}
+
 td::Result<td::Ref<vm::Cell>> state_init_data_cell(vm::CellSlice &cs) {
   TRY_STATUS(skip_state_init_prefix(cs));
   if (!cs.have(1)) return td::Status::Error("state_init: code maybe underflow");

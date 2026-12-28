@@ -19,12 +19,12 @@ actions:
     opcode: null
     data:
       legs:
+        - target_amount: 787792360
         - amount: 256036790792077
           asset: 0:83EE5AEBC6939CAB903947A9D32DE17592E21B97504A09EE4E9DA9C67B7701E0
-          target_amount: 787792360
-          user_jetton_wallet: 0:CC35F5C67981134570B25C665BA04DEBB003BE84C844AC3F8998B530B96B04C1
-        - target_amount: 256036790792077
+          target_amount: 256036790792077
           target_asset: 0:83EE5AEBC6939CAB903947A9D32DE17592E21B97504A09EE4E9DA9C67B7701E0
+          user_jetton_wallet: 0:CC35F5C67981134570B25C665BA04DEBB003BE84C844AC3F8998B530B96B04C1
       protocol: dedust
       vault_excesses:
         - amount: 1082488901

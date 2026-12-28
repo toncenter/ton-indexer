@@ -1371,6 +1371,29 @@ bool fill_action(Block *b, Action &a) {
   else return false;
   return true;
 }
+// Display-only success overrides for failed primitive leaves whose TON credit
+// or zero-value non-bounceable event call skipped execution by design.
+// Kept out of BlockTree so composite matchers observe strict execution failure.
+bool primitive_display_success(const Block *b) {
+  if (!b->failed || b->is_ghost_block || b->event_nodes.size() != 1) return false;
+  const EventNode *node = b->event_nodes.front();
+  if (node == nullptr || node->forced_failed) return false;
+  const Message *msg = node->msg;
+  const Transaction *tx = node->tx;
+  if (msg == nullptr || tx == nullptr || msg->direction != "in" || !msg->source ||
+      !msg->destination || !tx->aborted || !msg->bounce || *msg->bounce) {
+    return false;
+  }
+  if (b->btype == "ton_transfer") {
+    return tx->end_status == "uninit" ||
+           (tx->skipped_reason && *tx->skipped_reason == "no_gas");
+  }
+  if (b->btype == "call_contract") {
+    return msg->value && *msg->value == 0 && b->opcode && *b->opcode != 0 &&
+           !msg->has_extra_currencies && !msg->bounced && !tx->compute_exit_code.has_value();
+  }
+  return false;
+}
 }  // namespace
 
 const EventNode *root_event_node(const Block *b) {
@@ -1393,7 +1416,7 @@ std::string calc_action_id(const Block *b) {
 
 static bool build_action_with_id(Block *b, const std::string &action_id, Action &a) {
   a.type = b->btype;
-  a.success = !b->failed;
+  a.success = !b->failed || primitive_display_success(b);
   a.action_id = action_id;
   std::set<std::string> ths;
   const EventNode *root_tx_node = nullptr;

@@ -8,7 +8,7 @@ opcode CoffeeSwapInternal        = 0xc0ffee20
 opcode CoffeeSwapSuccessfulEvent = 0xc0ffee30
 
 rule swap_chain = or {
-                      op CoffeeSwapInternal -> op CoffeeSwapSuccessfulEvent @peer_event as CoffeeSwapEvent -> maybe $swap_chain
+                      op CoffeeSwapInternal -> log op CoffeeSwapSuccessfulEvent @peer_event as CoffeeSwapEvent -> maybe $swap_chain
                       op CoffeePayoutInternal @exit_payout as CoffeePayoutInternal -> or {
                                                      btype jetton_transfer @exit_out
                                                      op CoffeePayout @exit_out
@@ -21,7 +21,7 @@ matcher coffee_swap {
 
     op CoffeeSwapInternal @swap {
         -> {
-            op CoffeeSwapSuccessfulEvent @event as CoffeeSwapEvent
+            log op CoffeeSwapSuccessfulEvent @event as CoffeeSwapEvent
             ; or {
                   $swap_chain
                   op CoffeePayoutInternal @payout as CoffeePayoutInternal

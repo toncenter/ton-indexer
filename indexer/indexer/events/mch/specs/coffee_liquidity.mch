@@ -18,7 +18,7 @@ matcher coffee_deposit_liquidity {
             op CoffeeDeploy @deploy
                 -> maybe op CoffeeDepositLiquidityInternal
                     -> { op JettonInternalTransfer -> maybe op Excess
-                       ; op CoffeeDepositLiquiditySuccessfulEvent @success as CoffeeDepositLiquiditySuccessfulEvent
+                       ; log op CoffeeDepositLiquiditySuccessfulEvent @success as CoffeeDepositLiquiditySuccessfulEvent
                        ; maybe op CoffeePayoutInternal
                             -> xor {
                                    btype jetton_transfer @out_jt

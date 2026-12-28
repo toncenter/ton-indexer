@@ -9,7 +9,7 @@ matcher coffee_staking_deposit {
 
     btype jetton_transfer @transfer
       -> op CoffeeStakingDeposit @pool_call
-        -> { maybe op CoffeeStakingDeposit
+        -> { maybe log op CoffeeStakingDeposit
            ; btype nft_mint @nft }
 
     out {
@@ -31,7 +31,7 @@ matcher coffee_staking_withdraw {
       -> op CoffeeStakingPositionWithdraw @withdraw_2 as CoffeeStakingPositionWithdraw2
         -> { op CoffeeStakingPositionWithdraw @withdraw_3 as CoffeeStakingPositionWithdraw3
                -> btype jetton_transfer @transfer
-           ; maybe op CoffeeStakingPositionWithdraw }
+           ; maybe log op CoffeeStakingPositionWithdraw }
 
     out {
         source:             account(withdraw_2.body.owner)
@@ -51,7 +51,7 @@ matcher coffee_staking_claim_rewards {
 
     op CoffeeStakingClaimRewards @claim as CoffeeStakingClaimRewards
       -> { btype jetton_transfer @transfer
-         ; maybe op CoffeeStakingClaimRewards }
+         ; maybe log op CoffeeStakingClaimRewards }
 
     out {
         admin:                   claim.msg.source

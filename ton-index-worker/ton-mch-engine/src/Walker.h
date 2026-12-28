@@ -16,21 +16,23 @@
 
 namespace mch {
 
-// The two service opcodes the walker treats as auxiliary blocks.
+// Service opcodes the walker treats as auxiliary blocks (excess and legacy/rich bounces).
 inline constexpr std::uint32_t kExcessOpcode = 0xD53276DB;
 inline constexpr std::uint32_t kBounceOpcode = 0xFFFFFFFF;
+inline constexpr std::uint32_t kRichBounceOpcode = 0xFFFFFFFE;
 
 // node global_id -> where fn (generated, or injected by the dev IR interpreter)
 using WhereFn = std::function<EvalResult(const WhereEnv &)>;
 using WhereTable = std::unordered_map<int, WhereFn>;
 
-// Stack guard for pathological block-tree recursion beyond kMaxMatchDepth.
-// The classify boundary catches it and marks the trace failed.
+// Stack/frontier guard for pathological block-tree recursion beyond
+// kMaxMatchDepth / kMaxRecursiveSteps. Caught per attempt by matcher_match().
 struct MatchDepthExceeded : std::runtime_error {
   MatchDepthExceeded() : std::runtime_error("match recursion depth exceeded") {}
 };
 
 // Step guard for pathological match traversal beyond the per-trace budget.
+// Caught around the matcher loop in classify_trace() to preserve earlier matches.
 struct MatchBudgetExceeded : std::runtime_error {
   MatchBudgetExceeded() : std::runtime_error("match step budget exceeded") {}
 };

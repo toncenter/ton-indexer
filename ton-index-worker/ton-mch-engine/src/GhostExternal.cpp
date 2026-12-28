@@ -36,6 +36,7 @@ namespace mch {
 namespace {
 
 constexpr std::uint32_t kJettonTransferOpcode = 0x0F8A7EA5;
+constexpr std::size_t kMaxWalletActions = 255;  // TON transaction max_actions
 
 // One unsent outgoing message from a wallet body.
 struct WalletPayload {
@@ -135,8 +136,8 @@ td::Result<std::vector<WalletPayload>> payloads_from_refs(vm::CellSlice &cs) {
 // inline mode + message ref. SendBulkMessagesRequestE carries a Tolk array:
 // uint8 length + Maybe ^first_chunk; each chunk starts with Maybe ^next_chunk
 // and stores every remaining ref as one mode:uint8 + ^message item.
-// The declared array length and send modes are consumed, not validated: the
-// wallet contract validates them.
+// The declared bulk array length must match the decoded item count; send modes
+// are consumed, not validated.
 td::Result<std::vector<WalletPayload>> parse_wallet_tg(vm::CellSlice cs) {
   constexpr unsigned kSignedRequestHeaderBits = 512 + 32 + 96;
   if (!cs.have(kSignedRequestHeaderBits)) {
@@ -156,7 +157,8 @@ td::Result<std::vector<WalletPayload>> parse_wallet_tg(vm::CellSlice cs) {
   }
 
   if (!cs.have(8)) return td::Status::Error("tg-wallet: payload header underflow");
-  cs.advance(8);  // send mode for one message, declared array length for bulk
+  // One-message requests carry the send mode here; bulk requests carry the item count.
+  const auto declared = static_cast<std::size_t>(cs.fetch_ulong(8));
 
   if (opcode == kTgWalletSendOneMessageExternal) {
     if (cs.size_refs() == 0) return td::Status::Error("tg-wallet: message ref missing");
@@ -180,6 +182,9 @@ td::Result<std::vector<WalletPayload>> parse_wallet_tg(vm::CellSlice cs) {
       next = s.fetch_ref();
     }
     const unsigned items = s.size_refs();
+    // Return empty success rather than an error so a recognized tg-wallet bulk
+    // mismatch does not fall through to the permissive v3/v4 readers.
+    if (out.size() + items > declared) return std::vector<WalletPayload>{};
     for (unsigned i = 0; i < items; ++i) {
       if (!s.have(8)) return td::Status::Error("tg-wallet: send mode underflow");
       s.advance(8);
@@ -188,6 +193,7 @@ td::Result<std::vector<WalletPayload>> parse_wallet_tg(vm::CellSlice cs) {
     }
     chunk = std::move(next);
   }
+  if (out.size() != declared) return std::vector<WalletPayload>{};
   return out;
 }
 
@@ -222,6 +228,9 @@ td::Result<std::vector<WalletPayload>> parse_wallet_v5r1(vm::CellSlice cs) {
   while (cur.not_null()) {
     TRY_RESULT(node, open_ref_cell(cur));
     if (node.size() == 0) break;  // out_list_empty
+    if (out.size() >= kMaxWalletActions) {
+      return td::Status::Error("v5r1: action count exceeds 255");
+    }
     if (node.size_refs() < 2) return td::Status::Error("v5r1: action node refs missing");
     cur = node.fetch_ref();
     TRY_RESULT(p, parse_payload(node.fetch_ref()));
@@ -269,6 +278,9 @@ std::size_t synthesize_ghost_children(EventTree &tree, EventNode *root) {
     if (!p.dest.is_null() && p.dest.t != VType::Account) {
       root->children.resize(root->children.size() - added);
       return 0;
+    }
+    if (p.value.not_null() && !p.value->unsigned_fits_bits(63)) {
+      continue;  // skips overflowing grams while preserving idx for later hashes
     }
     auto r_boc = td_boc_serialize(p.body);
     if (r_boc.is_error()) continue;
@@ -330,22 +342,27 @@ Block *fallback_jetton_transfer(Block *block, BlockArena &arena, const LookupSou
     return v != nullptr ? *v : Value::null();
   };
 
+  Value sender = account_from_opt(msg->source);
   Value sender_wallet = account_from_opt(msg->destination);
   // No internal-transfer leg exists on this path, so the asset comes off the
-  // SENDER's wallet interface. get_jetton_wallet None -> asset None -> the fill
-  // leaves action.asset null.
+  // SENDER's wallet interface only when the wallet belongs to `sender`.
   Value asset = Value::null();
-  Value wallet = src.fetch("jetton_wallet", {sender_wallet});
-  if (!wallet.is_null()) {
-    const Value *jetton = wallet.field("jetton");
-    if (jetton != nullptr && jetton->t == VType::Str) {
-      asset = Value::make_asset_jetton(jetton->str);
+  if (sender.t == VType::Account && !sender.addr_none) {
+    Value wallet = src.fetch("jetton_wallet", {sender_wallet});
+    if (!wallet.is_null()) {
+      const Value *owner = wallet.field("owner");
+      const Value *jetton = wallet.field("jetton");
+      if (owner != nullptr && owner->t == VType::Str &&
+          same_account(sender, account_from_opt(owner->str)) &&
+          jetton != nullptr && jetton->t == VType::Str) {
+        asset = Value::make_asset_jetton(jetton->str);
+      }
     }
   }
 
   Value::Fields f;
   f.emplace_back("has_internal_transfer", Value::make_bool(false));
-  f.emplace_back("sender", account_from_opt(msg->source));
+  f.emplace_back("sender", std::move(sender));
   f.emplace_back("sender_wallet", std::move(sender_wallet));
   f.emplace_back("receiver", fld("destination"));
   f.emplace_back("receiver_wallet", Value::null());

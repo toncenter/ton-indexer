@@ -43,6 +43,7 @@ class LNode:
 
     kind: str
     opcode: int | None = None
+    is_log: bool = False
     btype: str | None = None
     pred: str | None = None
     branches: list["LNode"] | None = None
@@ -81,6 +82,7 @@ class CompiledMatcher:
     anchor_pred: str | None = None
     anchor_branches: tuple | None = None
     anchor_opcodes: tuple[int, ...] | None = None
+    anchor_is_log: bool = False
     anchor_btypes: tuple[str, ...] | None = None
 
 
@@ -139,6 +141,7 @@ def _compile_matcher(rm: ResolvedMatcher, ctx: CompileCtx) -> CompiledMatcher:
     anchor_pred: str | None = None
     anchor_branches: tuple | None = None
     anchor_opcodes: tuple[int, ...] | None = None
+    anchor_is_log: bool = False
     anchor_btypes: tuple[str, ...] | None = None
     if rm.anchor_group is not None:
         # Membership is recorded separately; the graph root remains permissive.
@@ -146,13 +149,14 @@ def _compile_matcher(rm: ResolvedMatcher, ctx: CompileCtx) -> CompiledMatcher:
             _check_redundant_exclusive_heads(rm.anchor_group, ctx)
         opcode_set, btype_set = _anchor_group_head_sets(rm.anchor_group, ctx)
         branch_descs = _anchor_group_branch_descs(rm.anchor_group, ctx)
-        any_where = any(w is not None for _k, _v, w in branch_descs)
+        any_where = any(w is not None for _k, _v, w, _l in branch_descs)
         root = LNode(kind="any", child=child_m, parent=parent_m)
     elif isinstance(head, ast_.OpHead):
         opcode = _resolve_opcode_ref(head.ref, ctx.resolved.opcodes, ctx.registries)
         root = LNode(
             kind="contract",
             opcode=opcode,
+            is_log=head.is_log,
             child=child_m,
             parent=parent_m,
             children=children_ms,
@@ -194,14 +198,15 @@ def _compile_matcher(rm: ResolvedMatcher, ctx: CompileCtx) -> CompiledMatcher:
                     b.span,
                 )
     if rm.anchor_group is not None:
-        # A pure single-kind group with no branch `where` keeps the
-        # `opcode_set`/`btype` forms.
-        # a mixed-kind group or any branch `where` emits the `mixed` branch form
-        # (see ir_emit._anchor_record). Record exactly one representation.
-        kinds = {k for k, _v, _w in branch_descs}
-        if len(kinds) == 1 and not any_where:
+        # A pure single-kind group with uniform direction and no branch `where`
+        # keeps the `opcode_set`/`btype` forms. Mixed kinds, mixed directions, or
+        # any branch `where` emit the `mixed` branch form (see ir_emit._anchor_record).
+        kinds = {k for k, _v, _w, _l in branch_descs}
+        log_dirs = {is_log for k, _v, _w, is_log in branch_descs if k == "op"}
+        if len(kinds) == 1 and not any_where and (kinds != {"op"} or len(log_dirs) == 1):
             if kinds == {"op"}:
                 anchor_opcodes = tuple(sorted(opcode_set))
+                anchor_is_log = next(iter(log_dirs))
             else:
                 anchor_btypes = tuple(sorted(btype_set))
         else:
@@ -225,6 +230,7 @@ def _compile_matcher(rm: ResolvedMatcher, ctx: CompileCtx) -> CompiledMatcher:
         anchor_pred=anchor_pred,
         anchor_branches=anchor_branches,
         anchor_opcodes=anchor_opcodes,
+        anchor_is_log=anchor_is_log,
         anchor_btypes=anchor_btypes,
     )
 
@@ -376,16 +382,16 @@ def _check_redundant_exclusive_heads(p: ast_.Alternative, ctx: CompileCtx) -> No
         head = b.head
         if isinstance(head, ast_.OpHead):
             opcode_int = _resolve_opcode_ref(head.ref, ctx.resolved.opcodes, ctx.registries)
-            key = ("op", opcode_int)
+            key = ("op", head.is_log, opcode_int)
         elif isinstance(head, ast_.BTypeHead):
-            key = ("btype", head.name)
+            key = ("btype", False, head.name)
         else:
             continue
         if key in seen:
             ctx.bag.error(
                 "W202_EXCLUSIVE_OR_REDUNDANT_HEADS",
                 f"two branches of this exclusive alternative share the same head "
-                f"({'opcode' if key[0] == 'op' else 'btype'} {key[1]!r}); "
+                f"({'opcode' if key[0] == 'op' else 'btype'} {key[2]!r}); "
                 f"use `or` for overlapping heads",
                 b.span,
             )
@@ -488,20 +494,20 @@ def _anchor_group_head_sets(
 def _anchor_group_branch_descs(
     group: ast_.Alternative,
     ctx: CompileCtx,
-) -> list[tuple[str, Any, str | None]]:
+) -> list[tuple[str, Any, str | None, bool]]:
     """Per-branch descriptors of a set-membership anchor group, in source order.
-    Each is `(kind, value, where_name)` where kind is `"op"`
-    (value = resolved opcode int) or `"btype"` (value = btype name), and
-    where_name is the branch's `where` predicate name or None. The resolver
-    guarantees every branch is a bare concrete `op`/`btype` node."""
-    descs: list[tuple[str, Any, str | None]] = []
+    Each is `(kind, value, where_name, is_log)` where kind is `"op"`
+    (value = resolved opcode int) or `"btype"` (value = btype name),
+    where_name is the branch's `where` predicate name or None, and is_log
+    distinguishes ext-out log opcodes from incoming ones."""
+    descs: list[tuple[str, Any, str | None, bool]] = []
     for b in group.branches:
         head = b.head
         if isinstance(head, ast_.OpHead):
             opcode = _resolve_opcode_ref(head.ref, ctx.resolved.opcodes, ctx.registries)
-            descs.append(("op", opcode, b.where_predicate))
+            descs.append(("op", opcode, b.where_predicate, head.is_log))
         else:
-            descs.append(("btype", head.name, b.where_predicate))
+            descs.append(("btype", head.name, b.where_predicate, False))
     return descs
 
 
@@ -659,7 +665,7 @@ def _lower_node(n: ast_.Node, ctx: CompileCtx) -> LNode:
     head = n.head
     if isinstance(head, ast_.OpHead):
         opcode = _resolve_opcode_ref(head.ref, ctx.resolved.opcodes, ctx.registries)
-        m = LNode(kind="contract", opcode=opcode)
+        m = LNode(kind="contract", opcode=opcode, is_log=head.is_log)
     elif isinstance(head, ast_.BTypeHead):
         m = LNode(kind="block_type", btype=head.name)
     elif isinstance(head, ast_.PredHead):

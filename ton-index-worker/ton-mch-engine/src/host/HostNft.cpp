@@ -340,7 +340,7 @@ void nft_transfer_parent_absorb(Block *produced, const ShaperMatch &) {
   }
 }
 
-// True when the block's event nodes deploy exactly one distinct account.
+// True when the block's inbound event nodes deploy exactly one distinct account.
 // Repeated deployment nodes for the same normalized account still count once.
 // Frozen-to-active transactions qualify here even though they do not create the
 // separate contract_deploy side-effect block.
@@ -350,7 +350,10 @@ bool single_contract_deploy(const Block *b) {
   }
   std::set<std::string> deployed;
   for (const EventNode *n : b->event_nodes) {
-    const Transaction *tx = n != nullptr ? n->tx : nullptr;
+    if (n == nullptr || n->msg == nullptr || n->msg->direction != "in") {
+      continue;
+    }
+    const Transaction *tx = n->tx;
     if (tx == nullptr || tx->orig_status == "active" || tx->end_status != "active") {
       continue;
     }

@@ -860,9 +860,9 @@
   },
   "a4iGagV3jl5etlZ77Zxj8krjyQn7Z3Uqzb7YRYIOY_U=": {
    "group": "dedust-liquidities",
-   "name": "DeDust v2 partial deposit, one side only",
-   "slug": "dedust-v2-partial-deposit-one-side-only",
-   "note": "The one sided deposit stays open and classifies as a partial liquidity deposit"
+   "name": "DeDust v2 deposit, TON leg plus direct-mint jetton leg",
+   "slug": "dedust-v2-deposit-ton-and-direct-mint-jetton",
+   "note": "TON leg pairs with a direct-mint jetton leg into one completed liquidity deposit"
   },
   "a792Fwrpfic6hRQknLGJHE2G5Wvt3jSW6vvsql1XYb0=": {
    "group": "dedust-liquidities",
@@ -1793,6 +1793,11 @@
    "name": "Getgems auction finish with sibling seller payout",
    "slug": "getgems-auction-finish-sibling-payout",
    "note": "An internal finish settles a GetGems auction and merges the sibling seller payout into the purchase"
+  },
+  "kemCfHRRv5AT-2pdGVZAEfLMCgKAQXxRGPNg9SSgA54=": {
+   "group": "tg-wallet",
+   "name": "Change wallet key on deploy",
+   "slug": "change-wallet-key-on-deploy"
   }
  }
 }

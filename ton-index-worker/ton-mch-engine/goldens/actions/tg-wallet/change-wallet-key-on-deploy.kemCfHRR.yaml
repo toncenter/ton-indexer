@@ -1,0 +1,56 @@
+# tg-wallet / Change wallet key on deploy
+# trace: kemCfHRRv5AT-2pdGVZAEfLMCgKAQXxRGPNg9SSgA54=
+actions:
+  - type: change_wallet_key
+    matcher: change_wallet_key
+    anchor: change_wallet_key@120597535000001
+    id: TxJnRvnzq9ElbJeUzh7JQvrCP/jF9+tKLVb3hoXTpXM=
+    success: true
+    source: null
+    source_secondary: null
+    destination: 0:7D36F306E377877E88BE2E7A9428E8E0AB46100597C2F37B13794CC686E81E72
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: null
+    opcode: null
+    data:
+      encrypted_old_private_key: "0000000000000000000000000000000000000000000000000000000000000000"
+      pubkey: 537ee374530dbcb3d830812f2175fda0e5fc40820805968693adf4aaab24398b
+      rotation_signature: 6d7a5baba7498021e9fa77d562d848f24ea35fed63cc2a4bf95eaedb6e757017ae6940e79d93178a70f6f5f1a770152f3dd1fd10f3615dc427acafe5fb65a70e
+    tx_hashes:
+      - kemCfHRRv5AT+2pdGVZAEfLMCgKAQXxRGPNg9SSgA54=
+    accounts:
+      - 0:7D36F306E377877E88BE2E7A9428E8E0AB46100597C2F37B13794CC686E81E72
+    start_lt: 120597535000001
+    end_lt: 120597535000001
+    start_utime: 1796252643
+    end_utime: 1796252643
+    mc_seqno_end: 109298989
+  - type: contract_deploy
+    anchor: contract_deploy#57523d91@120597535000001
+    id: cUszEuAI95CQ+oEYs2bu3Fdmn9s1reznV5JuZoNjqsc=
+    success: true
+    source: null
+    source_secondary: null
+    destination: 0:7D36F306E377877E88BE2E7A9428E8E0AB46100597C2F37B13794CC686E81E72
+    destination_secondary: null
+    asset: null
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: null
+    value: null
+    opcode: 0x57523d91
+    tx_hashes:
+      - kemCfHRRv5AT+2pdGVZAEfLMCgKAQXxRGPNg9SSgA54=
+    accounts:
+      - 0:7D36F306E377877E88BE2E7A9428E8E0AB46100597C2F37B13794CC686E81E72
+    start_lt: 120597535000001
+    end_lt: 120597535000001
+    start_utime: 1796252643
+    end_utime: 1796252643
+    mc_seqno_end: 109298989

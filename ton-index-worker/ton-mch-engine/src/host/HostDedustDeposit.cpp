@@ -303,21 +303,23 @@ EvalResult dedust_deposit_final_data(BuildEnv &env, const std::vector<Value> &ar
   }
 
   bool success = !lp_tokens.is_null();
+  // DedustDepositLiquidityToPool carries the escrow's get_balances offered to the pool in pool asset order.
+  const bool in_slot_2 = !pp_eq(actual_asset, pd.asset0) && pp_eq(actual_asset, pd.asset1);
   Value::Fields d;
   d.emplace_back("sender", sender);
   d.emplace_back("pool_address", std::move(lpool));
   d.emplace_back("deposit_contract", std::move(deposit_contract));
   d.emplace_back("lp_tokens_minted", lp_tokens);
-  d.emplace_back("asset_1", actual_asset);
-  d.emplace_back("asset_2", Value::null());
-  d.emplace_back("amount_1", std::move(actual_amount));
-  d.emplace_back("amount_2", Value::null());
+  d.emplace_back("asset_1", in_slot_2 ? Value::null() : actual_asset);
+  d.emplace_back("asset_2", in_slot_2 ? actual_asset : Value::null());
+  d.emplace_back("amount_1", in_slot_2 ? Value::null() : actual_amount);
+  d.emplace_back("amount_2", in_slot_2 ? actual_amount : Value::null());
   d.emplace_back("target_asset_1", pd.asset0);
   d.emplace_back("target_amount_1", amount_or_zero(pd.asset0_amount));
   d.emplace_back("target_asset_2", pd.asset1);
   d.emplace_back("target_amount_2", amount_or_zero(pd.asset1_amount));
-  d.emplace_back("user_jetton_wallet_1", std::move(user_jw_0));
-  d.emplace_back("user_jetton_wallet_2", std::move(user_jw_1));
+  d.emplace_back("user_jetton_wallet_1", in_slot_2 ? user_jw_1 : user_jw_0);
+  d.emplace_back("user_jetton_wallet_2", in_slot_2 ? user_jw_0 : user_jw_1);
   d.emplace_back("vault_excesses", Value::make_list(std::move(excesses)));
   d.emplace_back("success", Value::make_bool(success));
   return rt_ok(Value::make_obj(std::move(d)));
@@ -338,6 +340,12 @@ EvalResult dedust_deposit_partial_data(BuildEnv &env, const std::vector<Value> &
   for (const Block *n : topup->next_blocks) {
     if (is_call_op(n, kDepositLiquidityToPool) || is_call_op(n, kRejection)) {
       return rt_ok(Value::null());  // Unexpected call contract after deposit top up
+    }
+    if (is_call_op(n, kReturnExcessFromVault)) {
+      const Message *m = block_msg(n);
+      if (m != nullptr && m->direction == "in") {
+        return rt_ok(Value::null());  // Immediate refund from busy escrow is not an open partial
+      }
     }
   }
   return rt_ok(Value::make_obj({}));
@@ -360,12 +368,6 @@ void sort_unique_children(std::vector<Block *> &children_blocks) {
             });
   children_blocks.erase(std::unique(children_blocks.begin(), children_blocks.end()),
                         children_blocks.end());
-}
-
-bool ambiguous_keys(const std::map<std::string, int> &used) {
-  return std::any_of(used.begin(), used.end(), [](const auto &entry) {
-    return entry.second > 2;
-  });
 }
 
 void absorb(std::vector<Block *> &blocks, std::set<Block *> &removed,
@@ -431,18 +433,27 @@ Value combine_deposits(const Value &first, const Value &final_d) {
     std::string si = std::to_string(i + 1);
     set_field(out, "asset_" + si, tuples[i].asset);
     set_field(out, "amount_" + si, tuples[i].amount);
-    if (!tuples[i].wallet.is_null()) {
-      set_field(out, "user_jetton_wallet_" + si, tuples[i].wallet);
-    }
+    set_field(out, "user_jetton_wallet_" + si, tuples[i].wallet);
   }
+  Value ta1 = pp_field(final_d, "target_amount_1"), ta2 = pp_field(final_d, "target_amount_2");
+  const bool match_tg1 = pp_eq(tuples[0].asset, tg1);
   set_field(out, "target_asset_1", tuples[0].asset);
+  set_field(out, "target_amount_1", match_tg1 ? ta1 : ta2);
   set_field(out, "target_asset_2", tuples[1].asset);
+  set_field(out, "target_amount_2", match_tg1 ? ta2 : ta1);
   return Value::make_dict(std::move(out));
 }
 
-std::string deposit_contract_key(const Block *b) {
-  Value c = pp_field(b->data, "deposit_contract");
+std::string account_key(const Value &c) {
   return c.t == VType::Account ? (c.addr_none ? std::string("addr_none") : c.str) : c.describe();
+}
+
+std::string deposit_contract_key(const Block *b) {
+  return account_key(pp_field(b->data, "deposit_contract"));
+}
+
+std::string v2_deposit_key(const Block *b) {
+  return account_key(pp_field(b->data, "pool")) + "|" + deposit_contract_key(b);
 }
 
 }  // namespace
@@ -460,9 +471,10 @@ void post_process_dedust_liquidity(std::vector<Block *> &blocks, std::set<Block 
       used[deposit_contract_key(b)]++;
     }
   }
-  if (ambiguous_keys(used)) return;
   for (Block *first : firsts) {
-    auto it = final_by_key.find(deposit_contract_key(first));
+    const std::string key = deposit_contract_key(first);
+    if (used.at(key) > 2) continue;
+    auto it = final_by_key.find(key);
     Block *final_b = (it != final_by_key.end()) ? it->second : nullptr;
     if (final_b == nullptr) continue;
     Value merged;
@@ -476,8 +488,9 @@ void post_process_dedust_liquidity(std::vector<Block *> &blocks, std::set<Block 
   }
 }
 
-// Pair V2 partial and final deposits by escrow address. Fill only the final
-// block's missing asset, wallet, and amount fields, then absorb the partial.
+// Pair V2 partial and final deposits by (pool, escrow). Fill missing asset,
+// sender wallet, and amount fields on matching asset slots without overwriting
+// event/Join amounts, then absorb the partial.
 void post_process_dedust_v2_liquidity(std::vector<Block *> &blocks,
                                       std::set<Block *> &removed) {
   std::vector<Block *> partials, finals;
@@ -486,17 +499,19 @@ void post_process_dedust_v2_liquidity(std::vector<Block *> &blocks,
   for (Block *b : blocks) {
     if (b->btype == mch::btype::kDedustV2DepositLiquidityPartial) {
       partials.push_back(b);
-      partial_by_key.emplace(deposit_contract_key(b), b);
-      used[deposit_contract_key(b)]++;
+      const std::string key = v2_deposit_key(b);
+      partial_by_key.emplace(key, b);
+      used[key]++;
     } else if (b->btype == mch::btype::kDedustV2DepositLiquidity) {
       finals.push_back(b);
-      used[deposit_contract_key(b)]++;
+      used[v2_deposit_key(b)]++;
     }
   }
   if (partials.empty()) return;
-  if (ambiguous_keys(used)) return;
   for (Block *final_b : finals) {
-    auto it = partial_by_key.find(deposit_contract_key(final_b));
+    const std::string key = v2_deposit_key(final_b);
+    if (used.at(key) > 2) continue;
+    auto it = partial_by_key.find(key);
     if (it == partial_by_key.end()) continue;
     Block *partial = it->second;
     partial_by_key.erase(it);
@@ -505,11 +520,19 @@ void post_process_dedust_v2_liquidity(std::vector<Block *> &blocks,
     if (final_b->data.fields) out = *final_b->data.fields;
     for (int i = 1; i <= 2; i++) {
       const std::string si = std::to_string(i);
-      if (!pp_field(final_b->data, "asset_" + si).is_null()) continue;
       Value partial_asset = pp_field(partial->data, "asset_" + si);
       if (partial_asset.is_null()) continue;
-      set_field(out, "asset_" + si, std::move(partial_asset));
-      set_field(out, "sender_wallet_" + si, pp_field(partial->data, "sender_wallet_" + si));
+      Value final_asset = pp_field(final_b->data, "asset_" + si);
+      if (!final_asset.is_null() && !pp_eq(final_asset, partial_asset)) continue;
+      if (final_asset.is_null()) {
+        set_field(out, "asset_" + si, std::move(partial_asset));
+      }
+      if (pp_field(final_b->data, "sender_wallet_" + si).is_null()) {
+        Value partial_wallet = pp_field(partial->data, "sender_wallet_" + si);
+        if (!partial_wallet.is_null()) {
+          set_field(out, "sender_wallet_" + si, std::move(partial_wallet));
+        }
+      }
       if (pp_field(final_b->data, "amount_" + si).is_null()) {
         set_field(out, "amount_" + si, pp_field(partial->data, "amount_" + si));
       }

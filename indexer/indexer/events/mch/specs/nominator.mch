@@ -22,7 +22,7 @@ matcher nominator_pool_deposit {
     include_bounces false
 
     btype ton_transfer @deposit where (.comment == "d")
-      -> { maybe op Excess ; maybe op Bounce }
+      -> { maybe op Excess ; maybe bounce }
 
     require pool_iface = lookup nominator_pool(deposit.msg.destination)
     failed when deposit.failed
@@ -41,7 +41,7 @@ matcher nominator_pool_withdraw_request {
     btype ton_transfer @request where (.comment == "w")
       -> {
           maybe op Excess
-        ; maybe op Bounce
+        ; maybe bounce
         ; many[0..2] btype ton_transfer @payouts
       }
 

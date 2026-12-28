@@ -589,6 +589,34 @@ def test_heuristic_exclusive_or_group_head_accepted():
     assert rf.matchers[0].anchor_group is not None
 
 
+def test_or_group_distinguishes_incoming_and_log_same_opcode():
+    rf = _resolve(
+        """
+        opcode A = 0x1
+        matcher m {
+            produces M
+
+            or { op A @x ; log op A @x }
+            out { v: 1 }
+        }
+        """,
+        _m_registries(),
+    )
+    assert rf.matchers[0].anchor_group is not None
+    _resolve_expect_error(
+        """
+        opcode A = 0x1
+        matcher m {
+            produces M
+
+            or { log op A @x ; log op A @x }
+            out { v: 1 }
+        }
+        """,
+        "R007_ENTRY_VIOLATES_8_3",
+    )
+
+
 def test_non_exclusive_or_group_head_rejected():
     # Branch 2 is a chain, so the `or` block cannot anchor.
     _resolve_expect_error(

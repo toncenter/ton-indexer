@@ -20,7 +20,7 @@ matcher coffee_withdraw_liquidity {
                     op CoffeePayout @ton_2
                     op CoffeeNotification
                 }
-         ; op CoffeeLiquidityWithdrawalEvent @event as CoffeeLiquidityWithdrawalEvent }
+         ; log op CoffeeLiquidityWithdrawalEvent @event as CoffeeLiquidityWithdrawalEvent }
 
     out {
         dex:                 "coffee"

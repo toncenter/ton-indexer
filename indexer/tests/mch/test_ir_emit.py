@@ -578,6 +578,9 @@ def test_declared_zero_opcode_emits_zero(pattern, anchor, host_opcode):
      "op R @r -> xor { op A @x ; op B @x ; op C @x ; op D @x }"),
     ("op R @r -> op [A, B] @x -> { op T }",
      "op R @r -> xor { op A @x -> { op T } ; op B @x -> { op T } }"),
+    ("log op [A, B] @x", "xor { log op A @x ; log op B @x }"),
+    ("op R @r -> log op [A, B] @x -> { op T }",
+     "op R @r -> xor { log op A @x -> { op T } ; log op B @x -> { op T } }"),
 ])
 def test_opcode_set_emits_same_matchers_and_nodes(pattern, expanded):
     artifacts = []

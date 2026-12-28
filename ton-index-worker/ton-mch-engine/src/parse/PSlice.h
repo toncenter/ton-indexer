@@ -56,6 +56,9 @@ td::Result<vm::CellSlice> open_ref_cell(const td::Ref<vm::Cell> &c);
 // is walked because any of them can fail the parse. Intentional.
 td::Status skip_state_init(vm::CellSlice &cs);
 
+// After the StateInit prefix, return the required code cell.
+td::Result<td::Ref<vm::Cell>> state_init_code_cell(vm::CellSlice &cs);
+
 // After the StateInit prefix, skip the code maybe-ref and return the required
 // data cell.
 td::Result<td::Ref<vm::Cell>> state_init_data_cell(vm::CellSlice &cs);

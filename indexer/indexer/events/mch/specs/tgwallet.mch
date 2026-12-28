@@ -11,7 +11,7 @@ matcher change_wallet_key {
     produces change_wallet_key
 
     op [TgWalletChangePublicKeyInternal, TgWalletChangePublicKeyExternal] @req as SignedChangePublicKeyRequest
-        -> op TgWalletKeyChangedLog @log as OnKeyHasBeenChangedEvent
+        -> log op TgWalletKeyChangedLog @log as OnKeyHasBeenChangedEvent
 
     reject when (req.msg.source == null) != (req.data.opcode == 0xFBBA99C8)
     reject when tx_failed(req)

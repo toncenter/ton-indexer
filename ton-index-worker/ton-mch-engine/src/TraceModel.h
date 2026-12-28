@@ -61,6 +61,10 @@ struct Message {
   }
 };
 
+inline bool is_ext_out_log(const Message *msg) {
+  return msg != nullptr && msg->direction == "out" && !msg->destination;
+}
+
 struct Transaction {
   std::string hash;
   std::int64_t lt{0};
