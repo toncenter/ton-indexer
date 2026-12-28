@@ -51,7 +51,7 @@ actions:
     accounts:
       - 0:E7C197C6B8DC54C88B7BF0FB86E8834E97EE740CEB47254E4A154E7EE023848F
     start_lt: 33298795000003
-    end_lt: 33298795000001
+    end_lt: 33298795000003
     start_utime: 1744132682
     end_utime: 1744132682
     mc_seqno_end: 29940380

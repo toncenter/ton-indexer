@@ -10,8 +10,16 @@ matcher stonfi_v2_withdraw {
 
     btype jetton_burn @burn
       -> op StonfiV2WithdrawFromPool
-           -> { op StonfiV2PayTo @payout_1 -> btype jetton_transfer @jt_1 -> maybe op PTonTransfer @pton_1 as PTonTransfer
-              ; op StonfiV2PayTo -> btype jetton_transfer @jt_2 -> maybe op PTonTransfer @pton_2 as PTonTransfer }
+           -> { op StonfiV2PayTo @payout_1
+                  -> or {
+                         btype jetton_transfer @jt_1 where (not .has_internal_transfer) -> maybe op PTonTransfer @pton_1 as PTonTransfer
+                         btype jetton_transfer @jt_1 where (.has_internal_transfer)
+                     }
+              ; op StonfiV2PayTo
+                  -> or {
+                         btype jetton_transfer @jt_2 where (not .has_internal_transfer) -> maybe op PTonTransfer @pton_2 as PTonTransfer
+                         btype jetton_transfer @jt_2 where (.has_internal_transfer)
+                     } }
 
     out {
         dex:                 "stonfi_v2"
@@ -39,8 +47,16 @@ matcher stonfi_v2_withdraw_refund {
 
     op StonfiV2WithdrawRefund @refund {
         -> {
-            op StonfiV2PayTo @payout_1 -> btype jetton_transfer @jt_1 -> maybe op PTonTransfer @pton_1 as PTonTransfer
-            ; op StonfiV2PayTo -> btype jetton_transfer @jt_2 -> maybe op PTonTransfer @pton_2 as PTonTransfer
+            op StonfiV2PayTo @payout_1
+              -> or {
+                     btype jetton_transfer @jt_1 where (not .has_internal_transfer) -> maybe op PTonTransfer @pton_1 as PTonTransfer
+                     btype jetton_transfer @jt_1 where (.has_internal_transfer)
+                 }
+            ; op StonfiV2PayTo
+                -> or {
+                       btype jetton_transfer @jt_2 where (not .has_internal_transfer) -> maybe op PTonTransfer @pton_2 as PTonTransfer
+                       btype jetton_transfer @jt_2 where (.has_internal_transfer)
+                   }
         }
         <- op StonfiV2WithdrawRefundParent @refund_parent
     }

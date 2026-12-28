@@ -1274,7 +1274,7 @@
    "group": "dns",
    "name": "dns auction guard purchase code-hash-only",
    "slug": "dns-auction-guard-purchase-code-hash-only",
-   "note": "synthetic: A code hash match buys the auction and classifies as a DNS purchase"
+   "note": "synthetic: A code-hash-only item without the official DNS collection stays contract calls"
   },
   "OzGzjLNR3FBEZx3-_xl4V5W1MMea5dnOcyrJCs9iicc=": {
    "group": "dns",
@@ -1370,7 +1370,7 @@
    "group": "stonfi-v2-swaps",
    "name": "stonfi v2 withdraw ton first",
    "slug": "stonfi-v2-withdraw-ton-first",
-   "note": "synthetic: A TON first withdrawal classifies as a STON.fi v2 liquidity withdrawal"
+   "note": "synthetic: A non-allowlisted pTON leg stays a jetton withdrawal beside the raw pTON call"
   },
   "kx7ZSaKm1tMLQMNaR2aBSgCLirOjaPGPzg5rtC5ZF7M=": {
    "group": "nominator",
@@ -1394,7 +1394,7 @@
    "group": "dns",
    "name": "dns auction guard release code-hash-only",
    "slug": "dns-auction-guard-release-code-hash-only",
-   "note": "synthetic: A code hash match releases the auction and classifies as a DNS release"
+   "note": "synthetic: A code-hash-only item without the official DNS collection stays a contract call"
   },
   "qfK9maJDE9nJM-GqEdvubEUOXrmOI8tOWjOXvVk_Ta4=": {
    "group": "nominator",
@@ -1798,6 +1798,11 @@
    "group": "tg-wallet",
    "name": "Change wallet key on deploy",
    "slug": "change-wallet-key-on-deploy"
+  },
+  "l6D2sMguILGz_4RNtmxMJ2GmxVoeJIEdvB8FoOyYKLk=": {
+   "group": "jvault",
+   "name": "Claim rewards in two jettons",
+   "slug": "claim-rewards-two-jettons"
   }
  }
 }

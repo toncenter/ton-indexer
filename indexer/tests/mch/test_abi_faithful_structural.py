@@ -67,8 +67,8 @@ LOGICAL_ROWS_BY_STEM = {
     ),
     "teleitem": ("TeleitemStartAuction",),
     "nft_sale": (
-        "NftOwnershipAssignedPrevOwner", "SaleUpdateMessage", "NftReportStaticData",
-        "FixedSaleChangePrice",
+        "NftOwnershipAssignedPrevOwner", "SaleUpdateMessage", "SaleUpdateV4Message",
+        "NftReportStaticData", "FixedSaleChangePrice",
     ),
     "tonstakers": ("TONStakersNftBurnNotification",),
     "cocoon": (

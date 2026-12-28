@@ -317,8 +317,8 @@ actions:
     asset_secondary: null
     asset2: 0:6686D5CE2FEE0D29705BB4ACD9CF64D165A520E5EAF39D8CAA13D23FA5D15D90
     asset2_secondary: null
-    amount: 300731712275
-    value: null
+    amount: 270658541048
+    value: 300731712275
     opcode: null
     data:
     tx_hashes:

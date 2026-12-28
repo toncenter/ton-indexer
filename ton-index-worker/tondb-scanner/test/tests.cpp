@@ -205,21 +205,60 @@ TEST(TonDbScanner, multisig_order_validates_integer_bounds) {
         return MultisigOrder::detect(address, code, empty, {test_shard_with_account(address, code)}, config);
     };
 
-    // Boundary 2^63 - 1 fits Postgres bigint and Go uint64.
-    auto max_ok = run_order(make_order_code(0x70, 0x71, 0x70, 0x70, 0x843e)).move_as_ok();
-    ASSERT_EQ(max_ok.expiration_date->to_dec_string(), "9223372036854775807");
+    // Official multisig-v2 wallet code (hash D3D14DA9...EABBAC) verifies order_address via get_order_address.
+    static constexpr const char kMultisigV2CodeB64[] =
+        "te6ccgECEgEABJUAART/APSkE/S88sgLAQIBYgIDAsrQM9DTAwFxsJJfA+D6QDAi10nAAJJfA+AC0x8BIMAAkl8E4AHTPwHtRNDT"
+        "/wEB0wcBAdTTBwEB9ATSAAEB0SiCEPcYUQ+64w8FREPIUAYBy/9QBAHLBxLMAQHLB/QAAQHKAMntVAQFAgEgDA0BnjgG0/8BKLOO"
+        "EiCE/7qSMCSWUwW68uPw4gWkBd4B0gABAdMHAQHTLwEB1NEjkSaRKuJSMHj0Dm+h8uPvHscF8uPvIPgjvvLgbyD4I6FUbXAGApo2"
+        "OCaCEHUJf126jroGghCjLFm/uo6p+CgYxwXy4GUD1NEQNBA2RlD4AH+OjSF49HxvpSCRMuMNAbPmWxA1UDSSNDbiUFQT4w1AFVAz"
+        "BAoJAdT4BwODDPlBMAODCPlBMPgHUAahgSf4AaBw+DaBEgZw+DaggSvscPg2oIEdmHD4NqAipgYioIEFOSagJ6Bw+DgjpIECmCeg"
+        "cPg4oAOmBliggQbgUAWgUAWgQwNw+DdZoAGgHL7y4GT4KFADBwK4AXACyFjPFgEBy//JiCLIywH0APQAywDJcCH5AHTIywISygfL"
+        "/8nQyIIQnHP7olgKAssfyz8mAcsHUlDMUAsByy8bzCoBygAKlRkBywcIkTDiECRwQImAGIBQ2zwRCACSjkXIWAHLBVAFzxZQA/oC"
+        "VHEjI+1E7UXtR59byFADzxfJE3dQA8trzMztZ+1l7WR0f+0RmHYBy2vMAc8X7UHt8QHy/8kB+wDbBgLiNgTT/wEB0y8BAdMHAQHT"
+        "/wEB1NH4KFAFAXACyFjPFgEBy//JiCLIywH0APQAywDJcAH5AHTIywISygfL/8nQG8cF8uBlJvkAGrpRk74ZsPLgZgf4I77y4G9E"
+        "FFBW+AB/jo0hePR8b6UgkTLjDQGz5lsRCgH6AtdM0NMfASCCEPE4Hlu6jmqCEB0M+9O6jl5sRNMHAQHUIX9wjhdREnj0fG+lMiGZ"
+        "UwK68uBnAqQC3gGzEuZsISDCAPLgbiPCAPLgbVMwu/LgbQH0BCF/cI4XURJ49HxvpTIhmVMCuvLgZwKkAt4BsxLmbCEw0VUjkTDi"
+        "4w0LABAw0wfUAvsA0QFDv3T/aiaGn/gIDpg4CA6mmDgID6AmkAAIDoiBqvgoD8EdDA4CAWYPEADC+AcDgwz5QTADgwj5QTD4B1AG"
+        "oYEn+AGgcPg2gRIGcPg2oIEr7HD4NqCBHZhw+DagIqYGIqCBBTkmoCegcPg4I6SBApgnoHD4OKADpgZYoIEG4FAFoFAFoEMDcPg3"
+        "WaABoADxsMr7UTQ0/8BAdMHAQHU0wcBAfQE0gABAdEjf3COF1ESePR8b6UyIZlTArry4GcCpALeAbMS5mwhUjC68uBsIX9wjhdR"
+        "Enj0fG+lMiGZUwK68uBnAqQC3gGzEuZsITAiwgDy4G4kwgDy4G1SQ7vy4G0BkjN/kQPiA4AFZsMn+CgBAXACyFjPFgEBy//JiCLI"
+        "ywH0APQAywDJcAH5AHTIywISygfL/8nQgEQhCAmMFqAYchWwszwXcsN9YFccUdYcFZ8q18EnjQLz1klHz";
+    auto official_wallet_code = vm::std_boc_deserialize(td::base64_decode(kMultisigV2CodeB64).move_as_ok()).move_as_ok();
+    ASSERT_TRUE(MULTISIG_WALLET_CODE_HASHES.count(official_wallet_code->get_hash().to_hex()) == 1u);
+    auto wallet_data = vm::CellBuilder()
+                           .store_zeroes(256)
+                           .store_long(1, 8)
+                           .store_long(1, 1).store_ref(signers_cell)
+                           .store_long(1, 8)
+                           .store_long(0, 1)
+                           .store_long(0, 1)
+                           .finalize();
+    auto derived_stack = execute_smc_method<1>(
+        address, official_wallet_code, wallet_data, config, "get_order_address",
+        {vm::StackEntry(td::make_refint(0))}, {vm::StackEntry::Type::t_slice}).move_as_ok();
+    auto derived_order_addr = convert::to_std_address(derived_stack[0].as_slice()).move_as_ok();
+    auto ok_order = MultisigOrder::detect(
+        derived_order_addr, make_order_code(0x70, 0x71, 0x70, 0x70, 0x843e), empty,
+        {test_shard_with_account(address, official_wallet_code, wallet_data)}, config).move_as_ok();
+    ASSERT_EQ(ok_order.expiration_date->to_dec_string(), "9223372036854775807");
 
-    // 2^63, -1, and NaN must be rejected.
-    ASSERT_TRUE(run_order(make_order_code(0x70, 0x71, 0x70, 0x70, 0x833e)).is_error());
-    ASSERT_TRUE(run_order(make_order_code(0x70, 0x71, 0x70, 0x70, 0x7f)).is_error());
-    ASSERT_TRUE(run_order(make_order_code(0x70, 0x71, 0x70, 0x70, 0x83ff)).is_error());
+    auto expect_err = [](const td::Result<MultisigOrder::Result>& r, const char* want) {
+        ASSERT_TRUE(r.is_error());
+        ASSERT_EQ(r.error().message().str(), want);
+    };
 
-    // Out-of-range or NaN in other integer fields must also be rejected.
-    ASSERT_TRUE(run_order(make_order_code(0x7f, 0x71, 0x70, 0x70, 0x71)).is_error());
-    ASSERT_TRUE(run_order(make_order_code(0x83ff, 0x71, 0x70, 0x70, 0x71)).is_error());
-    ASSERT_TRUE(run_order(make_order_code(0x70, 0x831f, 0x70, 0x70, 0x71)).is_error());
-    ASSERT_TRUE(run_order(make_order_code(0x70, 0x71, 0x7f, 0x70, 0x71)).is_error());
-    ASSERT_TRUE(run_order(make_order_code(0x70, 0x71, 0x70, 0x831f, 0x71)).is_error());
+    // Unofficial wallet code must be rejected even when integer bounds are valid.
+    expect_err(run_order(make_order_code(0x70, 0x71, 0x70, 0x70, 0x843e)),
+               "Multisig wallet code hash mismatch");
+
+    // 2^63, -1, NaN, and out-of-range fields must fail integer validation before wallet verification.
+    for (const auto& [s, t, m, a, e] : std::vector<std::tuple<uint16_t, uint16_t, uint16_t, uint16_t, uint16_t>>{
+             {0x70, 0x71, 0x70, 0x70, 0x833e}, {0x70, 0x71, 0x70, 0x70, 0x7f},
+             {0x70, 0x71, 0x70, 0x70, 0x83ff}, {0x7f, 0x71, 0x70, 0x70, 0x71},
+             {0x83ff, 0x71, 0x70, 0x70, 0x71}, {0x70, 0x831f, 0x70, 0x70, 0x71},
+             {0x70, 0x71, 0x7f, 0x70, 0x71},   {0x70, 0x71, 0x70, 0x831f, 0x71}}) {
+        expect_err(run_order(make_order_code(s, t, m, a, e)), "Invalid multisig order integer field");
+    }
 }
 
 TEST(TonDbScanner, detectors_reject_nan_and_preserve_sentinels) {

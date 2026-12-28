@@ -56,24 +56,23 @@ actions:
     start_utime: 1785319986
     end_utime: 1785319986
     mc_seqno_end: 82720342
-  - type: stake_withdrawal
-    matcher: nominator_pool_withdraw
-    anchor: nominator_pool_withdraw_request@93281571000005
-    id: fewBUspMxBiv0VrutfphsysHePA5eJtxBtZ6pe9JUIQ=
+  - type: ton_transfer
+    anchor: ton_transfer@93281571000005
+    id: 7KMiR+65O5FAMwr3ijvz2vIe25nElLE+W0iA+B+tiWg=
     success: true
-    source: "-1:28A30058F860E1073DC5ABC4E4A4D409148F90446990DD6E8DEDFF07A12615AA"
+    source: "-1:4C7F32D719FE1537CED974C66E145FCFFC496C94A3B4BA9910202C0B048F667F"
     source_secondary: null
-    destination: "-1:4C7F32D719FE1537CED974C66E145FCFFC496C94A3B4BA9910202C0B048F667F"
+    destination: "-1:28A30058F860E1073DC5ABC4E4A4D409148F90446990DD6E8DEDFF07A12615AA"
     destination_secondary: null
     asset: null
     asset_secondary: null
     asset2: null
     asset2_secondary: null
-    amount: 9829610000
-    value: null
+    amount: null
+    value: 9829610000
     opcode: null
     data:
-      protocol: nominator
+      comment_encrypted: false
     tx_hashes:
       - GRnTXhmQRkop+lAfHT2MxA4/6BOpi9AdQJSPlSYDJpA=
       - NK4kfqJYZCj1LcBL8TrJ1camUoQxvDdC2J7xstQg+ng=

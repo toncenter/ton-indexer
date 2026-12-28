@@ -245,8 +245,8 @@ actions:
     data:
       expiration_date: 1785505258
       is_created_by_signer: true
-      is_signed_by_creator: false
-      order_boc: cellhash:EA5ED9E815592D1B8CF1C621BA2B941F50557B64BD88F80286D40AFC42085826
+      is_signed_by_creator: true
+      order_boc: cellhash:9E9DED97E1D676DDEDFD538E3E07A910F8DE11F29FE815E09884CF5CAC7D4B60
       order_seqno: 1785501658645695
       query_id: 0
       signer_index: 0

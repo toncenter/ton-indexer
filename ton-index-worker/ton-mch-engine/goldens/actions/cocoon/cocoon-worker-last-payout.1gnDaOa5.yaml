@@ -122,7 +122,7 @@ actions:
     anchor: cocoon_worker_payout@64160898000002
     id: ng5GXLFju47cHXkHORyZhiFmZwjr+kOcDF+4VfPHy+Y=
     success: true
-    source: 0:3C02D2FAE2B263048DA2C03AAF0C2BEB208F6828C3547D4A86E19A98F1BFAABA
+    source: 0:25B0047E004FE87781C2D5D221C4D1D39695A866E9F8BEC2746351F8B8C9FB89
     source_secondary: 0:5B453E7E9A1FA44C3D19033DF75686096097B4F0DCF26D23BC00CE2E8E74EFAA
     destination: 0:E572BD4E31B098C7E1AA8BB779D48EAF01D279831502C4029C7B522614873BCA
     destination_secondary: null
@@ -134,7 +134,7 @@ actions:
     value: null
     opcode: null
     data:
-      new_tokens: 9225483487327049292
+      new_tokens: 199630509
       payout_type: last
       query_id: 2073831913118480719
       worker_state: 2

@@ -161,7 +161,7 @@ td::Result<Value> adapt_lz_packet(const ton_abi::gen::CellOf<layerzero::LzPacket
       {"path", std::move(path)},
       {"message", root_bits_hex(message_slice)},
       {"nonce", abi_int_value(packet.nonce)},
-      {"guid", minimal_hex(packet.guid)},
+      {"guid", hex256(packet.guid)},
   });
 }
 
@@ -179,8 +179,8 @@ td::Result<Value> adapt_lz_send(const ton_abi::gen::CellOf<layerzero::LzMdLzSend
       {"header_info", abi_int_value(send.header_info)},
       {"header_filler", abi_int_value(send.header_filler)},
       {"send_request_id", abi_int_value(send.send_request_id)},
-      {"send_msglib_manager", minimal_hex(send.send_msglib_manager)},
-      {"send_msglib", minimal_hex(send.send_msglib)},
+      {"send_msglib_manager", hex256(send.send_msglib_manager)},
+      {"send_msglib", hex256(send.send_msglib)},
       {"packet", std::move(packet)},
       {"extra_options", Value::make_cell(send.extra_options)},
       {"ref", Value::make_cell(send.ref.cell)},
@@ -465,8 +465,9 @@ td::Result<Value> abi_parse_conditional_query_id(const td::Ref<vm::Cell> &body) 
   return Value::make_obj({{"query_id", Value::null()}});
 }
 
-// Remaining bits after forward_amount are Either Cell ^Cell; absent tail
-// leaves forward_payload null. custom_payload is Maybe ^Cell.
+// Remaining bits after forward_amount are Either Cell ^Cell; absent or
+// malformed payload refs leave only that payload field null so transfers
+// executed by GetGems/Fragment contracts still classify.
 td::Result<Value> abi_parse_nft_transfer(const td::Ref<vm::Cell> &body) {
   TRY_RESULT(ctx, open_body(body));
   auto &cs = ctx.cs;
@@ -477,14 +478,18 @@ td::Result<Value> abi_parse_nft_transfer(const td::Ref<vm::Cell> &body) {
   td::RefInt256 query_id = refint_u64(cs.fetch_ulong(64));
   TRY_RESULT(new_owner, load_address_value(cs));
   TRY_RESULT(response_destination, load_address_value(cs));
-  td::Ref<vm::Cell> cp;
-  if (!cs.fetch_maybe_ref(cp)) {
-    return td::Status::Error("nft_transfer: bad custom_payload");
+  if (!cs.have(1)) {
+    return td::Status::Error("nft_transfer: missing custom_payload flag");
   }
   Value custom_payload = Value::null();
-  if (cp.not_null()) {
-    TRY_RESULT(cp_boc, td_boc_serialize_crc(cp));
-    custom_payload = Value::make_bytes(std::move(cp_boc));
+  if (cs.fetch_ulong(1) != 0 && cs.size_refs() > 0) {
+    td::Ref<vm::Cell> cp = cs.fetch_ref();
+    if (cp.not_null()) {
+      auto cp_boc = td_boc_serialize_crc(cp);
+      if (cp_boc.is_ok()) {
+        custom_payload = Value::make_bytes(cp_boc.move_as_ok());
+      }
+    }
   }
   TRY_RESULT(forward_amount, load_var_uint16(cs));
   Value forward_payload = Value::null();
@@ -492,19 +497,21 @@ td::Result<Value> abi_parse_nft_transfer(const td::Ref<vm::Cell> &body) {
     bool is_right = cs.fetch_ulong(1) != 0;
     td::Ref<vm::Cell> fp_cell;
     if (is_right) {
-      if (cs.size_refs() == 0) {
-        return td::Status::Error("nft_transfer: forward_payload ref missing");
+      if (cs.size_refs() > 0) {
+        fp_cell = cs.fetch_ref();
       }
-      fp_cell = cs.fetch_ref();
     } else {
-      PSlice ps;
-      ps.cs = cs;
-      ps.refs = ctx.all_refs;
-      ps.off = 0;
-      TRY_RESULT_ASSIGN(fp_cell, pslice_to_cell(ps));
+      vm::CellBuilder cb;
+      if (cb.append_cellslice_bool(cs)) {
+        fp_cell = cb.finalize();
+      }
     }
-    TRY_RESULT(fp_boc, td_boc_serialize_crc(fp_cell));
-    forward_payload = Value::make_bytes(std::move(fp_boc));
+    if (fp_cell.not_null()) {
+      auto fp_boc = td_boc_serialize_crc(fp_cell);
+      if (fp_boc.is_ok()) {
+        forward_payload = Value::make_bytes(fp_boc.move_as_ok());
+      }
+    }
   }
   Value::Fields f;
   f.emplace_back("query_id", Value::make_int(std::move(query_id)));
@@ -651,11 +658,13 @@ const std::vector<std::pair<std::string, MsgParserFn>> &abi_message_parsers() {
        &abi_parse_body<nft_sale::NftOwnershipAssignedPrevOwner>},
       {"NftTransfer", &abi_parse_nft_transfer},
       {"SaleUpdateMessage", &abi_parse_body<nft_sale::SaleUpdateMessage>},
+      {"SaleUpdateV4Message", &abi_parse_body<nft_sale::SaleUpdateV4Message>},
       {"NftReportStaticData", &abi_parse_body<nft_sale::NftReportStaticData>},
       {"FixedSaleChangePrice", &abi_parse_body<nft_sale::FixedSaleChangePrice>},
       {"TONStakersNftBurnNotification",
        &abi_parse_body<tonstakers::TONStakersNftBurnNotification>},
       {"VestingAddWhiteList", &abi_parse_vesting_add_whitelist},
+      {"CocoonSignedMessage", &abi_parse_body<cocoon::CocoonSignedMessage>},
       {"CocoonPayoutPayload", &abi_parse_body<cocoon::CocoonPayoutPayload>},
       {"CocoonLastPayoutPayload", &abi_parse_body<cocoon::CocoonLastPayoutPayload>},
       {"CocoonWorkerProxyRequest", &abi_parse_body<cocoon::CocoonWorkerProxyRequest>},

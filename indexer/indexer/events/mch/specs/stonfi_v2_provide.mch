@@ -28,6 +28,8 @@ matcher stonfi_v2_provide_final {
         <- $in_leg
     }
 
+    let pton_wallet = lookup jetton_wallet(pton_in.msg.destination) if pton_in != null else null
+    reject when pton_in != null and not is_pton_master(pton_wallet.jetton)
     let l = leg(in_jt ?? in_jt_raw ?? notify_pton)
     failed when refund != null
     out {
@@ -52,6 +54,8 @@ matcher stonfi_v2_provide_partial {
         <- $in_leg
     }
 
+    let pton_wallet = lookup jetton_wallet(pton_in.msg.destination) if pton_in != null else null
+    reject when pton_in != null and not is_pton_master(pton_wallet.jetton)
     let l = leg(in_jt ?? in_jt_raw ?? notify_pton)
     out {
         dex:             "stonfi_v2"

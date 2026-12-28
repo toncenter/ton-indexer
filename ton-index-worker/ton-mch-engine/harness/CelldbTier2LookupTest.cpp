@@ -194,6 +194,26 @@ void test_tier_shapes() {
     s.last_bid = td::make_refint(42);
     s.nft_owner = b;
     same("nft_auction", s);
+    Value v_ton = TieredLookupSource::iface_value("nft_auction", s);
+    const Value *lm_null = v_ton.field("last_member");
+    const Value *jw_null = v_ton.field("jetton_wallet");
+    const Value *jm_null = v_ton.field("jetton_master");
+    check("tier_shape/nft_auction/ton_jetton_fields_null",
+          lm_null != nullptr && lm_null->is_null() &&
+              jw_null != nullptr && jw_null->is_null() && jm_null != nullptr && jm_null->is_null());
+
+    s.last_member = c;
+    s.jetton_wallet = b;
+    s.jetton_master = c;
+    same("nft_auction", s);
+    Value v_jet = TieredLookupSource::iface_value("nft_auction", s);
+    const Value *lm = v_jet.field("last_member");
+    const Value *jw = v_jet.field("jetton_wallet");
+    const Value *jm = v_jet.field("jetton_master");
+    check("tier_shape/nft_auction/jetton_fields_populated",
+          lm != nullptr && lm->t == VType::Str && lm->str == raw_of('C') &&
+              jw != nullptr && jw->t == VType::Str && jw->str == raw_of('B') &&
+              jm != nullptr && jm->t == VType::Str && jm->str == raw_of('C'));
   }
   {
     schema::DedustPoolData p{};

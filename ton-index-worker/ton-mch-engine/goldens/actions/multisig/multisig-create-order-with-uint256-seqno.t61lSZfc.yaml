@@ -104,8 +104,8 @@ actions:
     data:
       expiration_date: 1785595662
       is_created_by_signer: true
-      is_signed_by_creator: false
-      order_boc: cellhash:CF97DDC5FC821B01A247875BA8F1548610F305FBEC4DC8A677A4F301FEBA5471
+      is_signed_by_creator: true
+      order_boc: cellhash:1F9D601EC8291E9A60C6A318164D026800E96A6E8B5D5D1AA075A8715874C353
       order_seqno: 115792089237316195423570985008687907853269984665640564039457584007913129639935
       query_id: 6083770387609145679
       signer_index: 2

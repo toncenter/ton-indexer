@@ -6,9 +6,13 @@ matcher nominator_pool_withdraw {
     produces nominator_pool_withdraw_request
 
     btype ton_transfer @payout
-      <- peek op NominatorPoolProcessWithdrawRequests
+      <- peek op NominatorPoolProcessWithdrawRequests @process
 
     require pool_iface = lookup nominator_pool(payout.msg.source)
+    # The pool sends unused gas last, even when it also pays the caller's stake.
+    reject when (payout.msg.destination == process.msg.source
+        and payout.msg.value <= process.msg.value
+        and not any(out_messages(process) as m => m.created_lt > payout.msg.created_lt))
     out {
         source:        payout.msg.destination
         pool:          payout.msg.source

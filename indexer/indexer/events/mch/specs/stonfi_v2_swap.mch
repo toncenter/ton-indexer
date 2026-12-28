@@ -12,10 +12,14 @@ rule swap_hop = or {
                       -> maybe $swap_hop
                     op StonfiV2Swap
                       -> op StonfiV2PayTo
-                      -> btype jetton_transfer {
+                      -> btype jetton_transfer where (not .has_internal_transfer) {
                           -> { maybe op PTonTransfer }
                           -> maybe $swap_hop
                       }
+                    op StonfiV2Swap
+                      -> op StonfiV2PayTo
+                      -> btype jetton_transfer where (.has_internal_transfer)
+                      -> maybe $swap_hop
                     op StonfiV2Swap
                       -> op StonfiV2PayTo
                       -> maybe $swap_hop
@@ -32,10 +36,12 @@ matcher stonfi_v2_swap {
                           -> op PTonTransfer where ((parse? tail_unwrap((parse? . as PTonTransfer).forward_payload) as StonfiV2SwapPayloadTag) != null)
                           -> op JettonNotify
                           -> maybe $swap_hop
-                       btype jetton_transfer {
+                       btype jetton_transfer where (not .has_internal_transfer) {
                           -> { maybe op PTonTransfer }
                           -> maybe $swap_hop
                        }
+                       btype jetton_transfer where (.has_internal_transfer)
+                          -> maybe $swap_hop
                        $swap_hop
                    }
         }

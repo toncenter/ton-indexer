@@ -14,8 +14,8 @@ actions:
     asset_secondary: null
     asset2: null
     asset2_secondary: null
-    amount: 2000000000
-    value: null
+    amount: 1966074603
+    value: 2000000000
     opcode: null
     tx_hashes:
       - FhwMKeBugwmrUMHFRwumUY1Klw5XVO3wPJqGBVhqM68=

@@ -122,6 +122,17 @@ EvalResult tgbtc_mint_data(BuildEnv &, const std::vector<Value> &args) {
   Value recipient = std::move(parsed.recipient);
   td::RefInt256 txid = std::move(parsed.txid);
 
+  // On a successful mint, the log's recipient and amount must match the verified jetton_mint.
+  if (!jetton_mint->failed) {
+    Value jm_to = data_field(jetton_mint, "to");
+    Value jm_amt = data_field(jetton_mint, "amount");
+    if (!same_account(recipient, jm_to) ||
+        (jm_amt.t != VType::Int && jm_amt.t != VType::Amount) || jm_amt.num.is_null() ||
+        td::cmp(amount, jm_amt.num) != 0) {
+      return rt_ok(Value::null());
+    }
+  }
+
   const Message *lmsg = block_msg(success_log);
   Value teleport_contract = account_from_opt(lmsg != nullptr ? lmsg->source : std::nullopt);
   std::string bitcoin_txid = txid_le_hex(txid);

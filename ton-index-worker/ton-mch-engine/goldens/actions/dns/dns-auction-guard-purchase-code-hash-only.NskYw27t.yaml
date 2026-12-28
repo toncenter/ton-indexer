@@ -1,5 +1,5 @@
 # dns / dns auction guard purchase code-hash-only
-# note: synthetic: A code hash match buys the auction and classifies as a DNS purchase
+# note: synthetic: A code-hash-only item without the official DNS collection stays contract calls
 # trace: NskYw27t_ci97_r01GsZMNAiHfvxRyD9WRI-1m2GCFo=
 actions:
   - type: call_contract
@@ -47,42 +47,6 @@ actions:
       - MJaRrQ0d/7Rz+aLEWUV2G1ZAh2IEre2gVXW4SppBV5k=
     accounts:
       - 0:B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2
-      - 0:F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6
-    start_lt: 500
-    end_lt: 500
-    start_utime: 1500
-    end_utime: 1500
-    mc_seqno_end: 0
-    parent_action_id: EI4gjZRbX1CkV9viW+Y1NPMtAF+w9UI2hnUB8H8yGeo=
-    ancestor_type:
-      - dns_purchase
-  - type: dns_purchase
-    matcher: dns_purchase
-    anchor: dns_purchase@500
-    id: EI4gjZRbX1CkV9viW+Y1NPMtAF+w9UI2hnUB8H8yGeo=
-    success: true
-    source: null
-    source_secondary: null
-    destination: 0:E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5
-    destination_secondary: null
-    asset: 0:C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3
-    asset_secondary: 0:B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2
-    asset2: null
-    asset2_secondary: null
-    amount: null
-    value: null
-    opcode: null
-    data:
-      nft_index: 42
-      payout_amount: 123
-      price: 123
-      query_id: 7
-    tx_hashes:
-      - +ScxH0/j5SKwXXfZ+c/CIb24HJEPXZUcu2sEMRbmOVU=
-      - MJaRrQ0d/7Rz+aLEWUV2G1ZAh2IEre2gVXW4SppBV5k=
-    accounts:
-      - 0:B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2
-      - 0:E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5
       - 0:F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6
     start_lt: 500
     end_lt: 500

@@ -171,6 +171,11 @@ td::Status MultisigOrder::verify_multisig_order(const block::StdAddress& order_a
   td::Ref<vm::Cell> multisig_data, td::RefInt256 order_seqno,
   const std::shared_ptr<block::ConfigInfo>& config)
 {
+  if (multisig_code.is_null() ||
+      !MULTISIG_WALLET_CODE_HASHES.count(multisig_code->get_hash().to_hex())) {
+    return td::Status::Error("Multisig wallet code hash mismatch");
+  }
+
   auto stack_r = execute_smc_method<1>(multisig_address, multisig_code,
     multisig_data, config, "get_order_address", {vm::StackEntry(order_seqno)},
     {vm::StackEntry::t_slice});

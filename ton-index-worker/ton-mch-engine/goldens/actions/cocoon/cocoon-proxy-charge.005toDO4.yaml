@@ -105,8 +105,8 @@ actions:
     value: null
     opcode: null
     data:
-      expected_address: 260;8da2c03aaf0c2beb208f6828c3547d4a86e19a98f1bfaaba09bcd727438138bfc
-      new_tokens_used: 9225483487327049292
+      expected_address: 0:20A3E6577F7EE23A43FD0BDB835EF01E86FC2FA3290421E2CAB05132AFEC09B0
+      new_tokens_used: 83379658206
       query_id: 3340233008295500229
     tx_hashes:
       - 005toDO4Q3z9WP4LSihK9uVPDH+ygXgGSEDNnT9h3oc=

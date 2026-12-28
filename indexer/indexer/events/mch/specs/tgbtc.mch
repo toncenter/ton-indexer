@@ -23,6 +23,7 @@ matcher tgbtc_mint {
     let mint_log = find(consumed as b => b.btype == "call_contract" and b.data.opcode == 0x77A80EF3 and b.msg.direction == "out" and b.msg.destination == null)
     let mint_jetton = find(consumed as b => b.btype == "jetton_mint")
     require d = tgbtc_mint_data(mint_head, mint_log, mint_jetton)
+    failed when any_failed(head) or any_failed(mint_jetton)
     out {
         sender:            head.msg.source
         recipient:         d.recipient
@@ -79,11 +80,11 @@ matcher tgbtc_new_key {
     require n = log.body
     require g = dkg.body
     out {
-        coordinator_contract: log.msg.source
+        coordinator_contract: dkg.msg.source
         pubkey:               uint_hex(n.new_internal_pubkey)
         pegout_address:       n.pegout_address
         amount:               n.amount
-        teleport_contract:    dkg.msg.source
+        teleport_contract:    log.msg.source
         timestamp:            g.timestamp
         crippled:             false
     }
@@ -131,11 +132,11 @@ matcher tgbtc_new_key_log_only {
 
     require n = log.body
     out {
-        coordinator_contract: log.msg.source
+        coordinator_contract: null
         pubkey:               uint_hex(n.new_internal_pubkey)
         pegout_address:       n.pegout_address
         amount:               n.amount
-        teleport_contract:    null
+        teleport_contract:    log.msg.source
         timestamp:            null
         crippled:             true
     }

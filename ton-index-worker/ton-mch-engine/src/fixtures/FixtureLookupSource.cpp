@@ -158,7 +158,7 @@ Value FixtureLookupSource::fetch(const std::string &kind, const std::vector<Valu
     if (o == nullptr) {
       return Value::null();
     }
-    return iface_obj(*o, {"signers"});
+    return iface_obj(*o, {"signers", "multisig_address"});
   }
     case Handler::NftAuction: {
     // NftAuction: raw key, no upper().
@@ -170,7 +170,8 @@ Value FixtureLookupSource::fetch(const std::string &kind, const std::vector<Valu
     if (auc == nullptr) {
       return Value::null();
     }
-    return iface_obj(*auc, {"mp_addr", "nft_addr", "last_bid", "nft_owner", "code_hash"});
+    return iface_obj(*auc, {"mp_addr", "nft_addr", "last_bid", "last_member", "nft_owner",
+                            "code_hash", "jetton_wallet", "jetton_master"});
   }
     case Handler::NominatorPool: {
     auto it = interfaces_->find(addr);

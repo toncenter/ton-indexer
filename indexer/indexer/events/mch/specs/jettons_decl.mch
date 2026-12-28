@@ -12,10 +12,14 @@ matcher jetton_transfer {
       -> maybe op JettonNotify
 
     require wallet   = lookup jetton_wallet(internal.msg.destination)
+    let failed_tx    = any_failed(transfer) or any_failed(internal)
+    # The receiving wallet verifies the sender on success, so only failed transfers need a sender master lookup.
+    let sender_wallet = lookup jetton_wallet(transfer.msg.destination) if failed_tx else null
+    reject when failed_tx and (sender_wallet == null or sender_wallet.jetton == null or account(sender_wallet.jetton) != account(wallet.jetton))
     let mismatch = account(wallet.owner) != account(transfer.body.destination)
     let amt      = internal.body.amount ?? transfer.body.amount
     let fwd      = internal.body.forward_ton_amount ?? transfer.body.forward_amount
-    failed when any_failed(transfer) or any_failed(internal)
+    failed when failed_tx
     out {
         has_internal_transfer:  true
         sender:                 transfer.msg.source
@@ -42,11 +46,13 @@ matcher jetton_burn {
     produces jetton_burn
     include_bounces false
 
-    op JettonBurn @burn as JettonBurn -> maybe op JettonBurnNotification
+    op JettonBurn @burn as JettonBurn -> maybe op JettonBurnNotification @notif
 
     require wallet      = lookup jetton_wallet(burn.msg.destination)
+    reject when any_failed(burn) and burn.msg.source != account(wallet.owner)
     let burn_amount = burn.body.amount
-    failed when any_failed(burn)
+    # A bounceable burn_notification restores wallet balance when the master aborts.
+    failed when any_failed(burn) or (notif != null and any_failed(notif) and (notif.msg.bounce ?? false))
     out {
         owner:         account(wallet.owner)
         jetton_wallet: burn.msg.destination
@@ -65,6 +71,7 @@ matcher jetton_mint {
          }
 
     let use_internal = not mint.failed and internal != null
+    reject when not use_internal and (mint.body == null or not any_failed(mint))
     let rjwallet     = lookup jetton_wallet(internal.msg.destination)
     reject when use_internal and rjwallet == null
     failed when any_failed(internal) if use_internal else true

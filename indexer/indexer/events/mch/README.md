@@ -333,7 +333,7 @@ The preferred spelling is the annotation on the capture itself, `@transfer as Nf
 This is where async-data disambiguation belongs, because a lookup cannot run inside `where`.
 
 ```mch
-    reject when nft == null or (nft.code_hash != "i1/8nr/TkGTY1fVuRlnIJrt1k5I/XKSHKL5NYK9vUfk=" and nft.collection_address != "0:B774D95EB20543F186C06B371AB88AD704F7E256130CAF96189368A7D0CB6CCF")
+    reject when not is_dns_item(nft)
 ```
 
 `failed when expr` sets the produced block's `failed` flag rather than abandoning the match.
@@ -345,7 +345,6 @@ A block-level failure flag and an aborted transaction are two different facts, a
 ```mch
 export fn tx_failed(x) = tx_aborted(x) ?? false
 
-# The block failure flag or an aborted transaction; tx_failed alone reads only the abort.
 export fn any_failed(x) = x.failed or tx_failed(x)
 ```
 
@@ -468,10 +467,10 @@ A miss in both tiers is `null`; a tier-2 read that fails logs one WARNING and re
 | `jetton_wallet` | yes | yes | `balance`, `address`, `owner`, `jetton` |
 | `nft_item` | yes | yes | `address`, `init`, `index`, `collection_address`, `owner_address`, `content`, `code_hash` |
 | `nft_sale` | yes | yes | `marketplace_address`, `nft_address`, `full_price`, `nft_owner_address`, `code_hash` |
-| `nft_auction` | yes | yes | `mp_addr`, `nft_addr`, `last_bid`, `nft_owner`, `code_hash` |
+| `nft_auction` | yes | yes | `mp_addr`, `nft_addr`, `last_bid`, `last_member`, `nft_owner`, `code_hash`, `jetton_wallet`, `jetton_master` |
 | `dedust_pool` | yes | yes | `assets`, each `{is_ton, address}` |
 | `nominator_pool` | yes | yes | `address` |
-| `multisig_order` | yes | yes | `signers` |
+| `multisig_order` | yes | yes | `signers`, `multisig_address` |
 | `telemint_item` | yes | yes | `address` |
 | `jvault_assets` | no | yes | the chained stake wallet, pool and lock wallet record |
 | `code_hash` | no | yes | the account's code hash as a padded base64 string |

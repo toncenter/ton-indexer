@@ -19,11 +19,13 @@ matcher coffee_deposit_liquidity {
                 -> maybe op CoffeeDepositLiquidityInternal
                     -> { op JettonInternalTransfer -> maybe op Excess
                        ; log op CoffeeDepositLiquiditySuccessfulEvent @success as CoffeeDepositLiquiditySuccessfulEvent
-                       ; maybe op CoffeePayoutInternal
-                            -> xor {
-                                   btype jetton_transfer @out_jt
-                                   op CoffeePayout @out_call
-                                   op CoffeeNotification @out_call
+                       ; maybe op CoffeePayoutInternal @out_payout as CoffeePayoutInternal
+                            -> {
+                                   maybe or {
+                                       btype jetton_transfer @out_jt
+                                       op CoffeePayout @out_payout_ton
+                                   }
+                                   ; maybe op CoffeeNotification @out_notif
                                } }
         }
         <- xor {
@@ -40,8 +42,12 @@ matcher coffee_deposit_liquidity {
     reject when not (is_first or l.asset == pool_second)
 
     let in_amount = amount(request.body.amount)
+    let out_call = out_payout_ton ?? (out_notif if out_jt == null else null)
+    let out_ton_notif = out_call != null and out_call.data.opcode == 0xc0ffee36
+    reject when out_call != null and out_payout.body == null
+    reject when out_ton_notif and (out_call.msg.destination != (account(out_payout.body.recipient) ?? addr_none()) or any(out_messages(out_payout) as m => m.opcode == 0x0f8a7ea5))
     let excess_jetton = [[out_jt.data.asset, out_jt.data.amount]] if out_jt != null else null
-    let excess_ton    = [[ton_asset(), amount(out_call.msg.value ?? 0)]] if out_call != null else null
+    let excess_ton    = [[ton_asset(), amount(out_payout.body.amount)]] if out_call != null else null
     out {
         dex:                  "coffee"
         sender:               account(request.body.sender) ?? addr_none()

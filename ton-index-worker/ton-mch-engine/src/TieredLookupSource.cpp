@@ -128,14 +128,17 @@ Value TieredLookupSource::iface_value(const std::string &kind,
     }
     case LookupHandler::NftAuction:
       if (const auto *a = std::get_if<schema::GetGemsNftAuctionData>(&iface)) {
-        // Obj{mp_addr, nft_addr, last_bid, nft_owner, code_hash}.
+        // Obj{mp_addr, nft_addr, last_bid, last_member, nft_owner, code_hash, jetton_wallet, jetton_master}.
         Value::Fields f;
         f.emplace_back("mp_addr", addr_str(a->mp_addr));
         f.emplace_back("nft_addr", addr_str(a->nft_addr));
         f.emplace_back("last_bid",
                        a->last_bid.is_null() ? Value::null() : Value::make_int(a->last_bid));
+        f.emplace_back("last_member", addr_str_opt(a->last_member));
         f.emplace_back("nft_owner", addr_str_opt(a->nft_owner));
         f.emplace_back("code_hash", code_hash_str(a->code_hash));
+        f.emplace_back("jetton_wallet", addr_str_opt(a->jetton_wallet));
+        f.emplace_back("jetton_master", addr_str_opt(a->jetton_master));
         return Value::make_obj(std::move(f));
       }
       break;
@@ -167,6 +170,7 @@ Value TieredLookupSource::iface_value(const std::string &kind,
         }
         Value::Fields f;
         f.emplace_back("signers", Value::make_list(std::move(signers)));
+        f.emplace_back("multisig_address", addr_str(p->multisig_address));
         return Value::make_obj(std::move(f));
       }
       break;

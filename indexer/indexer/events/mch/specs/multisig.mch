@@ -15,6 +15,8 @@ matcher multisig_create_order {
     op MultisigNewOrder @new as MultisigNewOrder -> op MultisigInitOrder @init as MultisigInitOrder
 
     require order = lookup multisig_order(init.msg.destination)
+    reject when account(order.multisig_address) != new.msg.destination
+    failed when any_failed(init)
     out {
         query_id:               new.body.query_id
         multisig:               new.msg.destination
@@ -77,6 +79,7 @@ matcher multisig_execute {
     op MultisigExecute @exec as MultisigExecute
 
     require order = lookup multisig_order(exec.msg.source)
+    reject when account(order.multisig_address) != exec.msg.destination
     out {
         query_id:               exec.body.query_id
         multisig:               exec.msg.destination

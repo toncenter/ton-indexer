@@ -100,7 +100,7 @@ actions:
     accounts:
       - 0:D6C837B455A4CE6E67E265F2BB4EC4743C96982275FB616383467D5737080845
     start_lt: 19943160000005
-    end_lt: 19943160000003
+    end_lt: 19943160000005
     start_utime: 1710522863
     end_utime: 1710522863
     mc_seqno_end: 17670990

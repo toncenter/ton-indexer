@@ -6,20 +6,26 @@ opcode VestingSendMessageResponse = 0xF7733ACD
 matcher vesting_send_message {
     produces vesting_send_message
 
-    op VestingSendMessage @send as VestingSendMessage -> op VestingSendMessageResponse
+    # The contract forwards the inner message first and returns excesses last.
+    op VestingSendMessage @send as VestingSendMessage
+      -> op VestingSendMessageResponse @resp where (
+             .msg.destination == send.msg.source
+             and .msg.msg_hash == last(out_messages(send)).msg_hash)
 
     reject when lookup code_hash(send.msg.destination) != "tItTGr7DtxRjgpH3137W3J9qJynvyiBHcTc3TUrotZA="
+    let sent = find(out_messages(send) as m =>
+        m.msg_hash != resp.msg.msg_hash
+        and account(m.destination) == account(send.body.message_destination)
+        and send.body.message_body_hash != null
+        and m.body_hash == send.body.message_body_hash)
     out {
         sender:              send.msg.source
         vesting:             send.msg.destination
         query_id:            send.body.query_id
         message_boc_str:     b64(send.body.message_cell)
         message_destination: account(send.body.message_destination)
-        message_value:       amount(send.body.message_value)
-        success:             any(out_messages(send) as m =>
-                                 account(m.destination) == account(send.body.message_destination)
-                                 and send.body.message_body_hash != null
-                                 and m.body_hash == send.body.message_body_hash)
+        message_value:       amount(sent.value ?? send.body.message_value) if sent != null else amount(send.body.message_value)
+        success:             sent != null
     }
 }
 

@@ -21,6 +21,11 @@ struct ToncoPoolMinters {
     _controller_addr: any_address;
 }
 
+struct ToncoPoolInitMinters {
+    jetton0_minter: any_address;
+    jetton1_minter: any_address;
+}
+
 struct ToncoCoinsInfo {
     amount0: coins;
     jetton0: any_address;
@@ -74,6 +79,7 @@ struct (0x2e3034ef) ToncoRouterV3CreatePool {
     jetton_wallet1: any_address;
     tick_spacing: int24;
     initial_price_x96: uint160;
+    _activate_pool: bool;
     protocol_fee: uint16;
     lp_fee_base: uint16;
     lp_fee_current: uint16;
@@ -90,12 +96,18 @@ struct (0x441c39ed) ToncoPoolV3Init {
     _admin_addr: any_address;
     _has_controller: bits1;
     _controller_addr: any_address;
-    _set_spacing: bits1;
-    _tick_spacing: int24;
-    _set_price: bits1;
-    _initial_price_x96: uint160;
+    set_spacing: bool;
+    tick_spacing: int24;
+    set_price: bool;
+    initial_price_x96: uint160;
     _set_active: bits1;
     pool_active: bool;
+    protocol_fee: uint16;
+    lp_fee_base: uint16;
+    lp_fee_current: uint16;
+    _nftv3_content: cell;
+    _nftv3item_content: cell;
+    minters: Cell<ToncoPoolInitMinters>?;
 }
 
 @overflow1023_policy("suppress")
