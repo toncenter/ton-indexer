@@ -206,7 +206,19 @@
           ansible.builtin.meta: end_play
 
       always:
-        - name: Clean up migrate binary
+        - name: Get current timestamp
+          ansible.builtin.set_fact:
+            migration_timestamp: "{{ lookup('pipe', 'date +%Y%m%d%H%M%S') }}"
+
+        - name: Ensure backup directory
           ansible.builtin.file:
-            path: "{{ deploy_path }}/{{ service_name }}_migrate"
-            state: absent
+            path: "{{ deploy_path }}/backup"
+            state: directory
+            mode: "0755"
+
+        - name: Move migrate binary into backup with timestamp
+          ansible.builtin.command:
+            argv:
+              - mv
+              - "{{ deploy_path }}/{{ service_name }}_migrate"
+              - "{{ deploy_path }}/backup/{{ service_name }}_migrate_{{ migration_timestamp }}"
