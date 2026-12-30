@@ -11,12 +11,14 @@ import (
 	"github.com/toncenter/ton-indexer/ton-index-go/index/rowdata"
 )
 
-const actionColumns = `A.trace_id, A.action_id, A.start_lt, A.end_lt, A.start_utime, A.end_utime,
+const actionFields = `A.trace_id, A.action_id, A.start_lt, A.end_lt, A.start_utime, A.end_utime,
 		A.trace_end_lt, A.trace_end_utime, A.trace_mc_seqno_end, A.source, A.source_secondary,
 		A.destination, A.destination_secondary, A.asset, A.asset_secondary, A.asset2, A.asset2_secondary, A.opcode, A.tx_hashes,
 		A.type, A.payload, A.value, A.amount, A.success, 2 as finality,
 		A.trace_external_hash, A.trace_external_hash_norm, A.value_extra_currencies,
-		A.ancestor_type, ARRAY[]::text[]`
+		A.ancestor_type`
+
+const actionColumns = actionFields + ", ARRAY[]::text[]"
 
 func queryActionsAccountsImpl(actions []models.Action, idxs []int, conn *pgxpool.Conn, settings models.RequestSettings) error {
 	traceIDs := make([]models.HashType, len(idxs))

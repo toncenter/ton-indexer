@@ -55,9 +55,17 @@ func actionsCursorAfter(a *models.RawAction, utime, desc bool) (actionsCursor, e
 
 // applyCursor inlines the values like the other bounds of this builder: integers and re-encoded base64.
 func (p *actionsQueryParts) applyCursor(c actionsCursor) {
+	p.cursorEnd = &c.TraceEnd
 	op := ">"
 	if c.Desc {
 		op = "<"
+	}
+	if p.orderedAccount {
+		// applyRUMOrder adds the inclusive bound. Compare only the remaining keys on ties.
+		p.filterList = append(p.filterList, fmt.Sprintf("(%s <> %d OR (%s) %s ('%s'::tonhash, %d, '%s'::tonhash))",
+			p.orderCols[0], c.TraceEnd, strings.Join(p.orderCols[1:], ", "), op,
+			base64.StdEncoding.EncodeToString(c.TraceId[:]), c.End, base64.StdEncoding.EncodeToString(c.ActionId[:])))
+		return
 	}
 	p.filterList = append(p.filterList, fmt.Sprintf("(%s) %s (%d, '%s'::tonhash, %d, '%s'::tonhash)",
 		strings.Join(p.orderCols, ", "), op, c.TraceEnd, base64.StdEncoding.EncodeToString(c.TraceId[:]),

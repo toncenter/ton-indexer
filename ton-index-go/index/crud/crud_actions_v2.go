@@ -2,6 +2,8 @@ package crud
 
 import (
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 
 	"github.com/toncenter/ton-indexer/ton-index-go/index/models"
@@ -44,7 +46,7 @@ func (db *DbClient) QueryActionsV2(
 		}
 	}
 
-	parts := actionsQueryPartsV2(req, sortOrder)
+	parts := actionsQueryPartsV2(req, sortOrder, db.actionsRUM)
 	w := routeWindow{
 		startLt:    req.StartLt,
 		endLt:      req.EndLt,
@@ -76,8 +78,18 @@ func (db *DbClient) QueryActionsV2(
 
 	page := tracePageRequest{window: w, seqno: req.McSeqno, offset: offset, limit: int(limit), byID: actionsHasIdFilter(req)}
 	fetch := func(conn *pgxpool.Conn, offset, limit int) ([]actionRow, error) {
-		query := buildActionsOffsetQueryV2(parts, offset, limit)
-		return queryRawActionsImpl(query, conn, settings, parts.args...)
+		p, window := parts, w
+		if p.orderedAccount {
+			if p.orderByNow && (w.startLt != nil || w.endLt != nil) {
+				ok, err := p.narrowRUMTime(conn, settings, &window)
+				if !ok || err != nil {
+					return nil, err
+				}
+			}
+			p.applyRUMOrder(window)
+		}
+		query := buildActionsOffsetQueryV2(p, offset, limit)
+		return queryRawActionsImpl(query, conn, settings, p.args...)
 	}
 
 	var rows []tracePageRow[actionRow]
@@ -108,7 +120,7 @@ func (db *DbClient) QueryActionsV2(
 		msgs = nil
 		retry := false
 		for conn, idxs := range sources {
-			if req.IncludeAccounts != nil && *req.IncludeAccounts {
+			if !db.actionsRUM && req.IncludeAccounts != nil && *req.IncludeAccounts {
 				if err := queryActionsAccountsImpl(actions, idxs, conn, settings); err != nil {
 					return nil, nil, nil, nil, err
 				}
@@ -185,21 +197,29 @@ const actionAccountKey = `AA.trace_id = A.trace_id AND AA.action_id = A.action_i
 
 // The cursor and ORDER BY must use the same four columns on the driving table.
 type actionsQueryParts struct {
-	fromQuery  string
-	distinct   bool
-	filterList []string
-	args       []any
-	orderCols  []string
-	orderByNow bool
-	sortOrder  string
+	columns        string
+	orderedAccount bool
+	rumOrder       string
+	fromQuery      string
+	distinct       bool
+	filterList     []string
+	args           []any
+	orderCols      []string
+	orderByNow     bool
+	sortOrder      string
+	cursorEnd      *int64
 }
 
-func actionsQueryPartsV2(req models.ActionRequest, sortOrder string) actionsQueryParts {
+func actionsQueryPartsV2(req models.ActionRequest, sortOrder string, useRUM bool) actionsQueryParts {
 	p := actionsQueryParts{
+		columns:    actionColumns,
 		fromQuery:  "actions A",
 		args:       []any{req.SupportedActionTypes},
 		orderByNow: req.StartUtime != nil || req.EndUtime != nil,
 		sortOrder:  sortOrder,
+	}
+	if useRUM && req.IncludeAccounts != nil && *req.IncludeAccounts {
+		p.columns = actionFields + ", A.accounts"
 	}
 	axis := "lt"
 	if p.orderByNow {
@@ -207,7 +227,29 @@ func actionsQueryPartsV2(req models.ActionRequest, sortOrder string) actionsQuer
 	}
 	alias, end := "A.", "A.end_"
 	var filters []string
-	if v := req.AccountAddress; v != nil && *v != "" {
+	if v := req.AccountAddress; useRUM && v != nil && *v != "" {
+		address := fmt.Sprintf("'%s'::tonaddr", v.FilterString())
+		if actionsHasIdFilter(req) || req.McSeqno != nil {
+			filters = append(filters, "A.accounts @> ARRAY["+address+"]")
+			if initiated := req.InitiatedByAccount; initiated != nil {
+				filters = append(filters, fmt.Sprintf("(A.trace_root_account = %s) = %t", address, *initiated))
+			}
+		} else {
+			role := "NULL"
+			if initiated := req.InitiatedByAccount; initiated != nil {
+				role = fmt.Sprint(*initiated)
+			}
+			if len(req.IncludeActionTypes) > 0 || len(req.ExcludeActionTypes) > 0 {
+				p.args = append(p.args, rumActionTypes(req))
+			}
+			filters = append(filters, fmt.Sprintf("action_type_keys(A.accounts,A.trace_root_account,A.type) && action_filter_keys(%s,%s,$%d::varchar[])", address, role, len(p.args)))
+			if p.orderByNow || req.StartLt != nil || req.EndLt != nil || req.Cursor != nil {
+				// A narrow B-tree scan can reject unrelated rows before computing action_type_keys.
+				filters = append(filters, "array_position(A.accounts,"+address+") IS NOT NULL")
+			}
+			p.orderedAccount = true
+		}
+	} else if v != nil && *v != "" {
 		account := fmt.Sprintf("AA.account = '%s'::tonaddr", v.FilterString())
 		if initiated := req.InitiatedByAccount; initiated != nil {
 			account += fmt.Sprintf(" AND AA.is_trace_initiator = %t", *initiated)
@@ -229,16 +271,29 @@ func actionsQueryPartsV2(req models.ActionRequest, sortOrder string) actionsQuer
 		filters = append(filters, fmt.Sprintf("%strace_mc_seqno_end = %d", alias, *v))
 	}
 	if v := req.StartUtime; v != nil {
-		filters = append(filters, fmt.Sprintf("%strace_end_utime >= %d", alias, *v))
+		filters = append(filters, fmt.Sprintf("%strace_end_utime >= %s", alias, actionBound(uint64(*v), p.orderedAccount)))
 	}
 	if v := req.EndUtime; v != nil {
-		filters = append(filters, fmt.Sprintf("%strace_end_utime <= %d", alias, *v))
+		filters = append(filters, fmt.Sprintf("%strace_end_utime <= %s", alias, actionBound(uint64(*v), p.orderedAccount)))
 	}
 	if v := req.StartLt; v != nil {
-		filters = append(filters, fmt.Sprintf("%strace_end_lt >= %d", alias, *v))
+		if p.orderedAccount && p.orderByNow {
+			// LT and utime are correlated. Keep LT as a residual test on the time-ordered scan.
+			if *v > math.MaxInt64 {
+				filters = append(filters, "FALSE")
+			} else {
+				filters = append(filters, fmt.Sprintf("int8ge(A.trace_end_lt, %d::bigint)", *v))
+			}
+		} else {
+			filters = append(filters, fmt.Sprintf("%strace_end_lt >= %s", alias, actionBound(*v, p.orderedAccount)))
+		}
 	}
 	if v := req.EndLt; v != nil {
-		filters = append(filters, fmt.Sprintf("%strace_end_lt <= %d", alias, *v))
+		if p.orderedAccount && p.orderByNow {
+			filters = append(filters, fmt.Sprintf("int8le(A.trace_end_lt, %d::bigint)", min(*v, math.MaxInt64)))
+		} else {
+			filters = append(filters, fmt.Sprintf("%strace_end_lt <= %s", alias, actionBound(*v, p.orderedAccount)))
+		}
 	}
 	if len(req.TraceId) != 0 {
 		filters = append(filters, filterByArray(alias+"trace_id", req.TraceId))
@@ -248,15 +303,17 @@ func actionsQueryPartsV2(req models.ActionRequest, sortOrder string) actionsQuer
 	}
 
 	// Explicit types override version support for the action itself, never for its ancestors.
-	types := 1
-	if len(req.IncludeActionTypes) != 0 {
-		p.args = append(p.args, req.IncludeActionTypes)
-		types = len(p.args)
-	}
-	filters = append(filters, fmt.Sprintf("%stype = ANY($%d)", alias, types))
-	if len(req.ExcludeActionTypes) != 0 {
-		p.args = append(p.args, req.ExcludeActionTypes)
-		filters = append(filters, fmt.Sprintf("NOT (%stype = ANY($%d))", alias, len(p.args)))
+	if !p.orderedAccount {
+		types := 1
+		if len(req.IncludeActionTypes) != 0 {
+			p.args = append(p.args, req.IncludeActionTypes)
+			types = len(p.args)
+		}
+		filters = append(filters, fmt.Sprintf("%stype = ANY($%d)", alias, types))
+		if len(req.ExcludeActionTypes) != 0 {
+			p.args = append(p.args, req.ExcludeActionTypes)
+			filters = append(filters, fmt.Sprintf("NOT (%stype = ANY($%d))", alias, len(p.args)))
+		}
 	}
 	filters = append(filters, "NOT (A.ancestor_type && $1::varchar[])")
 
@@ -277,13 +334,118 @@ func actionsQueryPartsV2(req models.ActionRequest, sortOrder string) actionsQuer
 	return p
 }
 
+func rumActionTypes(req models.ActionRequest) []string {
+	types := req.SupportedActionTypes
+	if len(req.IncludeActionTypes) > 0 {
+		types = req.IncludeActionTypes
+	}
+	skip := make(map[string]bool, len(req.ExcludeActionTypes))
+	for _, kind := range req.ExcludeActionTypes {
+		skip[kind] = true
+	}
+	keys := make([]string, 0, len(types))
+	for _, kind := range types {
+		if !skip[kind] {
+			keys = append(keys, kind)
+			skip[kind] = true
+		}
+	}
+	return keys
+}
+
+// RUM compares attached int8 values using same-type scan keys.
+func actionBound(v uint64, rum bool) string {
+	n := strconv.FormatUint(v, 10)
+	if rum && v <= math.MaxInt64 {
+		return n + "::bigint"
+	}
+	return n
+}
+
+// Narrow only the local scan. Actual LT and time predicates remain authoritative.
+func (p *actionsQueryParts) narrowRUMTime(conn *pgxpool.Conn, settings models.RequestSettings, w *routeWindow) (bool, error) {
+	const span = 1000000000
+	first, last := uint64(0), uint64(math.MaxInt64)
+	if w.startLt != nil {
+		first = *w.startLt
+	}
+	if w.endLt != nil {
+		last = min(last, *w.endLt)
+	}
+	if first > last {
+		return false, nil
+	}
+	ctx, cancel := requestContext(settings)
+	defer cancel()
+	var lo, hi *int64
+	const query = "SELECT min(lo), max(hi) FROM action_time_bounds WHERE bucket BETWEEN $1 AND $2"
+	if err := conn.QueryRow(ctx, query, int64(first/span), int64(last/span)).Scan(&lo, &hi); err != nil {
+		return false, err
+	}
+	if lo == nil || hi == nil {
+		return false, nil
+	}
+	start, end := uint64(*lo), uint64(*hi)
+	if w.startUtime != nil {
+		start = max(start, *w.startUtime)
+	}
+	if w.endUtime != nil {
+		end = min(end, *w.endUtime)
+	}
+	if start > end {
+		return false, nil
+	}
+	w.startUtime, w.endUtime = &start, &end
+	p.filterList = append(p.filterList, fmt.Sprintf("A.trace_end_utime BETWEEN %d::bigint AND %d::bigint", start, end))
+	return true, nil
+}
+
+// Keep the exact cursor order after the distance expression, including all ties.
+func (p *actionsQueryParts) applyRUMOrder(w routeWindow) {
+	start, end := w.startLt, w.endLt
+	if p.orderByNow {
+		start, end = w.startUtime, w.endUtime
+	}
+	axis := p.orderCols[0]
+	op, anchor := "<=|", int64(math.MaxInt64)
+	if w.sortDesc {
+		// Trace timestamps are uint32. A MaxInt64 origin loses seconds in float8 distances.
+		if p.orderByNow {
+			anchor = math.MaxUint32
+		}
+		if end != nil && *end <= math.MaxInt64 {
+			anchor = int64(*end)
+		}
+		if p.cursorEnd != nil && *p.cursorEnd < 0 {
+			p.filterList = append(p.filterList, "FALSE")
+			return
+		}
+		if p.cursorEnd != nil {
+			anchor = min(anchor, *p.cursorEnd)
+		}
+		p.filterList = append(p.filterList, fmt.Sprintf("%s <= %d::bigint", axis, anchor))
+	} else {
+		op, anchor = "|=>", 0
+		if start != nil && *start <= math.MaxInt64 {
+			anchor = int64(*start)
+		}
+		if p.cursorEnd != nil {
+			anchor = max(anchor, *p.cursorEnd)
+		}
+		p.filterList = append(p.filterList, fmt.Sprintf("%s >= %d::bigint", axis, anchor))
+		// RUM right-distance is infinite for equality. Include the whole boundary group.
+		anchor--
+	}
+	p.rumOrder = fmt.Sprintf("%s %s (%d)::bigint, ", axis, op, anchor)
+}
+
 func buildActionsOffsetQueryV2(p actionsQueryParts, offset, limit int) string {
 	order := strings.Join(p.orderCols, " "+p.sortOrder+", ") + " " + p.sortOrder
-	columns := actionColumns
+	columns := p.columns
 	if p.distinct {
 		columns = "DISTINCT ON (" + strings.Join(p.orderCols, ", ") + ") " + columns
 	}
 	return "SELECT " + columns + " FROM " + p.fromQuery +
-		" WHERE " + strings.Join(p.filterList, " AND ") + " ORDER BY " + order +
+		" WHERE " + strings.Join(p.filterList, " AND ") + " ORDER BY " + p.rumOrder + order +
 		fmt.Sprintf(" LIMIT %d OFFSET %d", max(1, limit), max(0, offset))
 }

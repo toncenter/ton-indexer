@@ -13,6 +13,8 @@ import psycopg
 import requests
 
 BUILD = Path(__file__).resolve().parents[2] / "build"
+ACTIONS_RUM = os.getenv("INDEX_ACTIONS_RUM") == "1"
+RUM_SQL = Path(__file__).resolve().parents[2] / "ton-index-worker/rum"
 API = os.getenv("INDEX_API", BUILD / "ton-index-go/ton-index-go")
 MIGRATE = os.getenv("INDEX_MIGRATE", BUILD / "ton-index-worker/ton-index-postgres/ton-index-postgres-migrate")
 TRACKER = os.getenv("INDEX_TRACKER", BUILD / "ton-index-worker/ton-index-postgres/test-archive-history")
@@ -44,6 +46,12 @@ def database(role):
         try:
             subprocess.run([MIGRATE, "--pg", dsn, "--role", role], check=True)
             with psycopg.connect(dsn, autocommit=True) as db:
+                if ACTIONS_RUM and role != "state":
+                    db.execute("CREATE EXTENSION rum")
+                    db.execute("DROP INDEX actions_accounts_gin_idx")
+                    db.execute(f"ALTER TABLE actions ADD COLUMN trace_root_account tonaddr NOT NULL DEFAULT '{ACCOUNT}'")
+                    for script in ("attach.sql", "keys.sql", "indexes.sql", "ranges.sql"):
+                        db.execute((RUM_SQL / script).read_text())
                 yield db, dsn
         finally:
             admin.execute(f"DROP DATABASE {name}")
@@ -59,6 +67,8 @@ def api(pg, state=None, hot=None, *, max_trace_txs=4000, extra_args=()):
         args += ["-pg-state", state]
     if hot:
         args += ["-pg-hot", hot]
+    if ACTIONS_RUM:
+        args.append("-actions-rum")
     args.extend(extra_args)
 
     def get(path, status=200, **params):
@@ -529,6 +539,37 @@ def check_rotated_initiator(get):
         assert not get("actions", account=ACCOUNT, initiated_by_account=False, **filters)["actions"], filters
 
 
+def check_actions_rum(db, dsn):
+    db.execute("DROP TABLE action_accounts")
+    # Move one action to another LT bucket and widen its time interval.
+    db.execute("""UPDATE actions SET trace_end_lt = trace_end_lt + 2000000000000,
+                  trace_end_utime = trace_end_utime + 500000 WHERE trace_mc_seqno_end >= 102""")
+    with api(dsn) as get:
+        action, = get("actions", account=ACCOUNT, initiated_by_account=True, trace_id=key(100))["actions"]
+        assert action["action_id"] == key(200)
+        action, = get("actions", account=POOL, initiated_by_account=False, include_accounts=True)["actions"]
+        assert action["action_id"] == key(200) and POOL in action["accounts"]
+        assert not get("actions", account=POOL, initiated_by_account=True)["actions"]
+        assert "accounts" not in get("actions", account=POOL)["actions"][0]
+        for sort in ("asc", "desc"):
+            for bounds in ({}, {"start_utime": 1}, {"start_lt": 1, "start_utime": 1},
+                           {"end_lt": 2**63 - 1, "end_utime": 2**32 - 1}):
+                params = dict(sort=sort, limit=2, include_accounts=True, **bounds)
+                first = get("actions", **params)
+                assert first == get("actions", account=ACCOUNT, **params)
+                second = get("actions", cursor=first["next_cursor"], **params)
+                assert second == get("actions", account=ACCOUNT, cursor=first["next_cursor"], **params)
+                assert second == get("actions", account=ACCOUNT, offset=2, **params)
+                assert len(get("actions", account=ACCOUNT, sort=sort, limit=4, **bounds)["actions"]) == 2
+        assert not get("actions", account=ACCOUNT, start_utime=1, start_lt=2**62)["actions"]
+        assert not get("actions", account=ACCOUNT, action_type="ton_transfer",
+                       exclude_action_type="ton_transfer")["actions"]
+        # The finalized height can hide all actions of an account.
+        db.execute("UPDATE _ton_indexer_progress SET finalized_mc_seqno = 99 WHERE id = 1")
+        assert not get("actions", account=ACCOUNT, sort="asc")["actions"]
+    print("actions without action_accounts OK")
+
+
 def exercise(role, db, dsn, state):
     hot = role == "hot"
     partitions = ("blocks", "shard_state", "transactions", "messages", "message_contents_hot",
@@ -710,6 +751,8 @@ def main():
             tail = get("actions", cursor=empty["next_cursor"], **ids, **params)
             assert [a["action_id"] for a in tail["actions"]] == [key(200)]
         print("hot + cold + state OK")
+        if ACTIONS_RUM:
+            check_actions_rum(standalone, single)
         for args in [
             ["-pg", state_dsn],
             ["-pg", recent],

@@ -1,0 +1,685 @@
+diff --git a/src/btree_rum.c b/src/btree_rum.c
+--- a/src/btree_rum.c
++++ b/src/btree_rum.c
+@@ -441,6 +441,16 @@
+ 
+ RUM_SUPPORT_DIST(int8, false, leftmostvalue_int8, btint8cmp, always_false, int8subtract)
+ 
++PG_FUNCTION_INFO_V1(rum_int8_attach_config);
++Datum
++rum_int8_attach_config(PG_FUNCTION_ARGS)
++{
++	RumConfig  *config = (RumConfig *) PG_GETARG_POINTER(0);
++
++	config->attachOnly = true;
++	return rum_int8_config(fcinfo);
++}
++
+ static Datum
+ leftmostvalue_float4(void)
+ {
+diff --git a/src/rum.h b/src/rum.h
+--- a/src/rum.h
++++ b/src/rum.h
+@@ -350,6 +350,7 @@
+ 		StrategyNumber	strategy;
+ 		ScanDirection	direction;
+ 	}		strategyInfo[MAX_STRATEGIES];
++	bool		attachOnly;
+ }	RumConfig;
+ 
+ /*
+diff --git a/src/rumget.c b/src/rumget.c
+--- a/src/rumget.c
++++ b/src/rumget.c
+@@ -20,6 +20,8 @@
+ #include "miscadmin.h"
+ #include "utils/builtins.h"
+ #include "utils/datum.h"
++#include "utils/fmgroids.h"
++#include "access/stratnum.h"
+ #if PG_VERSION_NUM >= 120000
+ #include "utils/float.h"
+ #endif
+@@ -130,7 +132,19 @@
+ 				));
+ 
+ 				if (cmp != 0)
++				{
++					StrategyNumber s = scanSubEntry->strategy;
++
++					/* A monotone posting stream cannot re-enter a failed far bound. */
++					if (key->nentries && key->scanEntry[0]->useMarkAddInfo &&
++						RumTupleDescAttr(rumstate->origTupdesc, scanSubEntry->attnumOrig - 1)->atttypid == INT8OID &&
++						((ScanDirectionIsForward(key->scanDirection) &&
++						  (s == BTLessStrategyNumber || s == BTLessEqualStrategyNumber)) ||
++						 (ScanDirectionIsBackward(key->scanDirection) &&
++						  (s == BTGreaterStrategyNumber || s == BTGreaterEqualStrategyNumber))))
++						key->isFinished = true;
+ 					res = false;
++				}
+ 			}
+ 		}
+ 	}
+@@ -329,6 +343,7 @@
+ 		Datum		idatum;
+ 		RumNullCategory icategory;
+ 
++		CHECK_FOR_INTERRUPTS();
+ 		/*
+ 		 * stack->off points to the interested entry, buffer is already locked
+ 		 */
+@@ -539,11 +554,60 @@
+ }
+ 
+ /*
++ * A failed exact lookup also proves the gap up to the next leaf tuple
++ * is empty. Test adjacent query terms under the same page predicate lock.
++ */
++static int
++skipMissingEntries(RumState *state, RumScanEntry *entries, int count,
++				   Page page, OffsetNumber off)
++{
++	RumScanEntry first = entries[0];
++	OffsetNumber upperAtt = InvalidOffsetNumber;
++	RumNullCategory category = RUM_CAT_NORM_KEY;
++	Datum		upper = (Datum) 0;
++	int			i;
++
++	if (count < 2 || !first->useMarkAddInfo || first->isPartialMatch ||
++		first->queryCategory != RUM_CAT_NORM_KEY)
++		return 0;
++
++	if (off <= PageGetMaxOffsetNumber(page))
++	{
++		IndexTuple tuple = (IndexTuple) PageGetItem(page, PageGetItemId(page, off));
++
++		upperAtt = rumtuple_get_attrnum(state, tuple);
++		upper = rumtuple_get_key(state, tuple, &category);
++	}
++	else if (!RumPageRightMost(page))
++		return 0;
++
++	for (i = 1; i < count; i++)
++	{
++		RumScanEntry next = entries[i];
++
++		if (next->attnum != first->attnum || next->isPartialMatch ||
++			next->queryCategory != RUM_CAT_NORM_KEY ||
++			rumCompareEntries(state, first->attnum, first->queryKey,
++							  first->queryCategory, next->queryKey, next->queryCategory) > 0 ||
++			(OffsetNumberIsValid(upperAtt) &&
++			 rumCompareAttEntries(state, next->attnum, next->queryKey,
++								 next->queryCategory, upperAtt, upper, category) >= 0))
++			break;
++
++		next->isFinished = true;
++		next->predictNumberResult = 0;
++	}
++	return i - 1;
++}
++
++/*
+  * Start* functions setup beginning state of searches: finds correct buffer and pins it.
+  */
+-static void
+-startScanEntry(RumState * rumstate, RumScanEntry entry, Snapshot snapshot)
+-{
++static int
++startScanEntry(RumState * rumstate, RumScanEntry *entries, int count, Snapshot snapshot)
++{
++	RumScanEntry entry = entries[0];
++	int			skipped = 0;
+ 	RumBtreeData btreeEntry;
+ 	RumBtreeStack *stackEntry;
+ 	Page		page;
+@@ -699,6 +763,13 @@
+ 				entry->isFinished = setListPositionScanEntry(rumstate, entry);
+ 				if (!entry->isFinished)
+ 					entry->curItem = entry->list[entry->offset];
++				else if (ScanDirectionIsBackward(entry->scanDirection))
++				{
++					/* The predecessor of a page boundary may be on the left sibling. */
++					entry->isFinished = false;
++					entry->curItem = entry->markAddInfo;
++					entry->offset = -1;
++				}
+ 			}
+ 		}
+ 		else if (RumGetNPosting(itup) > 0)
+@@ -729,12 +800,15 @@
+ 
+ 		SCAN_ENTRY_GET_KEY(entry, rumstate, itup);
+ 	}
++	else
++		skipped = skipMissingEntries(rumstate, entries, count, page, stackEntry->off);
+ 
+ endScanEntry:
+ 	if (needUnlock)
+ 		LockBuffer(stackEntry->buffer, RUM_UNLOCK);
+ 	if (entry->stack == NULL)
+ 		freeRumBtreeStack(stackEntry);
++	return skipped;
+ }
+ 
+ static void
+@@ -803,6 +877,9 @@
+ 
+ 	for (int i = 0; i < so->nkeys; i++)
+ 	{
++		if (so->keys[i]->orderBy)
++			continue;
++
+ 		if (rumstate->useAlternativeOrder &&
+ 			rumstate->attrnAddToColumn == so->keys[i]->attnumOrig)
+ 			withAltKeys = true;
+@@ -825,7 +902,8 @@
+ 	MemoryContextSwitchTo(so->keyCtx);
+ 	for (i = 0; i < so->totalentries; i++)
+ 	{
+-		startScanEntry(rumstate, so->entries[i], scan->xs_snapshot);
++		i += startScanEntry(rumstate, &so->entries[i], so->totalentries - i,
++							scan->xs_snapshot);
+ 	}
+ 	MemoryContextSwitchTo(oldCtx);
+ 
+@@ -1735,6 +1813,7 @@
+ 		 * scan direction. On first call myAdvancePast is invalid,
+ 		 * so anyway we are needed to call entryGetItem()
+ 		 */
++		CHECK_FOR_INTERRUPTS();
+ 		allFinished = true;
+ 
+ 		for (i = 0; i < so->totalentries; i++)
+@@ -2650,6 +2729,42 @@
+ 	rum_tuplesort_putrum(so->sortstate, item);
+ }
+ 
++/*
++ * A bound on the attached bigint can exclude the entire other half of
++ * an ordered scan.  Keep the normal two passes for unbounded searches.
++ */
++static bool
++needReverseScan(IndexScanDesc scan)
++{
++	RumScanOpaque so = (RumScanOpaque) scan->opaque;
++	AttrNumber	attno = so->rumstate.attrnAttachColumn;
++	int64		pivot;
++	int			i;
++
++	if (scan->numberOfOrderBys != 1 || scan->orderByData->sk_attno != attno ||
++		RumTupleDescAttr(so->rumstate.origTupdesc, attno - 1)->atttypid != INT8OID)
++		return true;
++
++	pivot = DatumGetInt64(scan->orderByData->sk_argument);
++	for (i = 0; i < scan->numberOfKeys; i++)
++	{
++		ScanKey		key = &scan->keyData[i];
++		int64		bound;
++
++		if (key->sk_attno != attno || key->sk_flags != 0)
++			continue;
++		bound = DatumGetInt64(key->sk_argument);
++		if (ScanDirectionIsBackward(so->naturalOrder) && bound <= pivot &&
++			(key->sk_func.fn_oid == F_INT8LE || key->sk_func.fn_oid == F_INT8LT))
++			return false;
++		if (ScanDirectionIsForward(so->naturalOrder) && bound >= pivot &&
++			(key->sk_func.fn_oid == F_INT8GT ||
++			 (key->sk_func.fn_oid == F_INT8GE && bound > pivot)))
++			return false;
++	}
++	return true;
++}
++
+ static void
+ reverseScan(IndexScanDesc scan)
+ {
+@@ -2715,6 +2830,7 @@
+ 
+ 			while (scanGetItem(scan, &so->item, &so->item, &recheck))
+ 			{
++				CHECK_FOR_INTERRUPTS();
+ 				insertScanItem(so, recheck);
+ 			}
+ 			rum_tuplesort_performsort(so->sortstate);
+@@ -2731,7 +2847,7 @@
+ 
+ 			return true;
+ 		}
+-		else if (so->secondPass == false)
++		else if (!so->secondPass && needReverseScan(scan))
+ 		{
+ 			reverseScan(scan);
+ 			so->secondPass = true;
+diff --git a/src/ruminsert.c b/src/ruminsert.c
+--- a/src/ruminsert.c
++++ b/src/ruminsert.c
+@@ -482,6 +482,18 @@
+ 	pfree(itup);
+ }
+ 
++static inline bool
++isAttachOnly(const RumConfig *config, bool isNull)
++{
++	if (!config->attachOnly)
++		return false;
++	if (isNull)
++		ereport(ERROR,
++				(errcode(ERRCODE_NOT_NULL_VIOLATION),
++				 errmsg("rum_int8_attach_ops requires a non-null value")));
++	return true;
++}
++
+ /*
+  * Extract index entries for a single indexable item, and add them to the
+  * BuildAccumulator's state.
+@@ -504,6 +516,9 @@
+ 	int			i;
+ 	Form_pg_attribute attr = buildstate->rumstate.addAttrs[attnum - 1];
+ 
++	if (isAttachOnly(&buildstate->rumstate.rumConfig[attnum - 1], isNull))
++		return;
++
+ 	oldCtx = MemoryContextSwitchTo(buildstate->funcCtx);
+ 	entries = rumExtractEntries(buildstate->accum.rumstate, attnum,
+ 								value, isNull,
+@@ -775,6 +790,9 @@
+ 	Datum	   *addInfo;
+ 	bool	   *addInfoIsNull;
+ 
++	if (isAttachOnly(&rumstate->rumConfig[attnum - 1], isNull))
++		return;
++
+ 	entries = rumExtractEntries(rumstate, attnum, value, isNull,
+ 						   &nentries, &categories, &addInfo, &addInfoIsNull);
+ 
+@@ -813,6 +831,14 @@
+ 					   &insert_item, 1, NULL);
+ 	}
+ }
++
++#if PG_VERSION_NUM >= 100000
++typedef struct
++{
++	RumState	state;
++	MemoryContext scratch;
++} RumInsertCache;
++#endif
+ 
+ bool
+ ruminsert(Relation index, Datum *values, bool *isnull,
+@@ -826,33 +852,61 @@
+ #endif
+ 		  )
+ {
+-	RumState	rumstate;
++	RumState   *state;
+ 	MemoryContext oldCtx;
+ 	MemoryContext insertCtx;
+ 	int			i;
+ 	Datum		outerAddInfo = (Datum) 0;
+ 	bool		outerAddInfoIsNull = true;
+ 
+-	insertCtx = RumContextCreate(CurrentMemoryContext,
+-								 "Rum insert temporary context");
+-
+-	oldCtx = MemoryContextSwitchTo(insertCtx);
+-
+-	initRumState(&rumstate, index);
+-
+-	if (AttributeNumberIsValid(rumstate.attrnAttachColumn))
+-	{
+-		outerAddInfo = values[rumstate.attrnAttachColumn - 1];
+-		outerAddInfoIsNull = isnull[rumstate.attrnAttachColumn - 1];
+-	}
+-
+-	for (i = 0; i < rumstate.origTupdesc->natts; i++)
+-		rumHeapTupleInsert(&rumstate, (OffsetNumber) (i + 1),
++#if PG_VERSION_NUM >= 100000
++	RumInsertCache *cache = indexInfo ? indexInfo->ii_AmCache : NULL;
++
++	if (indexInfo && !cache)
++	{
++		oldCtx = MemoryContextSwitchTo(indexInfo->ii_Context);
++		cache = palloc(sizeof(*cache));
++		initRumState(&cache->state, index);
++		cache->scratch = RumContextCreate(indexInfo->ii_Context,
++										 "Rum insert temporary context");
++		indexInfo->ii_AmCache = cache;
++		MemoryContextSwitchTo(oldCtx);
++	}
++
++	if (cache)
++	{
++		state = &cache->state;
++		insertCtx = cache->scratch;
++		oldCtx = MemoryContextSwitchTo(insertCtx);
++	}
++	else
++#endif
++	{
++		insertCtx = RumContextCreate(CurrentMemoryContext,
++									 "Rum insert temporary context");
++		oldCtx = MemoryContextSwitchTo(insertCtx);
++		state = palloc(sizeof(*state));
++		initRumState(state, index);
++	}
++
++	if (AttributeNumberIsValid(state->attrnAttachColumn))
++	{
++		outerAddInfo = values[state->attrnAttachColumn - 1];
++		outerAddInfoIsNull = isnull[state->attrnAttachColumn - 1];
++	}
++
++	for (i = 0; i < state->origTupdesc->natts; i++)
++		rumHeapTupleInsert(state, (OffsetNumber) (i + 1),
+ 						   values[i], isnull[i], ht_ctid,
+ 						   outerAddInfo, outerAddInfoIsNull);
+ 
+ 	MemoryContextSwitchTo(oldCtx);
+-	MemoryContextDelete(insertCtx);
++#if PG_VERSION_NUM >= 100000
++	if (cache)
++		MemoryContextReset(insertCtx);
++	else
++#endif
++		MemoryContextDelete(insertCtx);
+ 
+ 	return false;
+ }
+diff --git a/src/rumscan.c b/src/rumscan.c
+--- a/src/rumscan.c
++++ b/src/rumscan.c
+@@ -174,13 +174,33 @@
+ 
+ 	if (key->orderBy)
+ 	{
+-		if (key->attnum != rumstate->attrnAttachColumn)
++		bool		useAttached = (key->attnum == rumstate->attrnAttachColumn);
++
++		/* With a scalar restriction alone the value is in the key, not a posting. */
++		if (useAttached && rumstate->useAlternativeOrder &&
++			RumTupleDescAttr(rumstate->origTupdesc, attnum - 1)->atttypid == INT8OID)
++		{
++			bool	hasScalar = false;
++			bool	hasPostings = false;
++
++			for (i = 0; i < so->nkeys; i++)
++			{
++				if (so->keys[i]->orderBy)
++					continue;
++				hasScalar |= so->keys[i]->attnum == attnum;
++				hasPostings |= so->keys[i]->attnum == rumstate->attrnAddToColumn;
++			}
++			if (hasScalar && !hasPostings)
++				useAttached = false;
++		}
++
++		if (!useAttached)
+ 			key->useCurKey = rumstate->canOrdering[attnum - 1] &&
+ 				/* ordering function by index key value has 3 arguments */
+ 				rumstate->orderingFn[attnum - 1].fn_nargs == 3;
+ 
+ 		/* Add key to order by additional information... */
+-		if (key->attnum == rumstate->attrnAttachColumn ||
++		if (useAttached ||
+ 			/* ...add key to order by index key value */
+ 			key->useCurKey)
+ 		{
+@@ -192,7 +212,7 @@
+ 			if (attr->attbyval == false)
+ 				elog(ERROR, "doesn't support order by over pass-by-reference column");
+ 
+-			if (key->attnum == rumstate->attrnAttachColumn)
++			if (useAttached)
+ 			{
+ 				if (rumstate->canOuterOrdering[attnum - 1] == false)
+ 					elog(ERROR, "doesn't support ordering as additional info");
+@@ -516,6 +536,11 @@
+ 				scanEntry->useMarkAddInfo = true;
+ 				scanEntry->markAddInfo.addInfoIsNull = false;
+ 				scanEntry->markAddInfo.addInfo = orderKey->queryValues[0];
++				/* Equal bigint values belong to the left (finite <=|) side. */
++				if (ScanDirectionIsBackward(scanDirection) ||
++					(orderKey->strategy == RUM_RIGHT_DISTANCE &&
++					 RumTupleDescAttr(so->rumstate.origTupdesc, orderKey->attnumOrig - 1)->atttypid == INT8OID))
++					RumItemPointerSetMax(&scanEntry->markAddInfo.iptr);
+ 				scanEntry->scanDirection = scanDirection;
+ 			}
+ 
+@@ -567,6 +592,9 @@
+ 	RumScanOpaque so = (RumScanOpaque) scan->opaque;
+ 	int			i;
+ 	bool		checkEmptyEntry = false;
++	bool		scanAll = false;
++	bool		needsDriver = so->rumstate.origTupdesc->natts == 2 &&
++							  so->rumstate.rumConfig[1].attachOnly;
+ 	bool		hasPartialMatch = false;
+ 	MemoryContext oldCtx;
+ 	enum {
+@@ -590,7 +618,7 @@
+ 
+ 	/* if no scan keys provided, allocate extra EVERYTHING RumScanKey */
+ 	so->keys = (RumScanKey *)
+-		palloc((Max(scan->numberOfKeys, 1) + scan->numberOfOrderBys) *
++		palloc((scan->numberOfKeys + 1 + scan->numberOfOrderBys) *
+ 			   sizeof(*so->keys));
+ 	so->nkeys = 0;
+ 
+@@ -598,6 +626,8 @@
+ 
+ 	for (i = 0; i < scan->numberOfKeys; i++)
+ 	{
++		if (scan->keyData[i].sk_attno == 1)
++			needsDriver = false;
+ 		initScanKey(so, &scan->keyData[i], &hasPartialMatch);
+ 		if (so->isVoidRes)
+ 			break;
+@@ -607,7 +637,7 @@
+ 	 * If there are no regular scan keys, generate an EVERYTHING scankey to
+ 	 * drive a full-index scan.
+ 	 */
+-	if (so->nkeys == 0 && !so->isVoidRes)
++	if ((so->nkeys == 0 || needsDriver) && !so->isVoidRes)
+ 	{
+ 		rumFillScanKey(so, FirstOffsetNumber,
+ 					   InvalidStrategy,
+@@ -617,6 +647,11 @@
+ 		checkEmptyEntry = true;
+ 	}
+ 
++	/* A predicate such as array @> '{}' scans multiple posting trees. */
++	for (i = 0; i < so->nkeys; i++)
++		if (so->keys[i]->searchMode == GIN_SEARCH_MODE_ALL)
++			scanAll = true;
++
+ 	for (i = 0; i < scan->numberOfOrderBys; i++)
+ 		initScanKey(so, &scan->orderByData[i], NULL);
+ 
+@@ -627,7 +662,8 @@
+ 	{
+ 		RumScanKey  key = so->keys[i];
+ 
+-		if (so->rumstate.useAlternativeOrder &&
++		/* A full scan spans many posting trees, with no global order. */
++		if (!checkEmptyEntry && !scanAll && so->rumstate.useAlternativeOrder &&
+ 			key->orderBy && key->useAddToColumn &&
+ 			key->attnum == so->rumstate.attrnAddToColumn)
+ 			fillMarkAddInfo(so, key);
+@@ -717,7 +753,8 @@
+ 	 * If there are order-by keys, mark empty entry for scan with add info.
+ 	 * If so->nkeys > 1 then there are order-by keys.
+ 	 */
+-	if (checkEmptyEntry && so->nkeys > 1)
++	/* The full-scan shortcut only ranks items, it cannot apply scalar filters. */
++	if (checkEmptyEntry && so->nkeys > 1 && !(needsDriver && scan->numberOfKeys))
+ 	{
+ 		Assert(so->totalentries > 0);
+ 		so->entries[0]->scanWithAddInfo = true;
+diff --git a/src/rumutil.c b/src/rumutil.c
+--- a/src/rumutil.c
++++ b/src/rumutil.c
+@@ -24,6 +24,9 @@
+ #include "utils/builtins.h"
+ #include "utils/guc.h"
+ #include "utils/index_selfuncs.h"
++#include "utils/selfuncs.h"
++#include "optimizer/optimizer.h"
++#include "access/genam.h"
+ #include "utils/lsyscache.h"
+ #include "utils/syscache.h"
+ #include "utils/typcache.h"
+@@ -105,6 +108,114 @@
+ }
+ 
+ /*
++ * GIN pays for building a bitmap up front. Directional RUM scans can
++ * instead seek into a posting tree and return the first item immediately.
++ */
++static bool
++canStreamPostings(IndexPath *path)
++{
++	IndexOptInfo *info = path->indexinfo;
++	Relation	index;
++	RumOptions *opts;
++	OpExpr	   *op;
++	Oid			lefttype, righttype;
++	int			col, strategy;
++	bool		stream = false;
++
++	if (list_length(path->indexorderbys) != 1 || info->nkeycolumns != 2)
++		return false;
++
++	col = linitial_int(path->indexorderbycols);
++	op = linitial_node(OpExpr, path->indexorderbys);
++	get_op_opfamily_properties(op->opno, info->opfamily[col], true,
++							   &strategy, &lefttype, &righttype);
++	if (lefttype != INT8OID || righttype != INT8OID ||
++		(strategy != RUM_LEFT_DISTANCE && strategy != RUM_RIGHT_DISTANCE))
++		return false;
++
++	index = index_open(info->indexoid, NoLock);
++	opts = (RumOptions *) index->rd_options;
++	if (opts && opts->useAlternativeOrder && opts->attachColumn &&
++		get_attnum(info->indexoid, (char *) opts + opts->attachColumn) == col + 1)
++	{
++		ListCell   *lc;
++
++		foreach(lc, path->indexclauses)
++		{
++			IndexClause *clause = lfirst_node(IndexClause, lc);
++
++			if (clause->indexcol != col)
++				stream = true;
++		}
++	}
++	index_close(index, NoLock);
++	return stream;
++}
++
++/* Without the first column we must visit every posting, even for equality. */
++static bool
++needsAllPostings(IndexPath *path)
++{
++	IndexOptInfo *info = path->indexinfo;
++	ListCell   *lc;
++	Relation	index;
++	bool		all = false;
++
++	if (info->nkeycolumns != 2 || info->opcintype[1] != INT8OID)
++		return false;
++	foreach(lc, path->indexclauses)
++	{
++		if (lfirst_node(IndexClause, lc)->indexcol == 0)
++			return false;
++	}
++
++	index = index_open(info->indexoid, NoLock);
++	if (OidIsValid(index_getprocid(index, 2, RUM_CONFIG_PROC)))
++	{
++		RumConfig config = {0};
++
++		FunctionCall1(index_getprocinfo(index, 2, RUM_CONFIG_PROC),
++					  PointerGetDatum(&config));
++		all = config.attachOnly;
++	}
++	index_close(index, NoLock);
++	return all;
++}
++
++static void
++rumcostestimate(PlannerInfo *root, IndexPath *path, double loop_count,
++				Cost *startup, Cost *total, Selectivity *selectivity,
++				double *correlation, double *pages)
++{
++	if (canStreamPostings(path))
++	{
++		GenericCosts costs = {0};
++
++		genericcostestimate(root, path, loop_count, &costs);
++		/* Account for the initial descent into the entry and posting trees. */
++		*startup = costs.indexStartupCost + 2 * costs.spc_random_page_cost;
++		*total = costs.indexTotalCost + 2 * costs.spc_random_page_cost;
++		*selectivity = costs.indexSelectivity;
++		*correlation = costs.indexCorrelation;
++		*pages = costs.numIndexPages;
++	}
++	else
++	{
++		gincostestimate(root, path, loop_count, startup, total, selectivity,
++						correlation, pages);
++		if (needsAllPostings(path))
++		{
++			*pages = path->indexinfo->pages;
++			*total += *pages * seq_page_cost + path->indexinfo->tuples * cpu_operator_cost;
++			*startup = *total;
++		}
++		/* Without a posting stream rumgettuple sorts before returning a row. */
++		if (path->indexorderbys != NIL && path->indexinfo->nkeycolumns == 2)
++			*startup = *total;
++	}
++}
++
++/*
+  * RUM handler function: return IndexAmRoutine with access method parameters
+  * and callbacks.
+  */
+@@ -137,7 +248,7 @@
+ 	amroutine->ambulkdelete = rumbulkdelete;
+ 	amroutine->amvacuumcleanup = rumvacuumcleanup;
+ 	amroutine->amcanreturn = NULL;
+-	amroutine->amcostestimate = gincostestimate;
++	amroutine->amcostestimate = rumcostestimate;
+ 	amroutine->amoptions = rumoptions;
+ 	amroutine->amproperty = rumproperty;
+ 	amroutine->amvalidate = rumvalidate;
+@@ -200,13 +311,8 @@
+ 		if (options->addToColumn > 0)
+ 		{
+ 			char	   *colname = (char *) options + options->addToColumn;
+-			AttrNumber	attrnAddToHeapColumn;
+-
+-			attrnAddToHeapColumn = get_attnum(index->rd_index->indrelid, colname);
+-
+-			if (!AttributeNumberIsValid(attrnAddToHeapColumn))
+-				elog(ERROR, "attribute \"%s\" is not found in table", colname);
+-
++
++			/* The indexed key may be an expression, without a heap column. */
+ 			state->attrnAddToColumn = get_attnum(index->rd_id, colname);
+ 
+ 			if (!AttributeNumberIsValid(state->attrnAddToColumn))
+@@ -245,6 +351,13 @@
+ 
+ 			FunctionCall1(&state->configFn[i], PointerGetDatum(rumConfig));
+ 		}
++
++		if (rumConfig->attachOnly &&
++			(!state->useAlternativeOrder || origTupdesc->natts != 2 || i != 1 ||
++			 state->attrnAttachColumn != 2 || state->attrnAddToColumn != 1))
++			ereport(ERROR,
++					(errcode(ERRCODE_INVALID_OBJECT_DEFINITION),
++					 errmsg("rum_int8_attach_ops requires an ordered second column attached to the first")));
+ 
+ 		if (state->attrnAddToColumn == i + 1)
+ 		{

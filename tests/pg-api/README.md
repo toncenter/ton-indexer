@@ -94,6 +94,9 @@ python3 tests/pg-api/state.py
 
 Use `INDEX_API`, `INDEX_MIGRATE` and `INDEX_TRACKER` to override the paths
 to the API, migrator and `test-archive-history` binaries.
+For the optional [RUM prototype](../../ton-index-worker/rum/README.md),
+run `INDEX_ACTIONS_RUM=1 python3 tests/pg-api/history.py` with both patched
+extensions installed. This also tests standalone without `action_accounts`.
 
 The test holds the transaction for block 102 open while 103 and 104 commit.
 It runs the production progress tracker, checks HTTP responses before and

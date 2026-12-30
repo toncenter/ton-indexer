@@ -18,6 +18,7 @@ type DbClient struct {
 	StatePool    *pgxpool.Pool
 	stateReplica *stateReplica
 	singleHot    bool
+	actionsRUM   bool
 	Split        *SplitProvider
 
 	RouterUtimeMargin uint64
@@ -74,6 +75,7 @@ type DatabaseConfig struct {
 	PG, Hot, State, StateReplica string
 	MaxConns, MinConns           int
 	SplitTTL                     time.Duration
+	ActionsRUM                   bool
 }
 
 func (cfg DatabaseConfig) open(dsn string, roles ...string) (*pgxpool.Pool, string, error) {
@@ -110,7 +112,7 @@ func NewAPIClient(cfg DatabaseConfig) (*DbClient, error) {
 	if err != nil {
 		return nil, fmt.Errorf("-pg: %w", err)
 	}
-	db := &DbClient{Pool: pool, StatePool: pool, singleHot: role == "hot"}
+	db := &DbClient{Pool: pool, StatePool: pool, singleHot: role == "hot", actionsRUM: cfg.ActionsRUM}
 	if cfg.State != "" {
 		db.StatePool, role, err = cfg.open(cfg.State, "state")
 		if err != nil {

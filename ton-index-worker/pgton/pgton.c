@@ -12,6 +12,8 @@
 #include "libpq/pqformat.h"
 #include "port/pg_bswap.h"
 #include "utils/builtins.h"
+#include "utils/array.h"
+#include "catalog/pg_type_d.h"
 #include "utils/fmgrprotos.h"
 #include "utils/memutils.h"
 #include "utils/sortsupport.h"
@@ -280,6 +282,7 @@ typedef struct {
 PG_FUNCTION_INFO_V1(tonaddr_in);
 PG_FUNCTION_INFO_V1(tonaddr_out);
 PG_FUNCTION_INFO_V1(tonaddr_send);
+PG_FUNCTION_INFO_V1(ton_action_type_keys);
 PG_FUNCTION_INFO_V1(tonaddr_recv);
 PG_FUNCTION_INFO_V1(tonaddr_smaller);
 PG_FUNCTION_INFO_V1(tonaddr_larger);
@@ -502,12 +505,12 @@ Datum tonaddr_recv(PG_FUNCTION_ARGS) {
     PG_RETURN_POINTER(pack_address(&addr));
 }
 
-Datum tonaddr_send(PG_FUNCTION_ARGS) {
-    void *packed = PG_GETARG_VARLENA_PP(0);
+static bytea *
+address_wire(const void *packed, int extra) {
     Address addr = unpack_address(packed);
     int header = addr.tag == ADDR_VAR ? 8 : 4;
     int size = NBYTES(addr.bits);
-    bytea *result = alloc_bytes(header + size);
+    bytea *result = alloc_bytes(header + size + extra);
     uint8 *dst = (uint8 *) VARDATA(result);
 
     switch (addr.tag) {
@@ -525,8 +528,48 @@ Datum tonaddr_send(PG_FUNCTION_ARGS) {
             write_u32(dst, (uint32) addr.wc);
     }
     memcpy(dst + header, addr.data, size);
+    return result;
+}
+
+Datum tonaddr_send(PG_FUNCTION_ARGS) {
+    void *packed = PG_GETARG_VARLENA_PP(0);
+    bytea *result = address_wire(packed, 0);
     PG_FREE_IF_COPY(packed, 0);
     PG_RETURN_BYTEA_P(result);
+}
+
+// Same layout as tonaddr_send(account) || boolsend(account = root) || textsend(kind).
+Datum ton_action_type_keys(PG_FUNCTION_ARGS) {
+    ArrayType *accounts = PG_GETARG_ARRAYTYPE_P(0);
+    const void *root = PG_GETARG_VARLENA_PP(1);
+    const text *kind = PG_GETARG_TEXT_PP(2);
+    int len = VARSIZE_ANY_EXHDR(kind);
+    int n = ArrayGetNItems(ARR_NDIM(accounts), ARR_DIMS(accounts));
+    int lb = 1;
+    Datum *keys = palloc_array(Datum, n);
+    bool *nulls = ARR_HASNULL(accounts) ? palloc_array(bool, n) : NULL;
+    ArrayIterator iter = array_create_iterator(accounts, 0, NULL);
+    Datum value;
+    bool isnull;
+    int i = 0;
+
+    while (array_iterate(iter, &value, &isnull)) {
+        if (nulls) nulls[i] = isnull;
+        if (isnull) {
+            keys[i++] = (Datum) 0;
+            continue;
+        }
+        const void *addr = DatumGetPointer(value);
+        bytea *key = address_wire(addr, len + 1);
+        char *role = (char *) key + VARSIZE(key) - len - 1;
+        *role = VARSIZE_ANY_EXHDR(addr) == VARSIZE_ANY_EXHDR(root) &&
+                memcmp(VARDATA_ANY(addr), VARDATA_ANY(root), VARSIZE_ANY_EXHDR(root)) == 0;
+        memcpy(role + 1, VARDATA_ANY(kind), len);
+        keys[i++] = PointerGetDatum(key);
+    }
+    array_free_iterator(iter);
+    PG_RETURN_ARRAYTYPE_P(construct_md_array(keys, nulls, 1, &n, &lb, BYTEAOID,
+                                             -1, false, TYPALIGN_INT));
 }
 
 Datum tonaddr_smaller(PG_FUNCTION_ARGS) {

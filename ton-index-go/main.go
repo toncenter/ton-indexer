@@ -49,6 +49,7 @@ type Settings struct {
 	Request           models.RequestSettings
 	ImgProxyBaseUrl   string
 	RouterUtimeMargin int64
+	ActionsRUM        bool
 }
 
 func onlyOneOf(flags ...bool) bool {
@@ -2841,6 +2842,7 @@ func main() {
 	flag.StringVar(&settings.PgStateDsn, "pg-state", "", "State DSN for hot or cold history (omit for standalone)")
 	flag.StringVar(&settings.PgStateReplicaDsn, "pg-state-replica", "", "Optional state or standalone replica DSN, checked against the primary watermark")
 	flag.StringVar(&settings.PgMasterDsn, "pg-master", "", "PostgreSQL connection string with write access")
+	flag.BoolVar(&settings.ActionsRUM, "actions-rum", false, "Experimentally read action participants from actions.accounts instead of action_accounts")
 	flag.StringVar(&settings.Request.V2Endpoint, "v2", "", "TON HTTP API endpoint for proxied methods")
 	flag.StringVar(&settings.Request.V2ApiKey, "v2-apikey", "", "API key for TON HTTP API endpoint")
 	flag.StringVar(&settings.ImgProxyBaseUrl, "imgproxy-baseurl", "", "Imgproxy base URL")
@@ -2872,6 +2874,7 @@ func main() {
 	pool, err = crud.NewAPIClient(crud.DatabaseConfig{
 		PG: settings.PgDsn, Hot: settings.PgHotDsn, State: settings.PgStateDsn,
 		StateReplica: settings.PgStateReplicaDsn,
+		ActionsRUM:   settings.ActionsRUM,
 		MaxConns:     settings.MaxConns, MinConns: settings.MinConns,
 		SplitTTL: time.Millisecond * time.Duration(hotcold_split_ttl_ms),
 	})

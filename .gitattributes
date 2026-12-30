@@ -2,3 +2,6 @@
 # byte-reproduction gates (ton_abi_gen_check compares committed generated files
 # against freshly emitted text, which is always LF) on CRLF-prone clones.
 * text=auto eol=lf
+
+# A unified diff prefixes unchanged tabbed and empty lines with a space.
+ton-index-worker/rum/rum.patch whitespace=-space-before-tab,-blank-at-eol
