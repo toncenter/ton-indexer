@@ -466,6 +466,64 @@ TEST(convert, to_std_address_with_anycast) {
     ASSERT_EQ(block::StdAddress(0, addr), std_address_serialized.move_as_ok());
 }
 
+TEST(TonDbScanner, ActionDetector_transfer_forward_payload) {
+  ActionDetector detector(0, nullptr, td::Promise<ParsedBlockPtr>());
+  auto tx = schema::Transaction();
+  tx.account = block::StdAddress(0, td::Bits256::zero());
+  tx.in_msg.emplace();
+  tx.in_msg->source = convert::to_raw_address(tx.account);
+  schema::JettonWalletDataV2 wallet{};
+  wallet.jetton = tx.account;
+  schema::NFTItemDataV2 nft{};
+  nft.index = td::make_refint(0);
+
+  using Cell = td::Ref<vm::Cell>;
+  Cell custom = vm::CellBuilder().store_long(7, 3).finalize();
+  Cell child = vm::CellBuilder().store_long(17, 5).finalize();
+  Cell empty = vm::CellBuilder().finalize();
+  Cell text = vm::CellBuilder().store_long(0, 32).store_long(65, 8).finalize();
+  Cell mixed = vm::CellBuilder().store_long(5, 3).store_ref(child).store_ref(empty).finalize();
+  Cell refs_only = vm::CellBuilder().store_ref(child).finalize();
+
+  for (bool jetton : {true, false}) {
+    auto check = [&](Cell payload, bool by_ref) {
+      vm::CellBuilder body;
+      body.store_long(jetton ? 0x0f8a7ea5 : 0x5fcc3d14, 32).store_long(1, 64);
+      if (jetton) {
+        body.store_long(1, 4).store_long(1, 8);  // amount
+      }
+      body.store_long(0, 2).store_long(0, 2);  // destination and response, addr_none
+      body.store_long(1, 1).store_ref(custom).store_long(0, 4);  // zero forward amount
+      body.store_long(by_ref, 1);
+      if (by_ref) {
+        body.store_ref(payload);
+      } else {
+        body.append_cellslice(vm::load_cell_slice(payload));
+      }
+      auto slice = vm::load_cell_slice_ref(body.finalize());
+      auto verify = [&](const auto& transfer) {
+        ASSERT_TRUE(transfer.custom_payload.not_null());
+        ASSERT_TRUE(custom->get_hash() == transfer.custom_payload->get_hash());
+        if (!by_ref && payload == empty) {
+          ASSERT_TRUE(transfer.forward_payload.is_null());
+        } else {
+          ASSERT_TRUE(transfer.forward_payload.not_null());
+          ASSERT_TRUE(payload->get_hash() == transfer.forward_payload->get_hash());
+        }
+      };
+      if (jetton) {
+        verify(detector.parse_jetton_transfer(wallet, tx, slice).move_as_ok());
+      } else {
+        verify(detector.parse_nft_transfer(nft, tx, slice).move_as_ok());
+      }
+    };
+    for (const auto& payload : {empty, text, mixed, refs_only}) {
+      check(payload, false);
+      check(payload, true);
+    }
+  }
+}
+
 TEST(TonDbScanner, ActionDetector_parse_jetton_burn) {
   // message payload for tx xiOZW3mVbHkCtgLxQqXVAg4DIgxrTE3j9lHw6H3P/Yg=, correct layout
   auto message_payload = vm::load_cell_slice_ref(vm::std_boc_deserialize(td::base64_decode(

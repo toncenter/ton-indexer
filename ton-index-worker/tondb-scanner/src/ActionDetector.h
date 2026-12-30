@@ -10,6 +10,7 @@
 #include "crypto/block/block-auto.h"
 #include "td/actor/actor.h"
 #include "td/utils/logging.h"
+#include "vm/cells/CellBuilder.h"
 #include "vm/cells/CellSlice.h"
 
 #include <algorithm>
@@ -135,6 +136,24 @@ public:
     }
   }
 
+  // Both transfer types end in (Either Cell ^Cell). Preserve NULL for an
+  // empty inline tail. A tail with references alone still carries data.
+  static bool fetch_forward_payload(vm::CellSlice& tail, td::Ref<vm::Cell>& payload) {
+    bool by_ref;
+    if (!tail.fetch_bool_to(by_ref)) {
+      return false;
+    }
+    if (by_ref) {
+      return tail.fetch_ref_to(payload);
+    }
+    if (tail.empty_ext()) {
+      payload.clear();
+      return true;
+    }
+    vm::CellBuilder builder;
+    return builder.append_cellslice_bool(tail) && builder.finalize_to(payload);
+  }
+
   td::Result<schema::JettonTransfer> parse_jetton_transfer(const schema::JettonWalletDataV2& jetton_wallet, const schema::Transaction& transaction, td::Ref<vm::CellSlice> in_msg_body_cs) {
     tokens::gen::InternalMsgBody::Record_transfer_jetton transfer_record;
     if (!tlb::csr_unpack_inexact(in_msg_body_cs, transfer_record)) {
@@ -178,7 +197,7 @@ public:
       return td::Status::Error("Failed to fetch custom payload");
     }
     transfer.forward_ton_amount = block::tlb::t_VarUInteger_16.as_integer(transfer_record.forward_ton_amount);
-    if (!transfer_record.forward_payload.write().fetch_maybe_ref(transfer.forward_payload)) {
+    if (!fetch_forward_payload(transfer_record.forward_payload.write(), transfer.forward_payload)) {
       return td::Status::Error("Failed to fetch forward payload");
     }
 
@@ -266,7 +285,7 @@ public:
       return td::Status::Error("Failed to fetch custom payload");
     }
     transfer.forward_amount = block::tlb::t_VarUInteger_16.as_integer(transfer_record.forward_amount);
-    if (!transfer_record.forward_payload.write().fetch_maybe_ref(transfer.forward_payload)) {
+    if (!fetch_forward_payload(transfer_record.forward_payload.write(), transfer.forward_payload)) {
       return td::Status::Error("Failed to fetch forward payload");
     }
 
