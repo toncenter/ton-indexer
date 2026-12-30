@@ -418,6 +418,14 @@ def test_build_program_encoding():
     assert matcher["build_program"] == [
         {"s": "parse", "target": "a", "types": ["TestMsg"]},
         {
+            "s": "reject",
+            "when": {
+                "k": "bin", "op": "and",
+                "l": {"k": "bin", "op": "!=", "l": {"k": "name", "id": "a"}, "r": {"k": "null"}},
+                "r": {"k": "bin", "op": "==", "l": attr({"k": "name", "id": "a"}, "body"), "r": {"k": "null"}},
+            },
+        },
+        {
             "s": "let", "name": "w",
             "expr": {"k": "lookup", "name": "jetton_wallet", "args": [a_msg_destination]},
         },
@@ -475,7 +483,7 @@ def test_declared_named_where_preserves_ir():
 @pytest.mark.parametrize("old, new", [
     ("let w = lookup jetton_wallet(a.msg.destination)\nreject when w == null",
      "require w = lookup jetton_wallet(a.msg.destination)"),
-    ("parse a as TestMsg", "parse? a as TestMsg"),
+    ("parse a as? TestMsg", "parse? a as TestMsg"),
     ("reject when a.value == 1 or a.value == 2 or a.value == 3",
      "reject when a.value in [1, 2, 3]"),
     ("reject when a.value != 1 and a.value != 2 and a.value != 3",
@@ -696,6 +704,39 @@ def test_relation_item_order_does_not_change_artifact():
     )
 
 
+def _strict_parse_reject_ir(name: str, is_many: bool = False) -> dict:
+    if is_many:
+        return {
+            "s": "reject",
+            "when": {
+                "k": "quant", "op": "any",
+                "xs": {"k": "name", "id": name},
+                "var": "$b",
+                "body": {
+                    "k": "bin", "op": "and",
+                    "l": {"k": "bin", "op": "!=", "l": {"k": "name", "id": "$b"}, "r": {"k": "null"}},
+                    "r": {
+                        "k": "bin", "op": "==",
+                        "l": {"k": "attr", "of": {"k": "name", "id": "$b"}, "name": "body"},
+                        "r": {"k": "null"},
+                    },
+                },
+            },
+        }
+    return {
+        "s": "reject",
+        "when": {
+            "k": "bin", "op": "and",
+            "l": {"k": "bin", "op": "!=", "l": {"k": "name", "id": name}, "r": {"k": "null"}},
+            "r": {
+                "k": "bin", "op": "==",
+                "l": {"k": "attr", "of": {"k": "name", "id": name}, "name": "body"},
+                "r": {"k": "null"},
+            },
+        },
+    }
+
+
 @pytest.mark.parametrize("pattern, expanded, parses", [
     ("op A @x as T -> op B @y as U", "op A @x -> op B @y",
      [("x", ["T"]), ("y", ["U"])]),
@@ -720,10 +761,56 @@ def test_parse_annotations_emit_same_build_program(pattern, expanded, parses):
         registries.message_types.update(T=object, U=object)
         artifacts.append(emit_ir(compile_text(src, path, registries)))
     assert artifacts[0] == artifacts[1]
+    expected_prelude = []
+    for name, types in parses:
+        expected_prelude.append({"s": "parse", "target": name, "types": types})
+        expected_prelude.append(_strict_parse_reject_ir(name))
     assert artifacts[0]["matchers"][0]["build_program"] == [
-        *({"s": "parse", "target": name, "types": types} for name, types in parses),
+        *expected_prelude,
         {"s": "let", "name": "v", "expr": {"k": "int", "v": 1}},
         {"s": "out", "fields": [{"name": "value", "expr": {"k": "name", "id": "v"}}]},
+    ]
+
+
+def test_soft_and_many_parse_lowering():
+    src = (
+        "matcher m { produces test_out\n"
+        " op 1 @a as? T -> { many[0..] op 2 @xs as U ; maybe op 3 @opt as? U }\n"
+        " out { v: 1 } }\n"
+    )
+    path = "soft_and_many.mch"
+    file_ast = parse(tokenize(src, path), path)
+    reg = build_stub_registries([file_ast])
+    prog = emit_ir(compile_text(src, path, reg))["matchers"][0]["build_program"]
+    assert prog == [
+        {"s": "parse", "target": "a", "types": ["T"]},
+        {"s": "parse", "target": "xs", "types": ["U"]},
+        _strict_parse_reject_ir("xs", is_many=True),
+        {"s": "parse", "target": "opt", "types": ["U"]},
+        {"s": "out", "fields": [{"name": "v", "expr": {"k": "int", "v": 1}}]},
+    ]
+
+
+def test_recursive_rule_helper_emits_same_strict_list_guard():
+    inline_src = (
+        "rule chain = or { op 2 @x as T -> maybe $chain ; op 3 }\n"
+        "matcher m { produces test_out\n op 1 @a -> $chain\n out { v: x } }\n"
+    )
+    helper_src = (
+        "rule part = op 2 @x as T\n"
+        "rule chain = or { $part -> maybe $chain ; op 3 }\n"
+        "matcher m { produces test_out\n op 1 @a -> $chain\n out { v: x } }\n"
+    )
+    artifacts = []
+    for src in (inline_src, helper_src):
+        file_ast = parse(tokenize(src, "rec_helper.mch"), "rec_helper.mch")
+        reg = build_stub_registries([file_ast])
+        artifacts.append(emit_ir(compile_text(src, "rec_helper.mch", reg)))
+    assert artifacts[0] == artifacts[1]
+    assert artifacts[1]["matchers"][0]["build_program"] == [
+        {"s": "parse", "target": "x", "types": ["T"]},
+        _strict_parse_reject_ir("x", is_many=True),
+        {"s": "out", "fields": [{"name": "v", "expr": {"k": "name", "id": "x"}}]},
     ]
 
 
@@ -746,11 +833,12 @@ def test_rule_parse_annotations_emit_in_each_referencing_matcher():
         registries.message_types.update(T=object, U=object)
         artifacts.append(emit_ir(compile_text(src, path, registries)))
     assert artifacts[0] == artifacts[1]
+    expected_prefix = []
+    for name in ("x", "y", "z"):
+        expected_prefix.append({"s": "parse", "target": name, "types": ["T", "U"]})
+        expected_prefix.append(_strict_parse_reject_ir(name))
     for matcher in artifacts[0]["matchers"]:
-        assert matcher["build_program"][:3] == [
-            {"s": "parse", "target": name, "types": ["T", "U"]}
-            for name in ("x", "y", "z")
-        ]
+        assert matcher["build_program"][:6] == expected_prefix
 
 
 def test_stub_registry_collects_parse_types_from_fn_body():
@@ -877,7 +965,7 @@ def test_parse_statement_accepts_only_base_block_targets(btype):
     "(lookup nft_item(a.msg.source)).owner_address",
 ])
 def test_other_fields_emit_bare_attrs(path):
-    artifact = _fn_artifact("", f"parse a as T\nlet v = {path}\nout {{ v: v }}")
+    artifact = _fn_artifact("", f"parse a as? T\nlet v = {path}\nout {{ v: v }}")
     assert artifact["matchers"][0]["build_program"][1]["expr"]["k"] == "attr"
 
 

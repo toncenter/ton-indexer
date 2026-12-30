@@ -36,6 +36,7 @@ class TokenKind(Enum):
     KW_PARSE_NULLABLE = "parse?"
     KW_PARSE_STRICT = "parse!"
     KW_AS = "as"
+    KW_AS_NULLABLE = "as?"
     KW_LET = "let"
     KW_REQUIRE = "require"
     KW_OUT = "out"

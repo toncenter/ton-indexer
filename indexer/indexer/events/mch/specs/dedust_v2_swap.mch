@@ -20,7 +20,7 @@ matcher dedust_v2_swap {
     include_excess false
 
     xor {
-        op DedustV2PayNative @carrier as DedustV2PayNative
+        op DedustV2PayNative @carrier as? DedustV2PayNative
         btype jetton_transfer @carrier
     }
       -> { log op DedustV2SwapEvent @ev0 as DedustV2SwapEvent
@@ -87,7 +87,7 @@ matcher dedust_v2_failed_swap {
     include_excess false
 
     xor {
-        op DedustV2PayNative @carrier as DedustV2PayNative
+        op DedustV2PayNative @carrier as? DedustV2PayNative
         btype jetton_transfer @carrier
     }
       -> { or {

@@ -79,7 +79,7 @@ matcher nft_transfer {
 
     op NftTransfer @transfer as NftTransfer {
         -> {
-            maybe op NftOwnershipAssigned @assigned as NftOwnershipAssignedPrevOwner
+            maybe op NftOwnershipAssigned
             ; maybe op Excess
         }
         <- maybe peek any @funding_parent
@@ -92,13 +92,12 @@ The head node carries a relation block, so the children set and the parent edge 
 ### 3.4 Write the build program
 
 ```mch
-    reject when transfer.body == null
-    reject when assigned != null and assigned.body == null
     require nft = nft_transfer_data(account(transfer.msg.transaction.account))
     let new_owner = account(transfer.body.new_owner)
-    let prev_owner = (account(assigned.body.prev_owner) ?? addr_none()) if assigned != null else (account(transfer.msg.source) ?? addr_none())
+    let prev_owner = account(transfer.msg.source) ?? addr_none()
 ```
 
+`@transfer as NftTransfer` rejects automatically when the captured message fails to parse.
 `reject when` abandons the match so a later matcher may claim the same anchor.
 `require` binds a value and rejects on `null` in one statement.
 `failed when any_failed(transfer)` then sets the produced block's failure flag, and the `out` block fills the block's `data` map.
@@ -219,7 +218,7 @@ An exclusive alternative of bare `op` or `btype` nodes sharing one capture is an
 The opcode-set spelling is the readable one:
 
 ```mch
-    op [JettonMint, MinterJettonMint] @mint as MinterJettonMint | JettonMint
+    op [JettonMint, MinterJettonMint] @mint as? MinterJettonMint | JettonMint
 ```
 
 ### 5.2 Nodes, captures and predicates
@@ -238,7 +237,7 @@ A `btype` head must name a leaf btype the engine builds itself (`call_contract`,
 Anything else is `R043_UNKNOWN_BTYPE`, checked across the whole compiled spec set.
 
 `@name` binds the matched block for the build phase.
-A capture on an `op` node may carry a parse annotation, `as T1 | T2`, which is the pattern-side spelling of a `parse` statement.
+A capture on an `op` node may carry a parse annotation, `as T1 | T2` (strict, rejects on parse failure) or `as? T1 | T2` (soft, leaves `.body` as `null`), which is the pattern-side spelling of a `parse` statement.
 
 `where` filters a candidate synchronously after its kind test.
 `where IDENT` calls a declared host predicate; `where (expr)` takes a full expression:
@@ -315,7 +314,8 @@ They are the only way a matcher produces output.
 ### 6.1 `parse`
 
 `parse CAPTURE as T (| T)*` parses the captured block's message body with a registry parser and puts the result on `CAPTURE.body`.
-Failure is soft: `CAPTURE.body` stays `null` and the match survives.
+By default (`as`), parse failure rejects the match whenever the capture is present (or any non-null element of a list capture fails to parse); absent `maybe` captures still pass.
+Use `as?` (`@cap as? T` or `parse CAPTURE as? T`) for a soft parse that leaves `CAPTURE.body` as `null` and lets the match continue, such as multi-branch captures mixing `op` and `btype` (`R029_STRICT_PARSE_MIXED_BRANCHES`) or fallback reads.
 The preferred spelling is the annotation on the capture itself, `@transfer as NftTransfer`, which synthesizes the same statement ahead of the written ones.
 
 ### 6.2 `let` and `require`
@@ -672,9 +672,9 @@ A later children-set item or the parent chain binds normally.
 **A produced block's body does not round-trip.**
 `parse` on a `btype` capture of a block a prior matcher built is `R023`; read `CAPTURE.data.<field>` instead.
 
-**A soft parse does not reject.**
-A total parse failure leaves `CAPTURE.body` as `null`.
-Only a later expression that reads `.body` without a guard faults.
+**`as?` does not reject on parse failure.**
+Plain `as T` automatically rejects when a captured block's body fails to parse.
+With `as? T`, a total parse failure leaves `CAPTURE.body` as `null`, and later field reads null-propagate unless guarded.
 
 **A rejected build consumes nothing.**
 Not even the automatic excess and bounce absorption, which applies to a successful build only.

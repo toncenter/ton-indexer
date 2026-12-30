@@ -977,7 +977,7 @@ def test_relations_preserve_bare_node_requirement_for_head_groups():
 
 @pytest.mark.parametrize("pattern, names", [
     ("op 1 @a as JettonTransfer -> op 2 @b as JettonTransfer", ["a", "b"]),
-    ("op 1 @a -> or { op 2 @x -> op 3 @y as JettonTransfer ; op 4 @x as JettonTransfer }",
+    ("op 1 @a -> or { op 2 @x -> op 3 @y as JettonTransfer ; op 4 @x as? JettonTransfer }",
      ["x", "y"]),
     ("op 1 @a as JettonTransfer { <- op 4 @p as JettonTransfer; "
      "-> { op 3 @f as JettonTransfer; op 5 @g as JettonTransfer }; "
@@ -1002,6 +1002,13 @@ def test_parse_annotation_prelude_uses_first_capture_order(pattern, names):
     ("op 1 @a -> or { op 2 @x as T ; op 3 @x as U }", "", "R028_PARSE_ANNOTATION_CONFLICT"),
     ("op 1 @a -> or { op 2 @x as T | U ; op 3 @x as U | T }", "",
      "R028_PARSE_ANNOTATION_CONFLICT"),
+    ("op 1 @a -> or { op 2 @x as T ; op 3 @x as? T }", "", "R028_PARSE_ANNOTATION_CONFLICT"),
+    ("op 1 @a -> or { op 2 @x as? T ; op 3 @x as T }", "", "R028_PARSE_ANNOTATION_CONFLICT"),
+    ("op 1 @a -> xor { op 2 @x as T ; btype jetton_transfer @x }", "",
+     "R029_STRICT_PARSE_MIXED_BRANCHES"),
+    ("op 1 @a -> or { op 2 @x as T ; op 3 @x }", "", "R029_STRICT_PARSE_MIXED_BRANCHES"),
+    ("op 1 @a -> xor { op 2 @x ; btype jetton_transfer @x }", "parse x as T",
+     "R029_STRICT_PARSE_MIXED_BRANCHES"),
 ])
 def test_parse_annotation_errors(pattern, written, code):
     reg = _fb_registries()
@@ -1010,6 +1017,38 @@ def test_parse_annotation_errors(pattern, written, code):
         "matcher m { produces FB\n" + pattern + "\n" + written + "\nout { v: 1 } }",
         code, reg,
     )
+
+
+@pytest.mark.parametrize("pattern, written", [
+    ("op 1 @a -> xor { op 2 @x as? T ; btype jetton_transfer @x }", ""),
+    ("op 1 @a -> xor { btype jetton_transfer @x ; op 2 @x as? T }", ""),
+    ("op 1 @a -> xor { op 2 @x ; btype jetton_transfer @x }", "parse x as? T"),
+])
+def test_soft_parse_allows_mixed_branches(pattern, written):
+    reg = _fb_registries()
+    reg.message_types.update(T=object)
+    rf = _resolve(
+        "matcher m { produces FB\n" + pattern + "\n" + written + "\nout { v: 1 } }",
+        reg,
+    )
+    parse_stmt = rf.matchers[0].decl.build_stmts[0]
+    assert parse_stmt.capture == "x" and parse_stmt.soft is True
+
+
+@pytest.mark.parametrize("exit_arm, code", [
+    ("op 3 @x as U", "R028_PARSE_ANNOTATION_CONFLICT"),
+    ("op 3 @x as? T", "R028_PARSE_ANNOTATION_CONFLICT"),
+    ("op 3 @x", "R029_STRICT_PARSE_MIXED_BRANCHES"),
+])
+def test_recursive_rule_helper_checks_conflicting_exit_annotations(exit_arm, code):
+    reg = _fb_registries()
+    reg.message_types.update(T=object, U=object)
+    src = (
+        "rule part = op 2 @x as T\n"
+        f"rule chain = or {{ $part -> maybe $chain ; {exit_arm} }}\n"
+        "matcher m { produces FB\n op 1 @a -> $chain\n out { v: 1 } }"
+    )
+    _resolve_expect_error(src, code, reg)
 
 
 @pytest.mark.parametrize("head", ["btype thing", "pred p", "any"])

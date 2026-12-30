@@ -47,8 +47,8 @@ matcher coffee_create_pool {
     let is_first  = provided == pool_1
     let is_second = provided == pool_2
     let initiator = account(request.body.tx_initiator)
-    let a_1       = amount(request.body.amount1 ?? 0)
-    let a_2       = amount(request.body.amount2 ?? 0)
+    let a_1       = amount(request.body.amount1)
+    let a_2       = amount(request.body.amount2)
     out {
         source:                creator.data.sender
         source_jetton_wallet:  creator.data.sender_jetton_wallet
@@ -61,7 +61,7 @@ matcher coffee_create_pool {
         asset_2:               pool_1 if is_second else pool_2
         amount_1:              a_2 if is_second else a_1
         amount_2:              a_1 if is_second else a_2
-        lp_tokens_minted:      amount(success.body.lp_amount ?? 0)
+        lp_tokens_minted:      amount(success.body.lp_amount)
         pool_creator_contract: creator.data.pool_creator_contract
     }
 }

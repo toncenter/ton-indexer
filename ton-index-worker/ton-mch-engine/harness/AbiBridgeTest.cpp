@@ -848,6 +848,41 @@ void test_cocoon_signed_message_excess_addr_bits() {
   }
 }
 
+void test_tonco_create_pool_minters() {
+  const std::string m0_hex(64, '1');
+  const std::string m1_hex(64, '2');
+  const auto w0 = ton_abi::gen::address_from_string("0:" + std::string(64, 'a'));
+  const auto w1 = ton_abi::gen::address_from_string("0:" + std::string(64, 'b'));
+  const auto m0 = ton_abi::gen::address_from_string("0:" + m0_hex);
+  const auto m1 = ton_abi::gen::address_from_string("0:" + m1_hex);
+  const auto ctrl = ton_abi::gen::address_from_string("0:" + std::string(64, '3'));
+  auto empty_cell = vm::CellBuilder().finalize();
+
+  for (bool with_controller : {false, true}) {
+    vm::CellBuilder minters_cb;
+    ton_abi::store_address_any(minters_cb, m0).ensure();
+    ton_abi::store_address_any(minters_cb, m1).ensure();
+    if (with_controller) {
+      ton_abi::store_address_any(minters_cb, ctrl).ensure();
+    }
+    vm::CellBuilder cb;
+    cb.store_long(0x2e3034ef, 32).store_long(1, 64);
+    ton_abi::store_address_any(cb, w0).ensure();
+    ton_abi::store_address_any(cb, w1).ensure();
+    cb.store_long(60, 24).store_zeroes(160).store_long(1, 1);
+    cb.store_long(10, 16).store_long(20, 16).store_long(30, 16);
+    cb.store_ref(empty_cell).store_ref(empty_cell).store_ref(minters_cb.finalize());
+    auto r = parse_message_body("ToncoRouterV3CreatePool", cb.finalize());
+    const Value *minters = parsed_field(r, "minters");
+    const Value *ref = minters ? minters->field("ref") : nullptr;
+    check(with_controller ? "tonco_create_pool/minters_three_addresses"
+                          : "tonco_create_pool/minters_two_addresses",
+          r.is_ok() && ref != nullptr &&
+              is_account_str(ref->field("jetton0_minter"), "0:" + m0_hex) &&
+              is_account_str(ref->field("jetton1_minter"), "0:" + m1_hex));
+  }
+}
+
 }  // namespace
 
 int run_abi_bridge_test() {
@@ -858,6 +893,7 @@ int run_abi_bridge_test() {
   test_nft_inline_copybug_regression();
   test_dns_text_multicell_chunks();
   test_cocoon_signed_message_excess_addr_bits();
+  test_tonco_create_pool_minters();
   test_vesting_add_whitelist_flattening();
   test_jetton_wallet_data();
   test_hasvalue_union();

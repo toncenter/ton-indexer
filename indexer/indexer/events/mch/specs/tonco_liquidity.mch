@@ -34,7 +34,6 @@ matcher tonco_deposit_liquidity {
                                         }
     }
 
-    reject when add_liquidity.body == null
     require r = tonco_deposit_liquidity_data(add_liquidity, excess_1, excess_2, nft_mint)
     let is_first = add_liquidity.body.new_amount0 > 0
     out {
@@ -66,7 +65,6 @@ matcher tonco_deploy_pool {
       -> op ToncoPoolV3Init @init as ToncoPoolV3Init
         -> maybe op Excess
 
-    reject when create.body == null or init.body == null
     let create_m0 = account(create.body.minters.ref.jetton0_minter)
     let create_m1 = account(create.body.minters.ref.jetton1_minter)
     let init_m0 = account(init.body.minters.ref.jetton0_minter) if init.body.minters != null else null

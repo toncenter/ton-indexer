@@ -210,6 +210,8 @@ def _read_identifier_or_keyword(cur: _Cursor) -> Token:
     text = cur.text[start_i:cur.i]
     if text == "parse" and cur.peek() in ("?", "!"):
         text += cur.advance()
+    elif text == "as" and cur.peek() == "?" and cur.peek(1) != "?":
+        text += cur.advance()
     kind = KEYWORDS.get(text, TokenKind.IDENT)
     return Token(kind, text, cur.span_from(start_i, start_line, start_col))
 

@@ -19,7 +19,7 @@ matcher coffee_deposit_liquidity {
                 -> maybe op CoffeeDepositLiquidityInternal
                     -> { op JettonInternalTransfer -> maybe op Excess
                        ; log op CoffeeDepositLiquiditySuccessfulEvent @success as CoffeeDepositLiquiditySuccessfulEvent
-                       ; maybe op CoffeePayoutInternal @out_payout as CoffeePayoutInternal
+                       ; maybe op CoffeePayoutInternal @out_payout as? CoffeePayoutInternal
                             -> {
                                    maybe or {
                                        btype jetton_transfer @out_jt

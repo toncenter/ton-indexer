@@ -29,12 +29,12 @@ matcher stonfi_v2_withdraw {
         asset:               burn.data.asset
         lp_tokens_burnt:     burn.data.amount
         is_refund:           false
-        amount1_out:         amount(pton_1.body.ton_amount ?? 0) if pton_1 != null else jt_1.data.amount
+        amount1_out:         amount(pton_1.body.ton_amount) if pton_1 != null else jt_1.data.amount
         asset1_out:          ton_asset() if pton_1 != null else jt_1.data.asset
         dex_wallet_1:        jt_1.data.sender
         dex_jetton_wallet_1: jt_1.data.sender_wallet
         wallet1:             jt_1.data.receiver_wallet
-        amount2_out:         amount(pton_2.body.ton_amount ?? 0) if pton_2 != null else jt_2.data.amount
+        amount2_out:         amount(pton_2.body.ton_amount) if pton_2 != null else jt_2.data.amount
         asset2_out:          ton_asset() if pton_2 != null else jt_2.data.asset
         dex_wallet_2:        jt_2.data.sender
         dex_jetton_wallet_2: jt_2.data.sender_wallet
@@ -69,12 +69,12 @@ matcher stonfi_v2_withdraw_refund {
         asset:               null
         lp_tokens_burnt:     null
         is_refund:           true
-        amount1_out:         amount(pton_1.body.ton_amount ?? 0) if pton_1 != null else jt_1.data.amount
+        amount1_out:         amount(pton_1.body.ton_amount) if pton_1 != null else jt_1.data.amount
         asset1_out:          ton_asset() if pton_1 != null else jt_1.data.asset
         dex_wallet_1:        jt_1.data.sender
         dex_jetton_wallet_1: jt_1.data.sender_wallet
         wallet1:             jt_1.data.receiver_wallet
-        amount2_out:         amount(pton_2.body.ton_amount ?? 0) if pton_2 != null else jt_2.data.amount
+        amount2_out:         amount(pton_2.body.ton_amount) if pton_2 != null else jt_2.data.amount
         asset2_out:          ton_asset() if pton_2 != null else jt_2.data.asset
         dex_wallet_2:        jt_2.data.sender
         dex_jetton_wallet_2: jt_2.data.sender_wallet

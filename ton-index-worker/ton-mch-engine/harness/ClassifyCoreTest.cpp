@@ -3251,6 +3251,92 @@ void test_execution_failure_and_primitive_display_success() {
   }
 }
 
+// Strict `as T` rejects malformed bodies back to call_contract (jetton_burn,
+// jetton_transfer, and list capture coffee_swap @peer_event), while soft `as? T`
+// leaves `.body` null for fallback (jetton_transfer @internal).
+void test_strict_and_soft_as_parse() {
+  const auto owner = addr_with(0x61), src_jw = addr_with(0x62);
+  const auto dst_jw = addr_with(0x63), receiver = addr_with(0x64), jmaster = addr_with(0x65);
+  TieredLookupSource::InterfaceMap ifaces;
+  add_jw_iface(ifaces, src_jw, owner, jmaster);
+  add_jw_iface(ifaces, dst_jw, receiver, jmaster);
+
+  // Truncated JettonBurn and JettonBurn omitting response_destination reject to call_contract.
+  auto bad_burn = vm::CellBuilder().store_long(0x595f07bc, 32).finalize();
+  vm::CellBuilder short_burn_cb;
+  short_burn_cb.store_long(0x595f07bc, 32).store_long(42, 64);
+  store_coins_u64(short_burn_cb, 9876);
+  for (const auto &[name, body] : std::vector<std::pair<const char *, td::Ref<vm::Cell>>>{
+           {"malformed_jetton_burn_rejected_to_call_contract", bad_burn},
+           {"short_jetton_burn_rejected_to_call_contract", short_burn_cb.finalize()}}) {
+    SchemaTraceBuilder tb_burn;
+    tb_burn.send(tb_burn.root(owner), src_jw, 0x595f07bcu, body, 50000000, false, true);
+    auto r_burn = tb_burn.run(name, ifaces);
+    check(std::string("strict_as/") + name,
+          !action_success(r_burn, "jetton_burn") && has_call_op(r_burn, 0x595f07bc));
+  }
+
+  // Truncated JettonTransfer and missing forward_payload ref reject to call_contract under strict `as`.
+  auto bad_xfer = vm::CellBuilder().store_long(0x0f8a7ea5, 32).store_long(1, 64).finalize();
+  vm::CellBuilder missing_ref_cb;
+  missing_ref_cb.store_long(0x0f8a7ea5, 32).store_long(99, 64);
+  store_coins_u64(missing_ref_cb, 333000);
+  store_std_addr(missing_ref_cb, receiver);
+  store_std_addr(missing_ref_cb, owner);
+  missing_ref_cb.store_long(0, 1);
+  store_coins_u64(missing_ref_cb, 1);
+  missing_ref_cb.store_long(1, 1);  // Either=1, 0 refs
+  for (const auto &[name, body] : std::vector<std::pair<const char *, td::Ref<vm::Cell>>>{
+           {"truncated_jetton_transfer_rejected_to_call_contract", bad_xfer},
+           {"missing_forward_ref_jetton_transfer_rejected_to_call_contract", missing_ref_cb.finalize()}}) {
+    SchemaTraceBuilder tb_bad_jt;
+    auto tx_bad_xfer = tb_bad_jt.send(tb_bad_jt.root(owner), src_jw, 0x0f8a7ea5u, body,
+                                      50000000, false, true);
+    tb_bad_jt.send(tx_bad_xfer, dst_jw, 0x178d4519u,
+                   jetton_msg_body(0x178d4519u, 333000, owner, &owner, false, 1),
+                   30000000, false, true);
+    auto r_bad_jt = tb_bad_jt.run(name, ifaces);
+    check(std::string("strict_as/") + name,
+          !action_success(r_bad_jt, "jetton_transfer") && has_call_op(r_bad_jt, 0x0f8a7ea5));
+  }
+
+  auto bad_internal = vm::CellBuilder().store_long(0x178d4519, 32).finalize();
+  SchemaTraceBuilder tb_jt;
+  auto tx_xfer = tb_jt.send(tb_jt.root(owner), src_jw, 0x0f8a7ea5u,
+                            jetton_msg_body(0x0f8a7ea5u, 777000, receiver, &owner, true, 0),
+                            50000000, false, true);
+  tb_jt.send(tx_xfer, dst_jw, 0x178d4519u, bad_internal, 30000000, false, true);
+  auto r_jt = tb_jt.run("soft-as-malformed-internal", ifaces);
+  const Action *jt = find_action(r_jt, "jetton_transfer");
+  check("soft_as/malformed_jetton_internal_falls_back_to_transfer_amount",
+        jt != nullptr && jt->success && jt->amount.num.not_null() &&
+            jt->amount.num->to_dec_string() == "777000");
+
+  // Strict `as T` on a list/many capture (coffee_swap @peer_event) rejects a malformed element.
+  vm::CellBuilder in_cb, ev_cb, po_cb;
+  in_cb.store_long(0xc0ffee00, 32).store_long(1, 64); store_coins_u64(in_cb, 1000);
+  ev_cb.store_long(0xc0ffee30, 32).store_long(1, 64).store_long(0b00, 2);
+  store_coins_u64(ev_cb, 1000); store_coins_u64(ev_cb, 500);
+  po_cb.store_long(0xc0ffee21, 32).store_long(1, 64); store_std_addr(po_cb, owner); store_coins_u64(po_cb, 500);
+  auto in_body = in_cb.finalize(), ev_body = ev_cb.finalize(), po_body = po_cb.finalize();
+  auto bad_peer_ev = vm::CellBuilder().store_long(0xc0ffee30, 32).finalize();
+  for (bool malformed_peer : {false, true}) {
+    SchemaTraceBuilder tb_sw;
+    auto p1 = tb_sw.send(tb_sw.send(tb_sw.root(owner), addr_with(0x66), 0xc0ffee00u, in_body),
+                         addr_with(0x67), 0xc0ffee20u, op_qid_body(0xc0ffee20u));
+    tb_sw.ext_out(p1, 0xc0ffee30u, ev_body);
+    auto p2 = tb_sw.send(p1, addr_with(0x68), 0xc0ffee20u, op_qid_body(0xc0ffee20u));
+    tb_sw.ext_out(p2, 0xc0ffee30u, malformed_peer ? bad_peer_ev : ev_body);
+    auto ov = tb_sw.send(p2, addr_with(0x69), 0xc0ffee21u, po_body);
+    tb_sw.send(ov, owner, 0xc0ffee32u, op_qid_body(0xc0ffee32u), 50000000, false, false);
+    auto r_sw = tb_sw.run(malformed_peer ? "strict-as-many-bad" : "strict-as-many-ok");
+    check(malformed_peer ? "strict_as/many_malformed_peer_event_rejected"
+                         : "strict_as/many_valid_peer_event_accepted",
+          malformed_peer ? !has_action(r_sw, "jetton_swap")
+                         : (action_success(r_sw, "jetton_swap") == std::optional<bool>(true)));
+  }
+}
+
 // Startup is fatal on a skipped matcher, so the compiled-in table must have none:
 // a skip means a host name the engine does not provide.
 void test_engine_prep_has_no_skips() {
@@ -3311,6 +3397,7 @@ int run_classify_core_test() {
   test_vesting_send_message_actual_value_and_response_filter();
   test_cocoon_payout_bounce_failure();
   test_unsubscribe_directions();
+  test_strict_and_soft_as_parse();
   test_engine_prep_has_no_skips();
   std::printf("CLASSIFY-CORE-TEST %s\n", g_fail == 0 ? "ALL PASS" : "FAILURES");
   return g_fail == 0 ? 0 : 1;

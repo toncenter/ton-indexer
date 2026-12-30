@@ -16,9 +16,14 @@ inside another comprehension (either the outer `xs` or `body`). Nested
 comprehensions are forbidden: exactly one bound element var per comprehension, no
 comprehension in the iterated list or the body."""
 
-# A capture has conflicting parser lists. Rule-body annotations contribute to
-# every matcher referencing the rule; each matcher has one list per capture.
+# A capture has conflicting parser lists or strict/soft modes. Rule-body
+# annotations contribute to every matcher referencing the rule; each matcher
+# has one parse setting per capture.
 R028_PARSE_ANNOTATION_CONFLICT = "R028_PARSE_ANNOTATION_CONFLICT"
+
+# Strict parse on a multi-branch capture where another branch is unannotated or
+# a composed btype would unconditionally reject that branch at runtime.
+R029_STRICT_PARSE_MIXED_BRANCHES = "R029_STRICT_PARSE_MIXED_BRANCHES"
 
 # Only op nodes support parse annotations; composed bodies do not round-trip.
 R030_PARSE_ANNOTATION_ON_COMPOSED = "R030_PARSE_ANNOTATION_ON_COMPOSED"

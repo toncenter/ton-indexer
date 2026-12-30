@@ -225,7 +225,7 @@ def _compile_matcher(rm: ResolvedMatcher, ctx: CompileCtx) -> CompiledMatcher:
         ),
         include_excess=bool(decl.include_excess),
         include_bounces=bool(decl.include_bounces),
-        build_stmts=tuple(decl.build_stmts),
+        build_stmts=_lower_build_stmts(decl.build_stmts, rm.captures),
         shape_fn_name=decl.shape,
         anchor_pred=anchor_pred,
         anchor_branches=anchor_branches,
@@ -233,6 +233,52 @@ def _compile_matcher(rm: ResolvedMatcher, ctx: CompileCtx) -> CompiledMatcher:
         anchor_is_log=anchor_is_log,
         anchor_btypes=anchor_btypes,
     )
+
+
+def _strict_parse_reject(cap_name: str, is_list: bool, span: Span) -> ast_.RejectStmt:
+    cap_ref = ast_.NameRef(name=cap_name, span=span)
+    if is_list:
+        # Internal binder name `$b` cannot collide with user identifiers.
+        el_ref = ast_.NameRef(name="$b", span=span)
+        el_failed = ast_.BinaryOp(
+            op="and",
+            left=ast_.BinaryOp(op="!=", left=el_ref, right=ast_.NullLit(span=span), span=span),
+            right=ast_.BinaryOp(
+                op="==",
+                left=ast_.FieldAccess(target=el_ref, field="body", span=span),
+                right=ast_.NullLit(span=span),
+                span=span,
+            ),
+            span=span,
+        )
+        cond: ast_.Expr = ast_.Comprehension(
+            kind="any", xs=cap_ref, var="$b", body=el_failed, span=span,
+        )
+    else:
+        cond = ast_.BinaryOp(
+            op="and",
+            left=ast_.BinaryOp(op="!=", left=cap_ref, right=ast_.NullLit(span=span), span=span),
+            right=ast_.BinaryOp(
+                op="==",
+                left=ast_.FieldAccess(target=cap_ref, field="body", span=span),
+                right=ast_.NullLit(span=span),
+                span=span,
+            ),
+            span=span,
+        )
+    return ast_.RejectStmt(condition=cond, span=span)
+
+
+def _lower_build_stmts(
+    build_stmts: tuple[ast_.BuildStmt, ...],
+    captures: dict[str, CaptureInfo],
+) -> tuple[ast_.BuildStmt, ...]:
+    out: list[ast_.BuildStmt] = []
+    for stmt in build_stmts:
+        out.append(stmt)
+        if isinstance(stmt, ast_.ParseStmt) and not stmt.soft:
+            out.append(_strict_parse_reject(stmt.capture, captures[stmt.capture].list_binding, stmt.span))
+    return tuple(out)
 
 
 def _lower_surrounding_sequence(

@@ -32,6 +32,10 @@ _CMP_OPS: dict[TokenKind, str] = {
     TokenKind.GE: ">=",
 }
 
+_SUFFIX_KEYWORDS: frozenset[TokenKind] = frozenset({
+    TokenKind.KW_PARSE_NULLABLE, TokenKind.KW_PARSE_STRICT, TokenKind.KW_AS_NULLABLE,
+})
+
 _BUILD_STMT_HEADS: frozenset[TokenKind] = frozenset({
     TokenKind.KW_PARSE, TokenKind.KW_LET, TokenKind.KW_REJECT,
     TokenKind.KW_FAILED, TokenKind.KW_OUT,
@@ -95,7 +99,9 @@ class _ParserState:
         """Eat a field name after '.'. The position is unambiguous, so ANY
         keyword is acceptable here (e.g. `x.btype`, `x.failed`)."""
         t = self.peek()
-        if t.kind is TokenKind.IDENT or t.kind.name.startswith("KW_"):
+        if t.kind is TokenKind.IDENT or (
+            t.kind.name.startswith("KW_") and t.kind not in _SUFFIX_KEYWORDS
+        ):
             self.i += 1
             return t
         self.bag.error(
@@ -557,8 +563,10 @@ def _parse_node(s: _ParserState) -> ast_.Node:
         head_start_span = _join(head_start_span, cap_tok.span)
 
     parse_types: tuple[str, ...] | None = None
-    if s.at(TokenKind.KW_AS):
-        s.eat(TokenKind.KW_AS)
+    parse_soft = False
+    if s.at(TokenKind.KW_AS) or s.at(TokenKind.KW_AS_NULLABLE):
+        parse_soft = s.peek().kind is TokenKind.KW_AS_NULLABLE
+        s.i += 1
         msg = s.eat(TokenKind.IDENT)
         types = [msg.text]
         while s.at(TokenKind.PIPE) and s.peek(1).kind is TokenKind.IDENT:
@@ -604,6 +612,7 @@ def _parse_node(s: _ParserState) -> ast_.Node:
         where_expr=where_expr,
         relations=relations,
         parse_types=parse_types,
+        parse_soft=parse_soft,
     )
     if len(members) > 1:
         s.opcode_sets[id(node)] = tuple(members)
@@ -707,9 +716,14 @@ def _parse_build_stmts(s: _ParserState) -> tuple[ast_.BuildStmt, ...]:
 
 
 def _parse_parse_stmt(s: _ParserState) -> ast_.ParseStmt:
-    start = s.eat(s.peek().kind).span
+    head = s.eat(s.peek().kind)
     cap = s.eat_name()
-    s.eat(TokenKind.KW_AS)
+    as_tok = s.peek()
+    if as_tok.kind in (TokenKind.KW_AS, TokenKind.KW_AS_NULLABLE):
+        s.i += 1
+    else:
+        s.eat(TokenKind.KW_AS)
+    soft = head.kind is TokenKind.KW_PARSE_NULLABLE or as_tok.kind is TokenKind.KW_AS_NULLABLE
     msg = s.eat(TokenKind.IDENT)
     types = [msg.text]
     end_span = msg.span
@@ -718,7 +732,12 @@ def _parse_parse_stmt(s: _ParserState) -> ast_.ParseStmt:
         alt = s.eat(TokenKind.IDENT)
         types.append(alt.text)
         end_span = alt.span
-    return ast_.ParseStmt(capture=cap.text, msg_types=tuple(types), span=_join(start, end_span))
+    return ast_.ParseStmt(
+        capture=cap.text,
+        msg_types=tuple(types),
+        span=_join(head.span, end_span),
+        soft=soft,
+    )
 
 
 def _parse_let_stmt(s: _ParserState) -> ast_.LetStmt:
@@ -746,17 +765,21 @@ def _parse_out_stmt(s: _ParserState) -> ast_.OutStmt:
             s.i += 1
         if s.at(TokenKind.RBRACE):
             break
-        fname = s.eat_field_name()
-        optional = False
-        if s.at(TokenKind.QUESTION):
-            s.i += 1
-            optional = True
+        if s.at(TokenKind.KW_AS_NULLABLE) or s.at(TokenKind.KW_PARSE_NULLABLE):
+            tok = s.eat(s.peek().kind)
+            fname_text, fname_span, optional = tok.text[:-1], tok.span, True
+        else:
+            fname = s.eat_field_name()
+            fname_text, fname_span, optional = fname.text, fname.span, False
+            if s.at(TokenKind.QUESTION):
+                s.i += 1
+                optional = True
         s.eat(TokenKind.COLON)
         s.skip_newlines()
         value = _parse_expr(s)
         fields.append(ast_.OutField(
-            name=fname.text, value=value, optional=optional,
-            span=_join(fname.span, value.span),
+            name=fname_text, value=value, optional=optional,
+            span=_join(fname_span, value.span),
         ))
     end = s.eat(TokenKind.RBRACE).span
     return ast_.OutStmt(fields=tuple(fields), span=_join(start, end))

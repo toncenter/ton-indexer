@@ -18,7 +18,6 @@ struct ToncoPoolNewFee {
 struct ToncoPoolMinters {
     jetton0_minter: any_address;
     jetton1_minter: any_address;
-    _controller_addr: any_address;
 }
 
 struct ToncoPoolInitMinters {

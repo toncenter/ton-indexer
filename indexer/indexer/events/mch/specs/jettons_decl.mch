@@ -8,7 +8,7 @@ matcher jetton_transfer {
     produces jetton_transfer
 
     op JettonTransfer @transfer as JettonTransfer
-      -> op JettonInternalTransfer @internal as JettonInternalTransfer
+      -> op JettonInternalTransfer @internal as? JettonInternalTransfer
       -> maybe op JettonNotify
 
     require wallet   = lookup jetton_wallet(internal.msg.destination)
@@ -64,7 +64,7 @@ matcher jetton_burn {
 matcher jetton_mint {
     produces jetton_mint
 
-    op [JettonMint, MinterJettonMint] @mint as MinterJettonMint | JettonMint
+    op [JettonMint, MinterJettonMint] @mint as? MinterJettonMint | JettonMint
       -> {
              maybe op JettonInternalTransfer @internal as JettonInternalTransfer -> maybe op JettonNotify
            ; maybe op JettonNotify

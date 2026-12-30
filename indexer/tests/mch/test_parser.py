@@ -661,8 +661,25 @@ def test_in_remains_identifier():
 
 def test_nullable_parse_statement_alias():
     assert _without_spans(_build_stmts("parse? a as T | U")) == _without_spans(
-        _build_stmts("parse a as T | U")
+        _build_stmts("parse a as? T | U")
     )
+    soft_stmt, = _build_stmts("parse a as? T | U")
+    strict_stmt, = _build_stmts("parse a as T | U")
+    assert soft_stmt.soft is True
+    assert strict_stmt.soft is False
+
+
+@pytest.mark.parametrize("field_src, name", [
+    ("as?: 1", "as"),
+    ("as? : 1", "as"),
+    ("as ?: 1", "as"),
+    ("parse?: 1", "parse"),
+    ("parse? : 1", "parse"),
+])
+def test_out_optional_keyword_fields_whitespace_independent(field_src, name):
+    out, = _build_stmts(f"out {{ {field_src} }}")
+    field, = out.fields
+    assert field.name == name and field.optional is True
 
 
 @pytest.mark.parametrize("src, nullable", [
@@ -820,22 +837,26 @@ def test_invalid_relation_blocks_rejected(block):
         _parse_matcher_pattern("op A " + block)
 
 
-@pytest.mark.parametrize("suffix, types, predicate", [
-    ("as T", ("T",), None),
-    ("as T1 | T2 where p", ("T1", "T2"), "p"),
-    ("as T { -> { op B } }", ("T",), None),
+@pytest.mark.parametrize("suffix, types, soft, predicate", [
+    ("as T", ("T",), False, None),
+    ("as? T", ("T",), True, None),
+    ("as T1 | T2 where p", ("T1", "T2"), False, "p"),
+    ("as? T1 | T2 where p", ("T1", "T2"), True, "p"),
+    ("as T { -> { op B } }", ("T",), False, None),
 ])
-def test_node_parse_annotation(suffix, types, predicate):
+def test_node_parse_annotation(suffix, types, soft, predicate):
     src = "rule r = op A @x " + suffix
     node = _parse(src).rules[0].pattern
     assert node.capture == "x"
     assert node.parse_types == types
+    assert node.parse_soft is soft
     assert node.where_predicate == predicate
     assert src[node.span.start_off:node.span.end_off] == "op A @x " + suffix
     if node.relations is not None:
         child, = node.relations.children_first
         assert child.head.ref == "B"
         assert child.parse_types is None
+        assert child.parse_soft is False
 
 
 @pytest.mark.parametrize("right", [

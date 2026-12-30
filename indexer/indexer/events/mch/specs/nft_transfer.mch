@@ -18,7 +18,6 @@ matcher nft_transfer {
         <- maybe peek any @funding_parent
     }
 
-    reject when transfer.body == null
     require nft = nft_transfer_data(account(transfer.msg.transaction.account))
     let new_owner = account(transfer.body.new_owner)
     # prev_owner is the transfer sender: the ownership_assigned body is sender-controlled

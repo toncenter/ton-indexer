@@ -58,7 +58,7 @@ matcher dedust_v2_deposit_final {
     }
 
     parse credit        as DedustV2CreditAsset
-    parse carrier       as DedustV2PayNative
+    parse carrier       as? DedustV2PayNative
     parse mint_notify   as JettonNotify
     parse mint_internal as JettonInternalTransfer
     parse refund_ton    as PayoutMessage
@@ -127,7 +127,7 @@ matcher dedust_v2_deposit_rejected {
     }
 
     parse credit        as DedustV2CreditAsset
-    parse carrier       as DedustV2PayNative
+    parse carrier       as? DedustV2PayNative
     parse mint_notify   as JettonNotify
     parse mint_internal as JettonInternalTransfer
     parse refund_ton    as PayoutMessage
@@ -193,7 +193,6 @@ matcher dedust_v2_deposit_partial {
         <- $dv2_deposit_carrier
     }
 
-    parse carrier as DedustV2PayNative
     # A credit that triggers the join belongs to the final or rejected match.
     reject when joining != null
 

@@ -97,6 +97,14 @@ def test_parse_stmt_roundtrips():
     assert isinstance(ps, ast_.ParseStmt)
     assert ps.capture == "x"
     assert ps.msg_types == ("JettonTransfer",)
+    assert ps.soft is False
+
+    m_soft = _matcher("op Foo @x\nparse x as? JettonTransfer | OtherMsg")
+    ps_soft = m_soft.build_stmts[0]
+    assert isinstance(ps_soft, ast_.ParseStmt)
+    assert ps_soft.capture == "x"
+    assert ps_soft.msg_types == ("JettonTransfer", "OtherMsg")
+    assert ps_soft.soft is True
 
 
 def test_let_with_lookup():

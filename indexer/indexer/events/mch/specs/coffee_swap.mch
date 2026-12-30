@@ -10,7 +10,7 @@ opcode CoffeeSwapSuccessfulEvent = 0xc0ffee30
 
 rule swap_chain = or {
                       op CoffeeSwapInternal -> log op CoffeeSwapSuccessfulEvent @peer_event as CoffeeSwapEvent -> maybe $swap_chain
-                      op CoffeePayoutInternal @exit_payout as CoffeePayoutInternal -> {
+                      op CoffeePayoutInternal @exit_payout as? CoffeePayoutInternal -> {
                           maybe or {
                               btype jetton_transfer @exit_out
                               op CoffeePayout @exit_out
@@ -27,7 +27,7 @@ matcher coffee_swap {
             log op CoffeeSwapSuccessfulEvent @event as CoffeeSwapEvent
             ; or {
                   $swap_chain
-                  op CoffeePayoutInternal @payout as CoffeePayoutInternal
+                  op CoffeePayoutInternal @payout as? CoffeePayoutInternal
                   -> {
                          maybe or {
                              btype jetton_transfer @out_transfer
@@ -38,7 +38,7 @@ matcher coffee_swap {
               }
         }
         <- xor {
-               op CoffeeSwapNative @in_transfer as CoffeeSwapNative
+               op CoffeeSwapNative @in_transfer as? CoffeeSwapNative
                btype jetton_transfer @in_transfer
            }
     }
@@ -48,7 +48,6 @@ matcher coffee_swap {
     let li = leg(in_transfer)
     let ton_payout = ol.btype != "jetton_transfer" and ol.data.opcode == 0xc0ffee32
     let ton_notif  = ol.btype != "jetton_transfer" and ol.data.opcode == 0xc0ffee36
-    reject when event.body == null or any(peer_event.body as e => e == null)
     reject when li.is_ton and in_transfer.body == null
     reject when (ton_payout or ton_notif) and po.body == null
     # Standalone CoffeeNotification carries no amount and replaces CoffeePayout only for native TON payouts to the recipient.

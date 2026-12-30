@@ -210,6 +210,7 @@ class Node(PatternExpr):
     where_expr: Expr | None = None
     relations: Relations | None = None
     parse_types: tuple[str, ...] | None = None
+    parse_soft: bool = False
 
 
 @dataclass(frozen=True)
@@ -336,14 +337,16 @@ class BuildStmt:
 
 @dataclass(frozen=True)
 class ParseStmt(BuildStmt):
-    """`parse CAPTURE as MessageType (| MessageType)*`.
+    """`parse CAPTURE as[?] MessageType (| MessageType)*`.
 
     Alternatives are tried in source order; the first type whose constructor
-    parses the body wins (soft — all failing yields a null body).
+    parses the body wins. Strict by default (`soft=False`), rejecting the match
+    on parse failure; `as?` (`soft=True`) leaves `.body` as null.
     """
     capture: str
     msg_types: tuple[str, ...]
     span: Span
+    soft: bool = False
 
 
 @dataclass(frozen=True)

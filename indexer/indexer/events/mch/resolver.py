@@ -24,6 +24,7 @@ class CaptureInfo:
     peek: bool
     list_binding: bool
     source: ast_.Node
+    heads: tuple[ast_.NodeHead, ...]
 
 
 @dataclass
@@ -500,6 +501,7 @@ def _resolve_matcher(
         branch_path: tuple[tuple[int, int, int], ...],
         alt_path: tuple[tuple[int, int, int], ...],
         under_nonexclusive_alt: bool = False,
+        active_rules: frozenset[str] = frozenset(),
     ) -> None:
         nonlocal under_many
         if isinstance(p, ast_.Node):
@@ -524,28 +526,28 @@ def _resolve_matcher(
                 ))
             for child in ast_.children(p):
                 visit(child, under_maybe, under_peek, under_recursive,
-                      branch_path, alt_path, under_nonexclusive_alt)
+                      branch_path, alt_path, under_nonexclusive_alt, active_rules)
         elif isinstance(p, ast_.Many):
             saved = under_many
             under_many = True
             visit(p.inner, under_maybe, under_peek, under_recursive,
-                  branch_path, alt_path, under_nonexclusive_alt)
+                  branch_path, alt_path, under_nonexclusive_alt, active_rules)
             under_many = saved
         elif isinstance(p, ast_.Maybe):
             visit(
                 p.inner, True, under_peek, under_recursive, branch_path, alt_path,
-                under_nonexclusive_alt,
+                under_nonexclusive_alt, active_rules,
             )
         elif isinstance(p, ast_.Peek):
             visit(
                 p.inner, under_maybe, True, under_recursive, branch_path, alt_path,
-                under_nonexclusive_alt,
+                under_nonexclusive_alt, active_rules,
             )
         elif isinstance(p, ast_.Sequence):
             for child in ast_.children(p):
                 visit(
                     child, under_maybe, under_peek, under_recursive, branch_path, alt_path,
-                    under_nonexclusive_alt,
+                    under_nonexclusive_alt, active_rules,
                 )
         elif isinstance(p, ast_.Alternative):
             exclusive = _alternative_is_exclusive(p, opcodes, registries)
@@ -555,30 +557,28 @@ def _resolve_matcher(
                 visit(b, under_maybe, under_peek, under_recursive,
                       branch_path + branch if exclusive else branch_path,
                       alt_path + branch,
-                      under_nonexclusive_alt or not exclusive)
+                      under_nonexclusive_alt or not exclusive, active_rules)
         elif isinstance(p, ast_.ChildrenBlock):
             for child in ast_.children(p):
                 visit(
                     child, under_maybe, under_peek, under_recursive, branch_path, alt_path,
-                    under_nonexclusive_alt,
+                    under_nonexclusive_alt, active_rules,
                 )
         elif isinstance(p, ast_.RuleRef):
-            # Recurse into the rule body. If we're entering a recursive rule, set
-            # under_recursive=True for the duration of the walk. Stop following
-            # references into recursive rules (direct or indirect) once we've
-            # crossed the recursive boundary, to avoid infinite descent on mutual
-            # cycles.
+            # Expand non-recursive helper rules even inside a recursive rule so
+            # their captures and parse annotations stay visible; stop only at
+            # active back-edges or nested recursive rules.
             target = next((r for r in file.rules if r.name == p.name), None)
-            if target is not None and not under_recursive:
+            if target is not None and target.name not in active_rules:
                 target_class = rule_recursion.get(target.name, RecursionClass.NONE)
-                if target_class is RecursionClass.NONE:
-                    visit(target.pattern, under_maybe, under_peek, under_recursive=False,
-                          branch_path=branch_path, alt_path=alt_path,
-                          under_nonexclusive_alt=under_nonexclusive_alt)
-                else:
-                    visit(target.pattern, under_maybe, under_peek, under_recursive=True,
-                          branch_path=branch_path, alt_path=alt_path,
-                          under_nonexclusive_alt=under_nonexclusive_alt)
+                if under_recursive and target_class is not RecursionClass.NONE:
+                    return
+                next_recursive = under_recursive or target_class is not RecursionClass.NONE
+                visit(target.pattern, under_maybe, under_peek,
+                      under_recursive=next_recursive,
+                      branch_path=branch_path, alt_path=alt_path,
+                      under_nonexclusive_alt=under_nonexclusive_alt,
+                      active_rules=active_rules | {target.name})
 
     visit(
         m.pattern,
@@ -602,12 +602,21 @@ def _resolve_matcher(
                     "parse annotations require an `op` node; read composed fields via `.data`",
                     node.span,
                 )
-            stmt = ast_.ParseStmt(cap_name, node.parse_types, node.span)
-            if prelude.setdefault(cap_name, stmt).msg_types != node.parse_types:
+            stmt = ast_.ParseStmt(cap_name, node.parse_types, node.span, soft=node.parse_soft)
+            existing = prelude.setdefault(cap_name, stmt)
+            if existing.msg_types != node.parse_types or existing.soft != node.parse_soft:
                 bag.error(
                     diagnostics.R028_PARSE_ANNOTATION_CONFLICT,
                     f"capture {cap_name!r} has conflicting parse annotations",
                     node.span,
+                )
+        if cap_name in prelude and not prelude[cap_name].soft:
+            if any(o.node.parse_types is None for o in occs):
+                bag.error(
+                    diagnostics.R029_STRICT_PARSE_MIXED_BRANCHES,
+                    f"strict `as` on multi-branch capture {cap_name!r} would reject unannotated branches",
+                    prelude[cap_name].span,
+                    suggestion="use `as?` or distinct capture names",
                 )
         if len(occs) > 1:
             # Every pair must occupy different branches of a common alternative
@@ -638,6 +647,7 @@ def _resolve_matcher(
                     peek=first.under_peek,
                     list_binding=first.under_recursive or first.under_many,
                     source=first.node,
+                    heads=tuple(o.node.head for o in occs),
                 )
                 continue
             captures[cap_name] = CaptureInfo(
@@ -647,6 +657,7 @@ def _resolve_matcher(
                 peek=any(o.under_peek for o in occs),
                 list_binding=occs[0].under_recursive or occs[0].under_many,
                 source=occs[0].node,
+                heads=tuple(o.node.head for o in occs),
             )
         else:
             o = occs[0]
@@ -657,6 +668,7 @@ def _resolve_matcher(
                 peek=o.under_peek,
                 list_binding=o.under_recursive or o.under_many,
                 source=o.node,
+                heads=(o.node.head,),
             )
 
     head = m.pattern.head if isinstance(m.pattern, ast_.Sequence) else m.pattern
@@ -706,9 +718,10 @@ def _resolve_matcher(
         )
         raise CompileError(bag)
 
-    if prelude:
-        m = replace(m, build_stmts=tuple(prelude.values()) + m.build_stmts)
-    _check_build_stmts(m, captures, registries, bag)
+    prelude_stmts = tuple(prelude.values())
+    if prelude_stmts:
+        m = replace(m, build_stmts=prelude_stmts + m.build_stmts)
+    _check_build_stmts(m, captures, registries, bag, set(prelude_stmts))
 
     return ResolvedMatcher(
         decl=m,
@@ -731,6 +744,7 @@ def _check_build_stmts(
     captures: dict[str, CaptureInfo],
     registries: Registries,
     bag: DiagnosticBag,
+    prelude_stmts: set[ast_.ParseStmt],
 ) -> None:
     """Build-statement validation.
 
@@ -769,17 +783,29 @@ def _check_build_stmts(
                     f"parse target {stmt.capture!r} is not a pattern capture",
                     stmt.span,
                 )
-            elif (isinstance(captures[stmt.capture].head, ast_.BTypeHead)
-                  and captures[stmt.capture].head.name not in
-                  ("ton_transfer", "call_contract", "tick_tock")):
-                bag.error(
-                    diagnostics.R023_PARSE_TARGET_NOT_BASE_BLOCK,
-                    f"parse target {stmt.capture!r} is a produced block "
-                    f"(captured by `btype {captures[stmt.capture].head.name}`); "
-                    f"only base blocks (ton_transfer, call_contract, tick_tock) can be parsed. "
-                    f"Read its fields via `{stmt.capture}.data.<field>` instead.",
-                    stmt.span,
-                )
+            else:
+                heads = captures[stmt.capture].heads
+                composed = [
+                    h for h in heads
+                    if isinstance(h, ast_.BTypeHead)
+                    and h.name not in ("ton_transfer", "call_contract", "tick_tock")
+                ]
+                if len(composed) == len(heads):
+                    bag.error(
+                        diagnostics.R023_PARSE_TARGET_NOT_BASE_BLOCK,
+                        f"parse target {stmt.capture!r} is a produced block "
+                        f"(captured by `btype {composed[0].name}`); "
+                        f"only base blocks (ton_transfer, call_contract, tick_tock) can be parsed. "
+                        f"Read its fields via `{stmt.capture}.data.<field>` instead.",
+                        stmt.span,
+                    )
+                elif composed and not stmt.soft and stmt not in prelude_stmts:
+                    bag.error(
+                        diagnostics.R029_STRICT_PARSE_MIXED_BRANCHES,
+                        f"strict `parse` on multi-branch capture {stmt.capture!r} would reject composed `btype` branches",
+                        stmt.span,
+                        suggestion="use `as?` or distinct capture names",
+                    )
         elif isinstance(stmt, ast_.LetStmt):
             _check_expr_refs(stmt.value, available, bag, registries)
             if stmt.name in available:

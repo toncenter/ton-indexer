@@ -44,7 +44,7 @@ matcher coffee_staking_withdraw {
         pool_jetton_wallet: transfer.data.sender_wallet
         nft_address:        withdraw_1.msg.destination
         nft_index:          withdraw_2.body.nft_id
-        points:             withdraw_2.body.points ?? 0
+        points:             withdraw_2.body.points
     }
 }
 

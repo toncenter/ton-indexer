@@ -68,7 +68,7 @@ rule evaa_liquidate_flow =
                  op EvaaLiquidateSatisfied
                    -> { op EvaaLiquidateFail
                         $liq_finish }
-                 op EvaaLiquidateUnsatisfied @unsatisfied as EvaaLiquidateUnsatisfied
+                 op EvaaLiquidateUnsatisfied @unsatisfied as? EvaaLiquidateUnsatisfied
                    -> $liq_finish
              }
         xor {
@@ -96,8 +96,7 @@ matcher evaa_supply {
 
     let mb = parse? master as EvaaSupplyMaster
     parse user as EvaaSupplyUserHdr
-    reject when mb == null or user.body == null
-    reject when success != null and success.body == null
+    reject when mb == null
     let l = leg(master)
     let recipient = account(mb.recipient_address) ?? addr_none()
     out {
@@ -123,8 +122,7 @@ matcher evaa_supply_jetton {
 
     let fwd = parse? master.data.forward_payload as EvaaSupplyJettonForward
     parse user as EvaaSupplyUserHdr
-    reject when fwd == null or user.body == null
-    reject when success != null and success.body == null
+    reject when fwd == null
     let l = leg(master)
     let recipient = account(fwd.recipient_address) ?? addr_none()
     out {
@@ -193,7 +191,7 @@ matcher evaa_liquidate {
     let success = satisfied_success != null
     let s = satisfied_success.body.info.ref
     let l = leg(master)
-    reject when m == null or (success and satisfied_success.body == null)
+    reject when m == null
     out {
         liquidator:          l.source
         borrower:            account(satisfied_success.body.owner_address if success else m.borrower_address) ?? addr_none()
@@ -209,7 +207,7 @@ matcher evaa_liquidate {
 matcher evaa_liquidate_ton {
     produces evaa_liquidate
 
-    op EvaaLiquidateMaster @master as EvaaLiquidateMaster
+    op EvaaLiquidateMaster @master as? EvaaLiquidateMaster
       -> or { $evaa_liquidate_flow; $evaa_liquidate_refund }
 
     let success = satisfied_success != null
@@ -218,7 +216,6 @@ matcher evaa_liquidate_ton {
     # A parsed v7 body is accepted only with zero trailing inline bits and a matching sender.
     reject when v7 != null and account(v7.liquidator_address) != master.msg.source
     reject when v7 == null and master.body == null
-    reject when success and satisfied_success.body == null
     let m = v7 if v7 != null else master.body
     # EvaaLiquidateMaster carries borrower_address for both outcomes; the ABI does not
     # equate it with the success reply's owner_address.

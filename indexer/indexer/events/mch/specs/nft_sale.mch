@@ -79,7 +79,6 @@ matcher nft_update_sale {
     let version = getgems_sale_version(sale.code_hash)
     reject when is_v4 and version != 4
     reject when (not is_v4) and version == 4
-    reject when upd.body == null
     failed when tx_failed(upd)
     out {
         sender:              upd.msg.source ?? addr_none()
