@@ -486,6 +486,11 @@
    "name": "Simple ton transfer",
    "slug": "simple-ton-transfer"
   },
+  "so9_PErWpbWY3mN6KnxzwQXYjsc16v9EbUik4SQ-KQQ=": {
+   "group": "jetton-transfer",
+   "name": "Jetton transfer rejected by the sender wallet",
+   "slug": "jetton-transfer-rejected-by-the-sender-wallet"
+  },
   "ybABMr-c9dJPt7wFMfUQyjd9HmweAIBz77Ym9Bh3M7Y=": {
    "group": "tg-wallet",
    "name": "Change wallet key requested by internal message",

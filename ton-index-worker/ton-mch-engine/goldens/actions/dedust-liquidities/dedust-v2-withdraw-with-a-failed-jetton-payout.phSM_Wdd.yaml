@@ -2,32 +2,6 @@
 # note: The withdrawal succeeds despite a failed jetton payout and classifies as a liquidity withdrawal
 # trace: phSM_WddFu61r5ztnhCDAKSw81kuB6eBOrGYE0peYvc=
 actions:
-  - type: call_contract
-    anchor: call_contract#0f8a7ea5@81366275000017
-    id: 4QhBuvjJ9JnTV+A7Cn+swyoxnSmSiZZbKZBpDxCs7Zg=
-    success: false
-    source: 0:21473C91920484CCF469E3B8AF9B317718BDB41B785EA3AF290D607C1075B573
-    source_secondary: null
-    destination: 0:A0B550FB9FAA808D2DBE85570D9AD5B821EFAABD48310AB9001883DA37AE46BA
-    destination_secondary: null
-    asset: null
-    asset_secondary: null
-    asset2: null
-    asset2_secondary: null
-    amount: null
-    value: 50000000
-    opcode: 0x0f8a7ea5
-    tx_hashes:
-      - SfmaqoMjCzLOwD1upymSyblF9cF8BYn+NL3vX5jwggk=
-      - O12tkrIWRnWO5KMsijbIG10R07sg6dYEDbCPjvZIDP8=
-    accounts:
-      - 0:21473C91920484CCF469E3B8AF9B317718BDB41B785EA3AF290D607C1075B573
-      - 0:A0B550FB9FAA808D2DBE85570D9AD5B821EFAABD48310AB9001883DA37AE46BA
-    start_lt: 81366275000017
-    end_lt: 81366275000018
-    start_utime: 1780524533
-    end_utime: 1780524533
-    mc_seqno_end: 71035935
   - type: dex_withdraw_liquidity
     matcher: dedust_v2_withdraw
     anchor: dex_withdraw_liquidity@81366275000009
@@ -64,6 +38,39 @@ actions:
       - 0:4B4A0E37D63BFD222BDD9C34C567892E035BD2D07C611FFC803EC5252E63BE20
     start_lt: 81366275000009
     end_lt: 81366275000019
+    start_utime: 1780524533
+    end_utime: 1780524533
+    mc_seqno_end: 71035935
+  - type: jetton_transfer
+    matcher: rejected_jetton_transfer
+    anchor: jetton_transfer@81366275000017
+    id: EFHaB4aEBDgny4Z1sp4VI36mRW/duAjWVHpk7aGOUxc=
+    success: false
+    source: 0:21473C91920484CCF469E3B8AF9B317718BDB41B785EA3AF290D607C1075B573
+    source_secondary: 0:A0B550FB9FAA808D2DBE85570D9AD5B821EFAABD48310AB9001883DA37AE46BA
+    destination: 0:4B4A0E37D63BFD222BDD9C34C567892E035BD2D07C611FFC803EC5252E63BE20
+    destination_secondary: null
+    asset: 0:A29D5B1FFBDD59C08CE3F4CB9310B0606A865757AE390C50CBE7477E3C59D7C8
+    asset_secondary: null
+    asset2: null
+    asset2_secondary: null
+    amount: 2190095524756296
+    value: null
+    opcode: null
+    data:
+      comment_encrypted: false
+      forward_amount: 0
+      query_id: 13479503462363800830
+      response_destination: 0:4B4A0E37D63BFD222BDD9C34C567892E035BD2D07C611FFC803EC5252E63BE20
+    tx_hashes:
+      - SfmaqoMjCzLOwD1upymSyblF9cF8BYn+NL3vX5jwggk=
+      - O12tkrIWRnWO5KMsijbIG10R07sg6dYEDbCPjvZIDP8=
+    accounts:
+      - 0:21473C91920484CCF469E3B8AF9B317718BDB41B785EA3AF290D607C1075B573
+      - 0:4B4A0E37D63BFD222BDD9C34C567892E035BD2D07C611FFC803EC5252E63BE20
+      - 0:A0B550FB9FAA808D2DBE85570D9AD5B821EFAABD48310AB9001883DA37AE46BA
+    start_lt: 81366275000017
+    end_lt: 81366275000018
     start_utime: 1780524533
     end_utime: 1780524533
     mc_seqno_end: 71035935
